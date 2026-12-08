@@ -160,7 +160,7 @@ class VdaConnectorNode(Node):
             self._mqtt_publish,
             Sources(loads=self._get_loads, power=self._get_power, position=self._get_position),
             run_action=self._run_action, stop_charging_service=settings.action_map['stopCharging'],
-            under_pallet=under_pallet)
+            under_pallet=under_pallet, zone_lock_errors=getattr(self._zone_lock, 'errors', lambda: []))
         self.create_service(Trigger, '~/clear_under_pallet', self._on_clear_under_pallet, callback_group=group)
 
         # 5) MQTT: 마지막 메시지 CONNECTION_BROKEN, 연결되면 order 구독·ONLINE
@@ -199,10 +199,16 @@ class VdaConnectorNode(Node):
         call = RosZoneLockCall(self, g('zone_lock_service'), wait_s=self._nav_wait,
                                timeout_s=float(g('zone_lock_call_timeout_s')), callback_group=group)
         client = ZoneLockClient(call, lambda: self.get_clock().now().nanoseconds, zone_of_node,
-                                g('serial_number'), timing, log=self._zone_log)
+                                g('serial_number'), timing, log=self._zone_log, on_change=self._zone_errors_changed)
         client.start()
         self.get_logger().info(f'교대 구역 잠금 켜짐: {g("zone_lock_service")}, 구역 node {zone_of_node}')
         return client
+
+    def _zone_errors_changed(self) -> None:
+        """갱신 실패 경고가 생기거나 지워짐: state를 바로 보낸다(갱신 스레드에서, 연결부가 아직 없으면 주기 state에 맡김)."""
+        core = getattr(self, '_core', None)
+        if core is not None:
+            core.publish_state()
 
     def _zone_log(self, level: str, text: str) -> None:
         """교대 구역 잠금 클라이언트의 기록을 노드 로거로 남긴다.

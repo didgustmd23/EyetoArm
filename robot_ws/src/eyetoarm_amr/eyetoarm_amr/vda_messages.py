@@ -45,6 +45,9 @@ MOBILE_ROBOT_NOT_AVAILABLE = 'MOBILE_ROBOT_NOT_AVAILABLE'   # WARNING, 참조 or
 ACTION_FAILED = 'ACTION_FAILED'
 # 교대 구역 잠금 반납 호출이 예상 밖 예외로 끝남(WARNING, 참조 nodeId). 표 9에 해당 항목이 없어 이 프로젝트 이름(#595).
 ZONE_LOCK_RELEASE_FAILED = 'ZONE_LOCK_RELEASE_FAILED'
+# 교대 구역 임대 갱신 실패(예상 밖 예외·거절·LEASE_MISMATCH로 임대를 잃음). WARNING, 참조 zoneId·nodeId·reason.
+# 표 9에 해당 항목이 없어 이 프로젝트 이름(이름·등급 가안: A 확정 필요).
+ZONE_LOCK_RENEW_FAILED = 'ZONE_LOCK_RENEW_FAILED'
 
 UINT32_MAX = 2**32 - 1
 
