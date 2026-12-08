@@ -20,6 +20,7 @@ class LockReply:
     lease_until_ns: int = 0
     holder: str = Holder.NONE
     reason: str = ''        # QUEUED | HELD_BY_OTHER | UNKNOWN_ZONE | LEASE_MISMATCH | AGENT_OFF
+    #                         | BAD_REQUESTER(#351) | BAD_ACTION(#352, core)
 
 
 def _who(requester: str, serial: str) -> tuple[str, str]:
@@ -46,6 +47,10 @@ def acquire(world: World, zone_id: str, requester: str, serial: str, lease_id: s
         return LockReply(False, reason='UNKNOWN_ZONE')
     if world.agent.mode == AgentMode.OFF:
         return LockReply(False, holder=lock.holder, reason='AGENT_OFF')
+    # 분류 팔·아는 로봇만(#351). 모르는 쪽의 잠금은 임대 만료로 풀 규칙이 없어 구역을 끝없이 막는다.
+    if requester not in (Holder.ARM, Holder.AMR) or (
+            requester == Holder.AMR and serial not in world.amrs):
+        return LockReply(False, holder=lock.holder, reason='BAD_REQUESTER')
     me = _who(requester, serial)
     if lock.holder != Holder.NONE:
         if (lock.holder, lock.holder_serial) == me:

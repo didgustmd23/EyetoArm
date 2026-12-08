@@ -16,6 +16,7 @@ agent_node.py는 받은 메시지를 사전(dict)으로 바꿔 여기 on_*에 �
 from __future__ import annotations
 
 import datetime as dt
+import uuid
 from collections import OrderedDict
 from dataclasses import dataclass, field
 
@@ -88,6 +89,9 @@ class AgentCore:
         self._cancels: dict[str, tuple[str, str, int]] = {}
         self._cancel_tried: set[str] = set()         # cancelOrder를 이미 보낸 orderId(거듭 안 보냄)
         self._cancel_seq = 0
+        # instant action id 앞에 붙이는 켤 때마다 다른 값(#353). 로봇 연결부는 받은 actionId를 기억해
+        # 같은 id를 거부하므로, 중앙 에이전트만 다시 켜도 cancelOrder/1이 옛 것과 겹치지 않게 한다.
+        self._boot_tag = uuid.uuid4().hex[:8]
 
     # ---- 토픽 이름 ----
 
@@ -299,6 +303,9 @@ class AgentCore:
         action, lease = req.get('action', ''), req.get('lease_id', '')
         if action == 'RELEASE':
             r = zonelock.release(self.world, zone, lease)
+        elif action != 'ACQUIRE':              # 오타·소문자를 얻기로 읽지 않음(#352)
+            lock = self.world.zone_locks.get(zone)
+            r = zonelock.LockReply(False, holder=lock.holder if lock else '', reason='BAD_ACTION')
         else:
             r = zonelock.acquire(self.world, zone, who, serial, lease, now_ns,
                                  self.params.lease_ns)
@@ -461,7 +468,7 @@ class AgentCore:
                 continue
             self._cancel_tried.add(order_id)
             self._cancel_seq += 1
-            action_id = f'cancelOrder/{self._cancel_seq}'
+            action_id = f'cancelOrder/{self._boot_tag}/{self._cancel_seq}'
             topic = self.vda_topic(serial, 'instantActions')
             out.mqtt.append((topic, vda.build_cancel_order(
                 vda.OrderHeader(self.manufacturer, serial), self.headers.next(topic), ts,
@@ -475,7 +482,10 @@ class AgentCore:
         """보낸 cancelOrder의 결과를 본다. FINISHED면 최종 state로 작업을 정리, 아니면 평소 판정으로."""
         for serial, (action_id, order_id, sent_ns) in sorted(self._cancels.items()):
             view = self.world.amrs[serial]
-            status = view.instant_states.get(action_id) or view.action_states.get(action_id, '')
+            # 보낸 뒤 받은 state만 결과로 친다(#353): 보내기 전 state의 같은 id는 이번 취소가 아님
+            fresh = view.last_seen_ns is not None and view.last_seen_ns > sent_ns
+            status = (view.instant_states.get(action_id)
+                      or view.action_states.get(action_id, '')) if fresh else ''
             if status == 'FINISHED':
                 phase = 'finished'
                 for e in vda.finish_cancel(self.world, serial, order_id, now_ns):
@@ -561,7 +571,7 @@ class AgentCore:
         topic = self.vda_topic(serial, 'instantActions')
         out.mqtt.append((topic, vda.build_stop_charging(
             vda.OrderHeader(self.manufacturer, serial), self.headers.next(topic), ts,
-            f'stopCharging/{self._stop_seq}')))
+            f'stopCharging/{self._boot_tag}/{self._stop_seq}')))
 
     # ---- 출력: 표·잠금·상태 ----
 

@@ -15,6 +15,7 @@ order 만들기:
 from __future__ import annotations
 
 import datetime as dt
+import math
 from dataclasses import dataclass, field
 
 from central_agent import tasks
@@ -181,6 +182,23 @@ def _str(value, what: str) -> str:
     return value
 
 
+def _int(value, what: str) -> int:
+    """정수 필드. bool·실수(1e400 = 무한대 포함)는 받지 않는다(#351)."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f'{what}는 정수여야 함({type(value).__name__})')
+    return value
+
+
+def _finite(value, what: str) -> float:
+    """실수 필드. 무한대·NaN은 받지 않는다(#352): status JSON에 Infinity가 실리지 않게."""
+    if isinstance(value, bool):
+        raise TypeError(f'{what}는 수여야 함(bool)')
+    x = float(value)
+    if not math.isfinite(x):
+        raise ValueError(f'{what}가 유한한 수가 아님({value!r})')
+    return x
+
+
 def _view(world: World, msg: dict, what: str) -> AmrView:
     serial = _str(msg['serialNumber'], 'serialNumber')
     view = world.amrs.get(serial)
@@ -190,7 +208,8 @@ def _view(world: World, msg: dict, what: str) -> AmrView:
 
 
 # 형식이 틀린 메시지에서 날 수 있는 예외(#262). 모두 StateError로 바꿔 노드가 죽지 않게 한다.
-_BAD = (KeyError, TypeError, ValueError, AttributeError)
+# OverflowError: int(무한대)(#351)
+_BAD = (KeyError, TypeError, ValueError, AttributeError, OverflowError)
 
 
 def apply_state(world: World, msg: dict, now_ns: int) -> AmrView:
@@ -218,17 +237,18 @@ def apply_state(world: World, msg: dict, now_ns: int) -> AmrView:
         loads = [_str(ld['loadId'], 'loadId') for ld in msg.get('loads', []) if ld.get('loadId')]
         new = {
             'order_id': _str(msg['orderId'], 'orderId'),
-            'order_update_id': int(msg['orderUpdateId']),
+            'order_update_id': _int(msg['orderUpdateId'], 'orderUpdateId'),
             'last_node_id': _str(msg['lastNodeId'], 'lastNodeId'),
             'driving': bool(msg['driving']),
             'action_states': actions, 'instant_states': instant, 'errors': errors, 'rejected_orders': rejected,
             'loads': loads,
-            'soc': float(power['stateOfCharge']), 'charging': bool(power['charging']),
+            'soc': _finite(power['stateOfCharge'], 'stateOfCharge'), 'charging': bool(power['charging']),
             'estop': safety['activeEmergencyStop'] != 'NONE',
         }
         pos = msg.get('mobileRobotPosition')
         if pos is not None:
-            new.update(x=float(pos['x']), y=float(pos['y']), theta=float(pos.get('theta', 0.0)),
+            new.update(x=_finite(pos['x'], 'x'), y=_finite(pos['y'], 'y'),
+                       theta=_finite(pos.get('theta', 0.0), 'theta'),
                        map_id=_str(pos.get('mapId', ''), 'mapId'),
                        localized=bool(pos['localized']))
         else:

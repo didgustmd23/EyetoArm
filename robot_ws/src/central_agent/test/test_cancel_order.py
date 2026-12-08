@@ -27,6 +27,11 @@ def _cancels(out):
             and m['actions'][0]['actionType'] == 'cancelOrder']
 
 
+def _sent_id(core, serial='amr_1'):
+    """보낸 cancelOrder의 actionId(켤 때마다 다른 앞붙임, #353)."""
+    return core._cancels[serial][0]
+
+
 def _state_with_instant(core, now, order_id, instant, **kw):
     kw.setdefault('last_node', AWAY)
     snap = robot_state(order_id=order_id, **kw)
@@ -88,7 +93,7 @@ def test_actions_failing_during_cancel_do_not_fail_task_early(core):
     core.tick(2 * SEC, WALL + 2)
     # 취소 중: 남은 action이 먼저 FAILED로 보이고 cancelOrder는 RUNNING
     _state_with_instant(core, 3 * SEC, t.order_id,
-                        [{'actionId': 'cancelOrder/1', 'actionStatus': 'RUNNING'}],
+                        [{'actionId': _sent_id(core), 'actionStatus': 'RUNNING'}],
                         actions={f'{t.order_id}/drop': 'FAILED'})
     core.tick(3 * SEC, WALL + 3)
     assert t.state == T.RUNNING                                     # 아직 판정하지 않음
@@ -100,7 +105,7 @@ def test_cancel_finished_fails_task_then_stop_cancels_it_and_goes_off(core):
     cmd(core, 'STOP', SEC)
     core.tick(2 * SEC, WALL + 2)
     _state_with_instant(core, 3 * SEC, t.order_id,
-                        [{'actionId': 'cancelOrder/1', 'actionStatus': 'FINISHED'}],
+                        [{'actionId': _sent_id(core), 'actionStatus': 'FINISHED'}],
                         actions={f'{t.order_id}/drop': 'FAILED'})
     core.tick(3 * SEC, WALL + 3)
     assert (t.state, t.fail_reason) == (T.CANCELED, 'STOPPING')
@@ -114,7 +119,7 @@ def test_order_already_finished_before_cancel_is_a_success(core):
     cmd(core, 'STOP', SEC)
     core.tick(2 * SEC, WALL + 2)
     _state_with_instant(core, 3 * SEC, t.order_id,
-                        [{'actionId': 'cancelOrder/1', 'actionStatus': 'FINISHED'}],
+                        [{'actionId': _sent_id(core), 'actionStatus': 'FINISHED'}],
                         last_node='PARK')
     core.tick(3 * SEC, WALL + 3)
     assert t.state == T.SUCCEEDED
@@ -126,7 +131,7 @@ def test_refused_cancel_falls_back_to_normal_judgement_without_resending(core):
     cmd(core, 'STOP', SEC)
     core.tick(2 * SEC, WALL + 2)
     _state_with_instant(core, 3 * SEC, t.order_id,
-                        [{'actionId': 'cancelOrder/1', 'actionStatus': 'FAILED'}],
+                        [{'actionId': _sent_id(core), 'actionStatus': 'FAILED'}],
                         last_node='PARK')
     out = core.tick(3 * SEC, WALL + 3)
     assert _cancels(out) == []

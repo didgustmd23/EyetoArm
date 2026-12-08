@@ -79,6 +79,8 @@ def _known_robots(world: World, data: dict) -> None:
 
 def restore(world: World, data: dict) -> dict:
     """설정으로 만든 world에 저장 내용을 덮어쓴다. extra(core 카운터)를 돌려준다."""
+    if not isinstance(data, dict):                         # [], 5, "x" 같은 JSON(#352)
+        raise RestoreError(f'JSON 객체가 아님({type(data).__name__})')
     if data.get('version') != VERSION:
         raise RestoreError(f'판이 다름 {data.get("version")!r}')
     _same_ids('파레트', world.pallets, data['pallets'])

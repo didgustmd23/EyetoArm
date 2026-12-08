@@ -20,6 +20,8 @@ from central_agent.model import (
 )
 
 S = PalletState
+# D의 upper_limit이 아직 없을 때(null) 쓰는 위쪽 막이(#352). 상자 하나에 이보다 많이 들 일은 없다.
+DEFAULT_MAX_COUNT_LIMIT = 1000
 
 
 class RegistryError(ValueError):
@@ -101,7 +103,8 @@ def set_max_count(world: World, part_class: str, max_count: int) -> str | None:
         return 'UNKNOWN_PART_CLASS'
     if max_count <= 0:
         return 'BAD_VALUE'
-    if th.upper_limit is not None and max_count > th.upper_limit:
+    limit = th.upper_limit if th.upper_limit is not None else DEFAULT_MAX_COUNT_LIMIT
+    if max_count > limit:
         return 'OVER_LIMIT'
     th.max_count = max_count
     th.near_full_count = effective_near_full(max_count, th.d_near_full, world.near_full_margin)
