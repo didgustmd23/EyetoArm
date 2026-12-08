@@ -140,7 +140,9 @@ class SortRequest:
 
 
 HISTORY = "이전 연결 기록(현재 상태 아님) · "
-RUN_FINAL_TIMEOUT_MS = {"START": 13_000, "STOP": 45_000, "RECOVER": 45_000}
+# A recorded RECOVER can wait behind STOP (240 s) before the ROS recovery
+# call (360 s). Allow another 10 s for service discovery and result delivery.
+RUN_FINAL_TIMEOUT_MS = {"START": 13_000, "STOP": 45_000, "RECOVER": 610_000}
 
 
 @dataclass
@@ -761,6 +763,8 @@ class StatusLink(QObject):
         session, revision = self._run_high
         for record in self.sort_requests.values():
             base = record.receipt_revision
+            if record.action == "RECOVER" and not self.config["two_stage_results"]:
+                continue  # This server replies directly with the request's final result.
             if not record.awaiting_final_result or base is None or session != base[0] or revision <= base[1]:
                 continue
             record.final = True
@@ -779,8 +783,10 @@ class StatusLink(QObject):
         if outcome == "PENDING":
             if record.outcome is None and not record.final:
                 record.outcome, record.result = "PENDING", f"{record.action} 서버 기록됨 · 결과 대기(PENDING)"
-                if self.config["two_stage_results"]:
-                    if record.action in ("START", "RECOVER"):
+                if record.action == "RECOVER":
+                    self._wait_for_final_result(record)
+                elif self.config["two_stage_results"]:
+                    if record.action == "START":
                         self._wait_for_final_result(record)
                     else:
                         record.deadline_ms = None

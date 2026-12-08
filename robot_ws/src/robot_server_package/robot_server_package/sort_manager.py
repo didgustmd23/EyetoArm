@@ -197,13 +197,23 @@ class SortGoalReceiver(Node):
             self.destroy_node()
             raise
         if epoch_file is not None:
-            self.create_service(Trigger, "~/start_run", self._start_run)
-            self.create_service(Trigger, "~/stop_run", self._stop_run)
-            self.create_service(Trigger, "~/e_stop", self._e_stop_run)
-            self.create_service(Trigger, "~/recover", self._recover_run)
+            # STOP/RECOVER can wait on the active execution lock and controller actions.
+            # Keep status queries in a reentrant group so GET_RUN remains responsive while
+            # a control service is waiting. Mutating services still serialize on _control_lock.
+            run_control_group = ReentrantCallbackGroup()
+            self.create_service(Trigger, "~/start_run", self._start_run,
+                                callback_group=run_control_group)
+            self.create_service(Trigger, "~/stop_run", self._stop_run,
+                                callback_group=run_control_group)
+            self.create_service(Trigger, "~/e_stop", self._e_stop_run,
+                                callback_group=run_control_group)
+            self.create_service(Trigger, "~/recover", self._recover_run,
+                                callback_group=run_control_group)
             # #514 B3: 누가 시작했는지 받는 복구와 부품 종류별 분류 계획(이름은 임시)
-            self.create_service(RecoverRun, "~/recover_run", self._recover_run_with_initiator)
-            self.create_service(SetSortPlan, "~/set_sort_plan", self._set_sort_plan)
+            self.create_service(RecoverRun, "~/recover_run", self._recover_run_with_initiator,
+                                callback_group=run_control_group)
+            self.create_service(SetSortPlan, "~/set_sort_plan", self._set_sort_plan,
+                                callback_group=run_control_group)
             if getattr(backend, "sim_poses", None) is not None:
                 # #503 ④: simulation only (Gazebo poses known); a real-robot run has no such service.
                 self.create_service(Trigger, "~/sim_remove_stuck_part", self._sim_remove_stuck_part)
@@ -212,7 +222,8 @@ class SortGoalReceiver(Node):
                 # only operation that enables both movement and part generation.
                 feeder.set_running(False)
                 self.create_timer(0.25, self._feed)
-            self.create_service(GetSortRun, "~/get_run", self._get_run)
+            self.create_service(GetSortRun, "~/get_run", self._get_run,
+                                callback_group=run_control_group)
         if bin_counter is not None:
             self._start_bin_count(bin_count_depth)
         if self._place_table is not None:
@@ -1349,7 +1360,9 @@ def main(args=None) -> int:
     rclpy.init(args=ros_args, signal_handler_options=SignalHandlerOptions.NO)
     arm_node = None
     node = None
-    executor = MultiThreadedExecutor(num_threads=2)
+    # A blocking STOP can wait for the action execution callback while GET_RUN
+    # must remain serviceable. Reserve executor capacity for both plus ROS work.
+    executor = MultiThreadedExecutor(num_threads=4)
     try:
         backend = None
         log_path = parsed.execution_log or ((parsed.gazebo_project_root / "logs" / "sort_runs.jsonl")
