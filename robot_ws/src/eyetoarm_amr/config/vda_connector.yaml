@@ -15,6 +15,13 @@ nodes:
   SHIP_2: {x: -7.425, y: 0.30, theta: -1.5708}      # PRE_SHIP_2
   CHARGER_1: {x: -7.425, y: 4.85, theta: 1.5708}    # PRE_CHARGER_1 xy, θ는 BA-07
   PARK: {x: -7.425, y: 4.85, theta: 1.5708}         # PRE_PARK, 도킹 없이 대기(θ는 CHARGER_1과 같음)
+  # STORE_1·STORE_2(#611, A 결정 2026-12-08): E 임시 보관 자리(central_agent/config/slots.yaml temporary_slots).
+  # D layout.yaml v0에는 아직 없다(STAGE·STORE 미정). 그래서 위 node와 달리 준비 자세가 아니라 E 임시 xy 그대로다.
+  # θ는 E·D 모두 값이 없어 출하 줄(SHIP_1·SHIP_2)과 같은 −π/2로 둔 임시값이다. 이 자리에는 B 도킹 자리(docks.yaml)와
+  # Gazebo 파레트 모델(P3·P4)이 없어 pick·drop은 아직 되지 않는다. 정밀 도착·교대 구역 대상 아님.
+  # D가 자리·접근점을 정하면 다른 node처럼 그 준비 자세로 바꾼다.
+  STORE_1: {x: -7.425, y: -1.50, theta: -1.5708}    # E 임시 xy, θ 임시
+  STORE_2: {x: -7.425, y: -2.65, theta: -1.5708}    # E 임시 xy, θ 임시
 # action_map: VDA actionType → 동작 서비스(로봇 이름공간 기준). EX-02: 3.0.0 이름이 다르면 여기만 바꾼다.
 # {loadId}는 action 매개변수 loadId(= 파레트 모델 이름, #506)로 채운다. 없으면 order를 받지 않는다.
 action_map:

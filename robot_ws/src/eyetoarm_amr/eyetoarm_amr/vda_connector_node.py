@@ -31,6 +31,7 @@ from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped
 from nav2_msgs.action import NavigateToPose
 from rclpy.action import ActionClient
 from rclpy.callback_groups import ReentrantCallbackGroup
+from rclpy.clock import Clock, ClockType
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
@@ -173,7 +174,11 @@ class VdaConnectorNode(Node):
         self._mqtt.loop_start()
 
         # 6) 주기 state(VDA: 사건마다 + 적어도 30 s마다)
-        self.create_timer(period, self._core.publish_state, callback_group=group)
+        #    타이머는 단조 시계(STEADY_TIME)로 돈다. 노드 시계(use_sim_time)를 쓰면 RTF가 낮을 때 간격이 늘고
+        #    /clock이 멈추면 state가 끊기며, 벽시계를 쓰면 시스템 시계 되돌림마다 멈춘다(E 연결 끊김 판정).
+        #    state의 VDA timestamp는 이미 벽시계라 이 변경과 관계없다.
+        self.create_timer(period, self._core.publish_state, callback_group=group,
+                          clock=Clock(clock_type=ClockType.STEADY_TIME))
         self.get_logger().info(f'VDA 연결부 시작: {topics.topic("order")} ← order, state 주기 {period} s, '
                                f'도킹 {dock_cfg.mode}, 내려놓기 도킹 자리 {sorted(dock_cfg.place_docks)}')
         if self._precise.enabled:
