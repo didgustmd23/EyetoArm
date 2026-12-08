@@ -589,6 +589,7 @@ E·B·Nav2 설정은 바꾸지 않아도 됩니다. 다만 Nav2 출발 제자리
 - 성공·실패 판정: 동의.
 - **`pick` 도중 실패 시 붙었는지:** `DetachableJoint`의 `output_topic`(예 `pallet/state`)으로 붙음 여부를 알 수 있으므로(§4.3), `state.loads`에 붙은 파레트(`loadId` = `pallet_id`)를 넣고 떨어지면 뺍니다. EA-05의 「들지 않음이 확인됨」은 이것으로 판정합니다.
 - **`state` 주기:** E 제안 1 s에 동의할 수 있으나 근거 값이 없어 미정으로 둡니다(계획서 §2.8.1 5번 「주기(정할 것)」).
+  - 주기 state 타이머는 단조 시계 타이머입니다(A 결정 2026-12-08). 모의 시간(`use_sim_time`)에서 RTF가 낮거나 Gazebo 시계가 멈춰도, 시스템 시계가 조정돼도 실제 시간 주기로 나갑니다. `state`의 `timestamp`는 전처럼 벽시계입니다.
 - **`connection`(A 결정 2026-12-01: 제안대로, D10):** 씁니다. MQTT 마지막 메시지(last will)로 `CONNECTION_BROKEN`을 두면 E가 `OFFLINE`을 알 수 있습니다(EA-05 「`OFFLINE`」 판정에 필요). 계획서 §2.8.1 1번에서는 선택입니다. 값은 VDA 5050 3.0.0 `connection.schema`의 열거값(`ONLINE`·`OFFLINE`·`HIBERNATING`·`CONNECTION_BROKEN`)이며, 처음 적은 `CONNECTIONBROKEN`(2.x 표기)을 고쳤습니다(A 결정 2026-12-01). MQTT 토픽 앞부분 예시도 3.0 문서의 `vda5050/v3/…`입니다(실제 값은 통신·화면 기능과 미정).
 - **`pick`·`drop`의 `loadId`(A 지시 2026-12-01):** 파레트마다 붙이기 설정이 따로 있어(§4.3) 로봇 쪽은 어느 파레트를 들지 알아야 합니다. 그래서 `pick`·`drop` action에 `actionParameters` `loadId` = 파레트 모델 이름(예 `pallet_bolt_a`)이 필요합니다. `loadId`는 VDA 3.0.0 미리 정한 동작 `pick`·`drop`의 선택 매개변수입니다. 없거나 영문·숫자·`_` 밖의 글자가 있으면 로봇 쪽은 그 `order`를 `INVALID_ORDER_ACTION`으로 거부합니다.
 - **맞출 오류 이름:** VDA 미리 정한 오류 종류(VDA5050_EN.md 표 9)에서 다음을 씁니다.
