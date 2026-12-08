@@ -28,6 +28,8 @@ D_GRAPH = D_DIR / 'nav2' / 'candidate_graph.yaml'
 
 # 강의실 판과 값이 달라도 되는 노드 매개변수(지도·자리에 묶인 값)
 WH_DIFF = {('/**/vda_connector', 'map_id'), ('/**/battery', 'charger_x'), ('/**/battery', 'charger_y')}
+# 창고 판에만 있는 노드 매개변수(#640 길 그래프 주행. 강의실 판은 적지 않아 기본 direct)
+WH_ONLY = {('/**/vda_connector', 'drive_mode'), ('/**/vda_connector', 'route_layout_file')}
 
 
 def _yaml(path: Path) -> dict:
@@ -142,26 +144,27 @@ def test_warehouse_charger_equals_d_charger_dock():
 
 
 def test_warehouse_node_params_differ_only_in_map_bound_values():
-    """창고 판 노드 매개변수는 강의실 판과 map_id·충전소 xy만 다르다(나머지 매개변수·노드는 같음)."""
+    """창고 판 노드 매개변수는 강의실 판과 map_id·충전소 xy만 다르고, 길 그래프 주행 두 값만 더 있다(나머지 매개변수·노드는 같음)."""
     wh, cls = _yaml(WH_NODES), _yaml(CLASS_NODES)
 
     assert set(wh) == set(cls)
     for node in cls:
         a, b = cls[node]['ros__parameters'], wh[node]['ros__parameters']
-        assert set(a) == set(b), node
+        assert set(b) - set(a) == {k for n, k in WH_ONLY if n == node}, node
+        assert set(a) <= set(b), node
         diff = {(node, k) for k in a if a[k] != b[k]}
         assert diff <= WH_DIFF, diff
     assert {(n, k) for n, k in WH_DIFF if cls[n]['ros__parameters'][k] != wh[n]['ros__parameters'][k]} == WH_DIFF
 
 
 def test_warehouse_connector_differs_from_classroom_only_in_nodes():
-    """창고 판 연결부 설정은 강의실 판과 node 표만 다르다(action_map·dock_ids·내려놓기·정밀 도착·구역 같음)."""
+    """창고 판 연결부 설정은 강의실 판과 node 표·길 그래프 표만 다르다(action_map·dock_ids·내려놓기·정밀 도착·구역 같음)."""
     wh, cls = _yaml(WH_CONNECTOR), _yaml(CLASS_CONNECTOR)
+    map_bound = {'nodes', 'route_graph'}
 
-    assert set(wh) == set(cls)
-    for key in cls:
-        if key != 'nodes':
-            assert wh[key] == cls[key], key
+    assert set(wh) - map_bound == set(cls) - map_bound
+    for key in set(cls) - map_bound:
+        assert wh[key] == cls[key], key
 
 
 def _order(order_id: str, node_id: str) -> dict:
@@ -229,3 +232,163 @@ def test_launch_defaults_are_classroom(monkeypatch, tmp_path):
     values = {k[0].perform(context): v for k, v in overrides.items()}
     config_file = values['config_file']
     assert ''.join(s.perform(context) for s in config_file) == str(tmp_path / 'config' / 'vda_connector.yaml')
+
+
+# ── 길 그래프 주행 표(#640) ──────────────────────────────────────────────
+
+# 직선 줄 안 node가 회전 지점~바깥 node 선에서 벗어나도 되는 거리(m). 코드 LANE_TOLERANCE_M보다 엄격하게 둠
+LANE_GAP_M = 0.01
+
+
+def _route() -> dict:
+    """창고 판 설정의 route_graph 표."""
+    return _yaml(WH_CONNECTOR)['route_graph']
+
+
+def _d_graph_nodes() -> dict:
+    """D 후보 graph node를 node_id → 항목으로."""
+    return {n['node_id']: n for n in _yaml(D_GRAPH)['nodes']}
+
+
+def _cell_lanes() -> list[list[str]]:
+    """코드가 layout에서 만드는 셀 줄과 같은 규칙: 셀 자리마다 [접근점에서 가장 가까운 TP_, 접근점, 자리]."""
+    layout = _d_layout()
+    turns = {a['node_id']: (a['x'], a['y']) for a in layout['aisle_nodes'] if a['node_id'].startswith('TP_')}
+    approach = {a['slot_id']: a for a in layout['approach_points']}
+    lanes = []
+    for slot in layout['slots']:
+        if slot.get('kind') != 'CELL' or not slot.get('transport', True):
+            continue
+        a = approach[slot['slot_id']]
+        ax, ay = a['pose']['x'], a['pose']['y']
+        turn = min(turns, key=lambda n: math.hypot(turns[n][0] - ax, turns[n][1] - ay))
+        lanes.append([turn, a['node_id'], slot['vda_node_id']])
+    return lanes
+
+
+def _undirected(pairs) -> set:
+    """(a, b) 쌍들 → 방향 없는 쌍 집합."""
+    return {frozenset(p) for p in pairs}
+
+
+def test_route_graph_names_exist_in_d_graph():
+    """route_graph 표의 모든 이름(통로 edge·직선 줄·회전 허용)이 D 후보 graph node에 있다."""
+    route, nodes = _route(), _d_graph_nodes()
+    names = {n for e in route['aisle_edges'] for n in e} | {n for lane in route['straight_lanes'] for n in lane}
+    names |= set(route['turn_allowed_nodes'])
+
+    assert names <= set(nodes), sorted(names - set(nodes))
+
+
+def test_d_graph_node_coords_equal_layout():
+    """D 후보 graph의 좌표 node(접근점·회전 지점·통로)는 layout과 같다(연결부는 layout 좌표를 읽음)."""
+    layout = _d_layout()
+    coords = {a['node_id']: (a['pose']['x'], a['pose']['y']) for a in layout['approach_points']}
+    coords.update({a['node_id']: (a['x'], a['y']) for a in layout['aisle_nodes']})
+    graph = {k: (v['x'], v['y']) for k, v in _d_graph_nodes().items() if 'x' in v}
+
+    assert graph == coords
+
+
+def test_route_graph_edges_equal_d_graph_edges():
+    """통로 edge + 직선 줄(출하 줄·셀 줄)의 이웃 쌍 + 줄 밖 자리-접근점 쌍 = D 후보 graph edge(방향 없이)이고, D edge는 모두 양방향이다."""
+    d_edges = [(e['start'], e['end']) for e in _yaml(D_GRAPH)['edges']]
+    route = _route()
+    lanes = route['straight_lanes'] + _cell_lanes()
+    ours = list(map(tuple, route['aisle_edges']))
+    ours += [(lane[i], lane[i + 1]) for lane in lanes for i in range(len(lane) - 1)]
+    in_lane = {n for lane in lanes for n in lane}
+    # 줄에 없는 자리(충전소·대기소)는 코드가 자리-접근점 후진 edge를 따로 만든다
+    ours += [(a['node_id'], a['slot_id']) for a in _d_layout()['approach_points'] if a['slot_id'] not in in_lane]
+
+    assert set(d_edges) == {(b, a) for a, b in d_edges}
+    assert _undirected(ours) == _undirected(d_edges)
+    assert len(_undirected(ours)) == len(ours)       # 같은 연결을 두 번 적지 않음
+
+
+def test_route_graph_reverse_exits_match_d_reverse_edges():
+    """D에서 후진으로 나오는 edge(reverse true)는 직선 줄 안이거나 충전소·대기소 갈래(회전 허용 node)뿐이다."""
+    route = _route()
+    lanes = route['straight_lanes'] + _cell_lanes()
+    in_lane = _undirected((lane[i], lane[i + 1]) for lane in lanes for i in range(len(lane) - 1))
+    slot_pairs = _undirected((a['slot_id'], a['node_id']) for a in _d_layout()['approach_points'])
+    turn_ok = set(route['turn_allowed_nodes'])
+
+    for e in _yaml(D_GRAPH)['edges']:
+        if not e['reverse']:
+            continue
+        pair = frozenset((e['start'], e['end']))
+        assert pair in in_lane or pair in slot_pairs or e['start'] in turn_ok, e['edge_id']
+
+
+def test_route_graph_lanes_start_at_turn_points_and_are_straight():
+    """직선 줄은 회전 지점(TP_*)에서 시작하고 줄 안 node가 한 직선 위에 있다(D layout 좌표)."""
+    layout = _d_layout()
+    xy = {a['node_id']: (a['pose']['x'], a['pose']['y']) for a in layout['approach_points']}
+    xy.update({a['node_id']: (a['x'], a['y']) for a in layout['aisle_nodes']})
+    xy.update({s['vda_node_id']: (s['pose']['x'], s['pose']['y']) for s in layout['slots']})
+
+    for lane in _route()['straight_lanes'] + _cell_lanes():
+        assert lane[0].startswith('TP_'), lane
+        (ax, ay), (bx, by) = xy[lane[0]], xy[lane[-1]]
+        length = math.hypot(bx - ax, by - ay)
+        for name in lane[1:-1]:
+            x, y = xy[name]
+            assert abs((x - ax) * (by - ay) - (y - ay) * (bx - ax)) / length <= LANE_GAP_M, (lane, name)
+
+
+def test_route_graph_turn_allowed_only_empty_robot_approaches():
+    """회전 허용 node는 충전소·대기소 접근점뿐이다(D 규칙: 제자리 회전은 TP_*·AISLE_*에서만, 빈 로봇 자리만 예외)."""
+    by_node = {a['node_id']: a['slot_id'] for a in _d_layout()['approach_points']}
+
+    assert {by_node[n] for n in _route()['turn_allowed_nodes']} == {'CHARGER_1', 'PARK'}
+
+
+def test_all_drive_targets_reachable_in_route_graph():
+    """연결부 node 표의 모든 주행 대상이 그래프의 자리이고, 그 접근점끼리 모두 서로 이어져 있다(D 후보 node·edge 기준)."""
+    table = load_settings(str(WH_CONNECTOR), _wh_map_id()).node_table
+    approach = {a['slot_id']: a['node_id'] for a in _d_layout()['approach_points']}
+    nodes = _d_graph_nodes()
+    route = _route()
+    lanes = route['straight_lanes'] + _cell_lanes()
+    adj: dict[str, set] = {}
+    for a, b in list(map(tuple, route['aisle_edges'])) + [(l[i], l[i + 1]) for l in lanes for i in range(len(l) - 1)]:
+        adj.setdefault(a, set()).add(b)
+        adj.setdefault(b, set()).add(a)
+
+    for node_id in table:
+        assert nodes.get(node_id, {}).get('slot') is True, node_id
+        assert node_id in approach, node_id
+    start = approach['CELL_1']
+    seen, todo = {start}, [start]
+    while todo:
+        for nxt in adj.get(todo.pop(), ()):
+            if nxt not in seen:
+                seen.add(nxt)
+                todo.append(nxt)
+    assert {approach[n] for n in table} <= seen
+
+
+def test_route_graph_loads_with_graph_drive_code():
+    """길 그래프 주행 코드(#366)가 있으면: 이 설정 + D 후보 layout으로 그래프를 만들고, 모든 주행 대상 사이에 길이 있다.
+    STORE_1·CELL_NUT처럼 그래프에 없는 node는 갈 곳이 없다(None). 코드가 없는 가지에서는 건너뜀."""
+    route_graph = pytest.importorskip('eyetoarm_amr.route_graph')
+    s = load_settings(str(WH_CONNECTOR), _wh_map_id())
+    graph = route_graph.load_layout_graph(str(D_LAYOUT), s.aisle_edges, s.straight_lanes, s.turn_allowed_nodes)
+
+    goals = {n: graph.destination_of(n) for n in s.node_table}
+    assert all(goals.values()), goals
+    for a in goals.values():
+        for b in goals.values():
+            assert graph.shortest(a, b) is not None, (a, b)
+    for missing in ('STORE_1', 'STORE_2', 'CELL_NUT', 'STAGE_1'):
+        assert graph.destination_of(missing) is None, missing
+
+
+def test_warehouse_node_params_select_graph_drive_with_repo_relative_layout():
+    """창고 판은 길 그래프 주행을 켜고, route_layout_file은 저장소 최상위 기준 상대 경로로 D 후보 layout을 가리킨다."""
+    p = _yaml(WH_NODES)['/**/vda_connector']['ros__parameters']
+
+    assert p['drive_mode'] == 'graph'
+    assert not Path(p['route_layout_file']).is_absolute()
+    assert (REPO / p['route_layout_file']).resolve() == D_LAYOUT.resolve()
