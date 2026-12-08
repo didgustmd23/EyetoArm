@@ -67,6 +67,12 @@ RUN_REPLY_CODES: dict[str, dict[str, tuple[str, str]]] = {
     },
 }
 RUN_SUCCESS_CODES = {"START": "RUN_STARTED", "STOP": "STOP_REQUESTED", "RECOVER": "RECOVER_STARTED"}
+# The sort server's STOP can wait 35 s for the active goal, then issue a HOME
+# trajectory whose executor budget is 67.5 s plus up to 30 s to settle. RECOVER
+# can perform multiple such trajectories. Keep the ROS caller alive long enough
+# for those bounded operations to return; status snapshots remain available while
+# the TCP request is pending. E_STOP only waits for stop confirmation, not HOME.
+RUN_CONTROL_TIMEOUT_S = {"START": 8.0, "STOP": 240.0, "E_STOP": 60.0, "RECOVER": 360.0}
 # Codes the spec #496 added that the current GUI does not accept yet: sent only with new_reason_codes on.
 # With it off the reason falls back to REJECTED/NOT_APPLIED and the C message in detail (old behaviour).
 NEW_RUN_REPLY_CODES: dict[str, dict[str, tuple[str, str]]] = {
@@ -408,7 +414,7 @@ class TcpServer:
         action = request["type"]
         async with self._run_lock:
             try:
-                timeout = 40.0 if action in {"STOP", "E_STOP", "RECOVER"} else 8.0
+                timeout = RUN_CONTROL_TIMEOUT_S[action]
                 result = await asyncio.to_thread(self.run_control.call, action, timeout)
                 success = bool(result.success)
                 detail = str(result.message or "")[:256] or None

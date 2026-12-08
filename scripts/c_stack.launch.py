@@ -162,6 +162,9 @@ def generate_launch_description():
 
     return LaunchDescription([
         DeclareLaunchArgument("auto_sort", default_value="true"),
+        DeclareLaunchArgument("world", default_value=str(
+            ROOT / "simulation" / "rack_preview" / "worlds" / "sort_warehouse_racks.sdf"),
+                              description="Gazebo SDF world path (4-5 week warehouse layout)"),
         DeclareLaunchArgument("gui", default_value="false",
                               description="Gazebo GUI 실행 여부 (false면 headless)"),
         DeclareLaunchArgument("start_a", default_value="true",
@@ -195,13 +198,14 @@ def generate_launch_description():
         SetEnvironmentVariable("ROS_AUTOMATIC_DISCOVERY_RANGE", "SUBNET"),
         SetEnvironmentVariable("FASTRTPS_DEFAULT_PROFILES_FILE",
                               str(ROOT / "config" / "dds" / "fastdds_large_image.xml")),
+        AppendEnvironmentVariable("GZ_SIM_RESOURCE_PATH", str(ROOT / "simulation" / "rack_preview" / "models")),
         AppendEnvironmentVariable("PYTHONPATH", str(ros_python)),
         AppendEnvironmentVariable("PYTHONPATH", str(interface_python)),
         AppendEnvironmentVariable("PYTHONPATH", str(ROOT / "src")),
 
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(str(SIM_LAUNCH)),
-            launch_arguments={"gui": gui}.items(),
+            launch_arguments={"gui": gui, "world": LaunchConfiguration("world")}.items(),
         ),
 
         GroupAction(actions=[
