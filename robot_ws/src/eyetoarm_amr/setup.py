@@ -13,6 +13,8 @@ setup(
         ('share/' + package_name, ['package.xml']),
         ('share/' + package_name + '/config', glob('config/*.yaml')),
         ('share/' + package_name + '/launch', glob('launch/*.launch.py')),
+        # B 정밀 도착 BT(원본 저장소 config/nav2/bt/, B 파일)를 그대로 복사해 launch 기본값으로 씀(#620)
+        ('share/' + package_name + '/bt', ['../../../config/nav2/bt/b_nav_to_pose_precise.xml']),
     ],
     install_requires=['setuptools'],
     zip_safe=True,
@@ -26,6 +28,7 @@ setup(
             'vda_connector = eyetoarm_amr.vda_connector_node:main',
             'battery = eyetoarm_amr.battery_node:main',
             'lift = eyetoarm_amr.lift_node:main',
+            'scan_footprint_filter = eyetoarm_amr.scan_footprint_filter_node:main',
         ],
     },
 )

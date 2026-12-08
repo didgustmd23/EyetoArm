@@ -46,7 +46,8 @@ place_dock:
 # precise_arrival: 도킹 준비 자세 정밀 도착(A 협업 요청 B-16 B 회신, A 확정 2026-12-07, #598). 아래 node로 가는
 # navigate_to_pose에만 behavior_tree = B 정밀 도착 BT(config/nav2/bt/b_nav_to_pose_precise.xml, 도착 허용 xy·yaw 0.05 임시)를 넣는다.
 # BT 경로는 저장소 위치에 따라 달라 이 파일에 두지 않고 노드 매개변수 precise_arrival_bt(절대 경로, amr_nodes.yaml)로 준다.
-# 그 매개변수가 빈 값(기본)이면 이 목록은 쓰지 않고 모든 주행이 기본 BT다(지금 동작 그대로).
+# 그 매개변수가 빈 값이면 이 목록은 쓰지 않고 모든 주행이 기본 BT다. eyetoarm_amr.launch.py는 기본으로 켠다
+# (패키지에 설치한 B BT, launch 인자 precise_arrival_bt:=''로 끔, A 결정 2026-12-08 #620).
 # 대상 = 도킹을 시작하는 node(셀 집기·내려놓기, 출하장, 충전소). PARK는 도킹 없이 기다리는 자리라 넣지 않음.
 precise_arrival:
   nodes: [CELL_1, CELL_2, SHIP_1, SHIP_2, CHARGER_1]

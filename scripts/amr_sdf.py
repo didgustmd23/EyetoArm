@@ -20,7 +20,7 @@ from pathlib import Path
 MODEL = Path(__file__).resolve().parent.parent / "simulation" / "models" / "amr_lowdeck" / "model.sdf"
 TOPICS = ("cmd_vel", "odom", "tf", "scan", "imu", "joint_states", "lift/cmd_pos")
 # 몸체 링크에 붙은 센서 프레임: (이름, x, y, z) — model.sdf 센서 pose와 같아야 한다(시험이 대조함)
-SENSOR_FRAMES = (("lidar_link", 0.19, 0.0, 0.04), ("imu_link", 0.0, 0.0, 0.03))
+SENSOR_FRAMES = (("lidar_link", 0.19, 0.0, 0.06), ("imu_link", 0.0, 0.0, 0.03))
 # 파레트 붙이기 플러그인 설정(model.sdf 끝 주석의 예와 같은 값)
 PALLET_PARENT_LINK = "lift_link"
 PALLET_CHILD_LINK = "link"            # scripts/pallet_sdf.py가 만드는 파레트 링크 이름
