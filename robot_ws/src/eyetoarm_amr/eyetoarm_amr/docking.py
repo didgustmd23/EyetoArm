@@ -43,6 +43,15 @@ B 요청 BA-05(A 결정 2026-12-02, #540): `undock_robot`이 실패하면 한 �
 - 후진이 실패하거나 두 번째 `dock_robot`도 실패하면 파레트를 든 채 멈춘다: 들기 `drop`을 부르지 않고 `drop` 실패,
   PLACE_DOCK_FAILED(FATAL)로 새 order 거부, 사용자 확인 서비스(파레트 밑 표시와 같은 clear_under_pallet)로 푼다.
 - 표에 없는 자리(출하장 등)·edge의 `drop`은 지금 그대로(도킹 없이 drop → undock 빈 dock_type).
+
+칸까지 들어가 내려놓기(A 결정 2026-12-09, 길 그래프 주행일 때). DockPorts.enter_slot이 그 자리를 칸까지 들어가는
+자리로 받으면(출하 칸, None이 아닌 결과):
+- 접근점 → 칸 중심 직선 전진(enter_slot) → 들기 `drop` → 도킹 신호 풂 → 칸 → 접근점 직선 후진(leave_slot).
+  `undock_robot`은 부르지 않는다(도킹하지 않았고, 빈 dock_type undock은 지난 도킹 종류로 0.65 m를 더 물러남).
+- 들어가기 실패면 들기 `drop`을 부르지 않고 파레트를 든 채 멈춘다(셀 내려놓기 도킹 실패와 같은 PLACE_DOCK_FAILED,
+  FATAL). 내린 뒤 나오기 실패면 파레트 밑 표시(UNDER_PALLET). 나오기는 다시 시도하지 않는다(일부 물러난 뒤라
+  같은 거리로 다시 가면 지나침).
+- 길 그래프 주행이 아니면(enter_slot이 늘 None) 지금 그대로.
 """
 from __future__ import annotations
 
@@ -72,6 +81,8 @@ CHARGER_UNDOCK_FAILED = 'CHARGER_UNDOCK_FAILED'
 # (파레트를 든 채 셀 앞에 있어 다른 order로 움직이면 벨트·통로에 닿을 수 있음).
 PLACE_DOCK_FAILED = 'PLACE_DOCK_FAILED'
 PLACE_DOCK_HINT = ('로봇이 파레트를 든 채 셀 자리 앞에 멈춤. 사람이 로봇·파레트 위치를 확인하고 정리한 뒤 '
+                   '연결부 서비스 clear_under_pallet(std_srvs/Trigger)를 부름')
+SLOT_ENTER_HINT = ('로봇이 파레트를 든 채 칸 앞이나 칸 안에 멈춤. 사람이 로봇·파레트 위치를 확인하고 정리한 뒤 '
                    '연결부 서비스 clear_under_pallet(std_srvs/Trigger)를 부름')
 DEFAULT_PLACE_DOCK_TYPE = 'place_dock'   # B config/nav2/amr_nav2_params.yaml의 도킹 종류 이름
 
@@ -262,6 +273,10 @@ class DockPorts:
     dock_at: Callable[[PlacePose, str], Outcome] | None = None
     # dock_type을 채운 undock_robot(BA-08). 내려놓기 표가 있으면 필수
     undock_as: Callable[[str], Outcome] | None = None
+    # 칸까지 들어가 내려놓기(길 그래프 주행): nodeId → 들어가기 결과, 그 자리가 아니면 None(GraphDriver.enter_slot)
+    enter_slot: Callable[[str], Outcome | None] = lambda _node_id: None
+    # 내린 뒤 칸에서 접근점으로 나오기: nodeId → 결과, 그 자리가 아니면 None(GraphDriver.leave_slot)
+    leave_slot: Callable[[str], Outcome | None] = lambda _node_id: None
 
 
 RunAction = Callable[[str, str, dict], Outcome]
@@ -408,6 +423,13 @@ def with_docking(run_action: RunAction, cfg: DockConfig, ports: DockPorts | None
                                 _refs(params), error_type=PLACE_DOCK_FAILED, hint=PLACE_DOCK_HINT)
         return f'drop 안 함(붙인 뒤, 파레트 든 채 멈춤, 사용자 확인, D8): {why}'
 
+    def _slot_move(move: Callable[[str], Outcome | None], node_id: str, what: str) -> Outcome | None:
+        """칸 들어가기·나오기 한 번. 그 자리가 아니면 None. 예외도 실패(멈춤·파레트 밑 처리를 건너뛰지 않게)."""
+        try:
+            return move(node_id)
+        except Exception as exc:
+            return Outcome(False, f'{what} 예외 {type(exc).__name__}: {exc}')
+
     def _pick(service: str, action_type: str, params: dict) -> Outcome:
         """도킹 → 도킹 신호 → 들기 pick. 들기 실패면 붙음 상태에 따라 빠져나오거나 파레트 밑 표시(#551)."""
         load_id = params.get('loadId')
@@ -459,15 +481,30 @@ def with_docking(run_action: RunAction, cfg: DockConfig, ports: DockPorts | None
         return Outcome(False, f'pick 실패(붙이기 전, 빠져나옴{retried}): {picked.detail}')
 
     def _drop(service: str, action_type: str, params: dict) -> Outcome:
-        """(셀 자리면 내려놓기 도킹 →) 들기 drop → 도킹 신호 풂 → undock_robot. drop 실패면 움직이지 않고 파레트 밑 표시(#551)."""
+        """(셀 자리면 내려놓기 도킹 →) 들기 drop → 도킹 신호 풂 → undock_robot. drop 실패면 움직이지 않고 파레트 밑 표시(#551).
+
+        칸까지 들어가는 자리(길 그래프 주행)면 칸 들어가기 → 들기 drop → 도킹 신호 풂 → 칸 나오기(undock_robot 없음).
+        """
         # 0) 셀 자리: 내려놓기 도킹(BA-08). 실패면 drop을 부르지 않고 파레트를 든 채 멈춤
         node_id = ports.node_id()
         undock_type, docked_note = '', ''
+        drive_in = False
         if node_id and node_id in cfg.place_docks:
             docked, docked_note = _place_dock(node_id, params)
             if not docked:
                 return Outcome(False, docked_note)
             undock_type = cfg.place_dock_type
+        elif node_id:
+            # 0') 칸까지 들어가는 자리(길 그래프 주행): 곧게 들어감. 실패면 내리지 않고 파레트를 든 채 멈춤
+            entered = _slot_move(ports.enter_slot, node_id, '칸 들어가기')
+            if entered is not None:
+                if not entered.ok:
+                    ports.under_pallet.mark(f'칸 {node_id} 들어가기 실패, 붙인 뒤(파레트 든 채) 멈춤, 내려놓지 않음: '
+                                            f'{entered.detail}', _refs(params), error_type=PLACE_DOCK_FAILED,
+                                            hint=SLOT_ENTER_HINT)
+                    return Outcome(False, f'drop 안 함(붙인 뒤, 파레트 든 채 멈춤, 사용자 확인, D8): {entered.detail}')
+                ports.slot.set(node_id)
+                drive_in, docked_note = True, entered.detail
 
         # 1) 내림·떼기(실패면 도킹 풀지 않고 파레트 밑 표시, 사용자 확인)
         dropped = _lift(service, action_type, params)
@@ -477,6 +514,18 @@ def with_docking(run_action: RunAction, cfg: DockConfig, ports: DockPorts | None
 
         # 2) 도킹 신호 풂(떨어진 파레트에 다시 붙지 않게)
         ports.announce('')
+
+        # 3') 칸에서 곧게 후진해 나옴(undock_robot 대신, 다시 시도 없음). 실패면 파레트 밑 표시
+        if drive_in:
+            left = _slot_move(ports.leave_slot, node_id, '칸 나오기')
+            if left is None:
+                left = Outcome(False, f'칸 {node_id}에서 나오는 동작이 없음')
+            if not left.ok:
+                ports.under_pallet.mark(f'내린 뒤 칸 {node_id}에서 나오기 실패, 로봇이 파레트 밑에 있음: {left.detail}',
+                                        _refs(params))
+                return Outcome(False, f'내림·뗌은 끝, 칸에서 나오기 실패(파레트 밑, 사용자 확인, D8): {left.detail}')
+            ports.slot.clear()
+            return Outcome(True, f'{dropped.detail}; {docked_note}; {left.detail}'.lstrip('; '))
 
         # 3) undock_robot: 실패하면 한 번만 다시(직선 후진만, BA-05). 셀 자리면 dock_type place_dock(BA-08)
         undocked, failures = _undock(undock_type)

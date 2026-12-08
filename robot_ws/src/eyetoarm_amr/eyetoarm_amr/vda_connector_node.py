@@ -18,6 +18,8 @@ ROS   Nav2 액션 navigate_to_pose(nav2_msgs/NavigateToPose), 동작 서비스(s
 길 그래프 주행(#582, §6.2): `drive_mode: graph`면 order node로 갈 때 navigate_to_pose 한 번 대신 길 그래프(D layout.yaml +
 설정 route_graph.aisle_edges)로 길을 펼쳐 edge마다 navigate_to_pose·backup·spin·drive_on_heading을 부른다(graph_drive.py).
 기본 direct는 지금 동작 그대로. cancelOrder는 지금 도는 동작(어느 액션이든)을 취소한다.
+길 그래프 주행이고 dock_mode nav2이면 출하 칸처럼 설정 직선 줄 끝 자리의 drop은 칸 중심까지 곧게 들어가 내리고 곧게
+후진해 접근점으로 나온다(A 결정 2026-12-09, docking.py·graph_drive.py). 그 drop 뒤에는 undock_robot을 부르지 않는다.
 정밀 도착을 켜면(#608, A 결정 2026-12-08) 정밀 대상 order node로 가는 길의 마지막 navigate_to_pose에만 정밀 BT를 넣는다:
 셀은 회전 지점 TP_CELL_n(뒤 직선 4.15 m는 drive_on_heading 그대로), 출하장은 TP_SHIP, 충전소는 PRE_CHARGER_1. 통로 중간
 node·위치 모를 때 가까운 통로 node로 가는 목표는 기본 BT.
@@ -162,6 +164,7 @@ class VdaConnectorNode(Node):
         self._nav_handle = None                            # 달리는 Nav2 목표(cancelOrder가 취소)
         self._motion = None                                # 그래프 주행의 backup·drive_on_heading·spin(#582)
         self._settler: PoseSettler | None = None           # 그래프 주행 spin 전 멈춤·새 위치 기다림(#612, graph일 때만)
+        self._graph_driver: GraphDriver | None = None      # 길 그래프 주행(graph일 때만, 칸 들어가기·나오기에도 씀)
         docked_slot = DockedSlot()
 
         # 4) 연결부 중심(MQTT 발행은 아래 클라이언트)
@@ -182,6 +185,11 @@ class VdaConnectorNode(Node):
                                    slot=docked_slot)
         self._zone_lock = self._make_zone_lock(g, settings.zone_of_node, group)
         navigate = self._make_navigate(g, settings, docked_slot, group)
+        # 칸까지 들어가 내려놓기(길 그래프 주행 + 도킹 nav2일 때): drop 앞뒤에 직선 전진·후진(docking.py)
+        if dock_ports is not None and self._graph_driver is not None:
+            dock_ports.enter_slot = self._graph_driver.enter_slot
+            dock_ports.leave_slot = self._graph_driver.leave_slot
+            self.get_logger().info(f'칸까지 들어가 내려놓기: {self._graph_driver.drive_in_slots}')
         ports = Ports(navigate=navigate, run_action=with_docking(self._run_action, dock_cfg, dock_ports),
                       zone_lock=self._zone_lock, cancel_navigation=self._cancel_navigation,
                       order_block=under_pallet.order_block,
@@ -254,6 +262,7 @@ class VdaConnectorNode(Node):
                             spin=self._motion.spin, pose=self._get_pose, settled_pose=self._settler.wait,
                             docked_slot=lambda: docked_slot.node_id, cancelled=cancelled)
         driver = GraphDriver(graph, ports, config, self._map_id, log=lambda text: self.get_logger().info(text))
+        self._graph_driver = driver
         self.get_logger().info(f'길 그래프 주행: node {len(graph.nodes)}개, 직선 줄 {graph.lanes}, 회전 허용 {sorted(graph.turn_allowed)}')
         if self._precise.enabled:
             self.get_logger().info('길 그래프 주행 정밀 도착: 정밀 대상 order node로 가는 길의 마지막 navigate에만 '
