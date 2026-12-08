@@ -32,6 +32,9 @@ class ConnectorSettings:
     place_docks: dict[str, PlacePose] = field(default_factory=dict)   # nodeId → 내려놓기 도킹 자리 자세(BA-08)
     place_dock_type: str = DEFAULT_PLACE_DOCK_TYPE
     precise_nodes: tuple[str, ...] = ()   # 정밀 도착 BT로 갈 node(도킹 준비 자세, B-16). BT 경로는 노드 매개변수
+    aisle_edges: list[tuple[str, str]] = field(default_factory=list)   # 길 그래프 통로 edge(#582, D graph.yaml 오면 지움)
+    straight_lanes: list[list[str]] = field(default_factory=list)      # 직선 줄 [회전 지점, node...](#582 r1)
+    turn_allowed_nodes: list[str] = field(default_factory=list)        # 회전해도 되는 접근점(#582 r1)
 
 
 @dataclass(frozen=True)
@@ -111,8 +114,16 @@ def parse_settings(data: dict | None, default_map_id: str) -> ConnectorSettings:
     # 6) 정밀 도착 node 목록(B-16). node 좌표 표에 있어야 함(E order는 nodePosition을 주지 않음)
     precise_nodes = parse_precise_nodes(data.get('precise_arrival', {}) or {}, table)
 
+    # 7) 길 그래프 통로 edge(#582)
+    route = data.get('route_graph', {}) or {}
+    aisle_edges = parse_aisle_edges(route)
+    straight_lanes = _names_lists(route.get('straight_lanes', []), 'route_graph.straight_lanes', min_len=2)
+    turn_allowed = _names_lists([route.get('turn_allowed_nodes', []) or []], 'route_graph.turn_allowed_nodes',
+                                min_len=0)[0]
+
     return ConnectorSettings(table, action_map, dock_ids=dict(dock_ids), zone_of_node=zone_of_node,
-                             place_docks=place_docks, place_dock_type=place_dock_type, precise_nodes=precise_nodes)
+                             place_docks=place_docks, place_dock_type=place_dock_type, precise_nodes=precise_nodes,
+                             aisle_edges=aisle_edges, straight_lanes=straight_lanes, turn_allowed_nodes=turn_allowed)
 
 
 def parse_precise_nodes(section: dict, node_table: dict[str, NavTarget]) -> tuple[str, ...]:
@@ -136,6 +147,36 @@ def parse_precise_nodes(section: dict, node_table: dict[str, NavTarget]) -> tupl
             raise ValueError(f'precise_arrival.nodes {node_id}가 nodes 좌표 표에 없음')
         out.append(node_id)
     return tuple(out)
+
+
+def _names_lists(value, what: str, min_len: int) -> list[list[str]]:
+    """이름 목록의 목록. 이름이 비었거나 길이가 모자라면 ValueError."""
+    if not isinstance(value, list):
+        raise ValueError(f'{what}는 목록')
+    out = []
+    for names in value:
+        if (not isinstance(names, list) or len(names) < min_len
+                or not all(isinstance(v, str) and v and v == v.strip() for v in names)):
+            raise ValueError(f'{what} 항목이 잘못됨: {names!r}')
+        out.append(list(names))
+    return out
+
+
+def parse_aisle_edges(section: dict) -> list[tuple[str, str]]:
+    """`route_graph: {aisle_edges: [[a, b], ...]}` → [(a, b), ...]. 이름이 비거나 모양이 틀리면 ValueError."""
+    if not isinstance(section, dict):
+        raise ValueError('route_graph는 사전')
+    edges = section.get('aisle_edges', []) or []
+    if not isinstance(edges, list):
+        raise ValueError('route_graph.aisle_edges는 [a, b] 목록')
+
+    out = []
+    for pair in edges:
+        if (not isinstance(pair, list) or len(pair) != 2
+                or not all(isinstance(v, str) and v and v == v.strip() for v in pair) or pair[0] == pair[1]):
+            raise ValueError(f'route_graph.aisle_edges 항목이 잘못됨: {pair!r}')
+        out.append((pair[0], pair[1]))
+    return out
 
 
 def parse_place_dock(section: dict) -> tuple[dict[str, PlacePose], str]:

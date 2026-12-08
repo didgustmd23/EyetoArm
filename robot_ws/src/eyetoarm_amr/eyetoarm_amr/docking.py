@@ -210,6 +210,32 @@ class ChargerDock:
             self._node_id, self._dock_id = '', ''
 
 
+class DockedSlot:
+    """로봇이 도킹해 자리에 들어가 있는지(#582 길 그래프 주행의 출발 위치). 도킹 성공 때 그 자리 nodeId, 빠져나오기
+    성공 때 ''. 파레트 도킹(pick)·내려놓기 도킹·충전소 도킹 모두 같다. 메모리에만 둔다."""
+
+    def __init__(self):
+        """처음은 자리 밖."""
+        self._lock = threading.Lock()
+        self._node_id = ''
+
+    @property
+    def node_id(self) -> str:
+        """도킹해 있는 자리 nodeId('' = 아님)."""
+        with self._lock:
+            return self._node_id
+
+    def set(self, node_id: str) -> None:
+        """그 자리에 도킹함."""
+        with self._lock:
+            self._node_id = node_id
+
+    def clear(self) -> None:
+        """빠져나옴."""
+        with self._lock:
+            self._node_id = ''
+
+
 def check_lift_dock_mode(dock_mode: str, dock_check: str) -> None:
     """들기 노드 설정 확인: nav2 도킹이면 도킹 확인은 반드시 토픽 방식(조용히 거리 가안으로 돌지 않게)."""
     if dock_mode not in DOCK_MODES:
@@ -231,6 +257,7 @@ class DockPorts:
     # 넣지 않으면 늘 모름 → 들기 실패 때 움직이지 않는 쪽(#551)
     attached: Callable[[], bool | None] = lambda: None
     charger: ChargerDock = field(default_factory=ChargerDock)   # 충전소에 도킹해 있는지(#558)
+    slot: DockedSlot = field(default_factory=DockedSlot)        # 도킹해 들어가 있는 자리(#582 그래프 출발 위치)
     # 내려놓기 도킹(BA-08, #568): (자리 자세, dock_type) → dock_robot 결과(use_dock_id false). 내려놓기 표가 있으면 필수
     dock_at: Callable[[PlacePose, str], Outcome] | None = None
     # dock_type을 채운 undock_robot(BA-08). 내려놓기 표가 있으면 필수
@@ -243,9 +270,12 @@ RunAction = Callable[[str, str, dict], Outcome]
 def _undock_once(ports: DockPorts, dock_type: str = '') -> Outcome:
     """undock_robot 한 번. dock_type이 있으면 그 종류로(BA-08), 없으면 빈 값(서버가 마지막 도킹 종류를 씀). 예외도 실패."""
     try:
-        return ports.undock_as(dock_type) if dock_type else ports.undock()
+        outcome = ports.undock_as(dock_type) if dock_type else ports.undock()
     except Exception as exc:                      # 예외도 실패: 로봇은 파레트 밑일 수 있으니 표시를 건너뛰지 않음
         return Outcome(False, f'undock_robot 예외 {type(exc).__name__}: {exc}')
+    if outcome.ok:
+        ports.slot.clear()                        # 자리에서 빠져나옴(#582)
+    return outcome
 
 
 def _undock_tries(ports: DockPorts, dock_type: str = '') -> tuple[bool, list[str]]:
@@ -355,6 +385,7 @@ def with_docking(run_action: RunAction, cfg: DockConfig, ports: DockPorts | None
         # 1) 첫 도킹
         first = _dock_at(pose)
         if first.ok:
+            ports.slot.set(node_id)
             return True, ''
 
         # 2) 한 번 물러남: dock_type을 준 undock_robot = 지금 자세에서 직선 후진(재시도 없음)
@@ -366,6 +397,7 @@ def with_docking(run_action: RunAction, cfg: DockConfig, ports: DockPorts | None
         # 3) 다시 도킹(한 번)
         second = _dock_at(pose)
         if second.ok:
+            ports.slot.set(node_id)
             return True, f'내려놓기 도킹 재시도 뒤 성공(첫 실패: {first.detail})'
         why = f'dock_robot 2회 실패(사이에 물러남): {first.detail} / {second.detail}'
         return False, _stop_holding(why, params)
@@ -395,6 +427,7 @@ def with_docking(run_action: RunAction, cfg: DockConfig, ports: DockPorts | None
         docked = ports.dock(dock_id)
         if not docked.ok:
             return Outcome(False, f'dock_robot {dock_id} 실패(붙이기 전): {docked.detail}')
+        ports.slot.set(node_id)
 
         # 2) 들기 노드가 볼 도킹 신호
         ports.announce(load_id)
@@ -473,6 +506,7 @@ def with_docking(run_action: RunAction, cfg: DockConfig, ports: DockPorts | None
             if not docked.ok:
                 return Outcome(False, f'dock_robot {dock_id} 실패, 충전 안 함: {docked.detail}')
             ports.charger.remember(node_id, dock_id)
+            ports.slot.set(node_id)
 
         # 2) 충전 서비스
         charged = _lift(service, action_type, params)
