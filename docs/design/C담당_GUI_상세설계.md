@@ -1,6 +1,6 @@
 # C 담당 GUI·물류 통신 상세설계
 
-문서 버전 0.9 · 설계 초안 · 2026-12-07
+문서 버전 1.0 · 설계 초안 · 2026-12-08
 
 버전 규칙은 기존 C 로봇서버 상세설계와 같습니다. 새 날짜의 변경을 처음 반영할 때 버전을 올리고, 같은 날짜의 추가 수정은 그 버전을 유지합니다.
 
@@ -15,6 +15,7 @@
 | 0.7 | 2026-12-07 | 12/6 진행사항을 완료·미완료로 재정리하고 S8/S9 복구 결과와 추적 자료의 실제 확인 범위를 기록함. |
 | 0.8 | 2026-12-07 | Windows GUI와 중앙 에이전트 간 fake AMR 시뮬레이션 MQTT 명령·상태 연동, GUI 표시 확인, pytest 14건 결과와 검증 경계를 §10·§11.1에 기록함. |
 | 0.9 | 2026-12-07 | 운영 브로커·상태·복구·VDA 식별값의 합의 대기 항목을 담당자별 확인 질문·합의 후 산출물과 함께 §11에 기록하고, 지도 표시의 D 자료 제공 → B 좌표 확인 → C 화면 반영 선행 순서를 명시함. 로컬 시험값은 운영 결정으로 간주하지 않음. 시스템 계획서 §2.8의 합의 대기 목록과 연계함. |
+| 1.0 | 2026-12-08 | 대시보드 독립 동작 사전 점검과 Windows GUI·WSL Gazebo 간 TCP 1.2 복구·재시작 검증 결과를 §10에 기록함. |
 
 ## 1. 목적과 완료 범위
 
@@ -114,6 +115,16 @@ GUI는 Windows의 `dashboard-client/`에서 개발하고 실행합니다. 기존
 - **복구 결과:** 실행 관리자·중앙 에이전트가 확인한 결과만 완료·실패로 표시합니다. 상태 확인이 끊기면 확인 불가로 남깁니다.
 
 최종 버튼 활성 조건, 허용되는 복구 종류, 요청 취소, 실패 후 재시도는 중앙 에이전트·분류 팔 실행 관리자 계약 확정 후 명시합니다.
+
+#### 5.4.1 복구 승인과 결과 표시
+
+| 경로 | 승인과 요청 | 결과 확인 |
+|---|---|---|
+| 물류 작업 복구·취소 (E / MQTT) | 최신 상태에서 대상 작업과 실패 사유를 확인합니다. `BLOCKED`·`FAILED`는 `RETRY`, `PENDING`·`BLOCKED`·`FAILED`는 `CANCEL`을 사용할 수 있습니다. 사용자가 확인창에서 승인하면 GUI가 `task_id`와 새 `request_id`를 보내고, 취소하면 전송하지 않습니다. | 일치하는 `command_reply`에서 접수·거절을 표시합니다. 재시도 후 진행·성공·실패 또는 작업 취소는 최신 `AgentStatus`에서 확인합니다. 응답이 없거나 연결이 끊기면 결과 미확인으로 표시합니다. |
+| 분류 팔 수동 복구 (A / TCP 1.2) | 최신 서버 스냅샷의 `allowed`에 `RECOVER`가 있을 때 ‘조작·설정’의 복구 조건 확인란을 선택한 뒤 RECOVER를 누릅니다. GUI가 `user_confirmed=true`, 현재 세션과 리비전, 새 요청 ID를 전송합니다. 확인란은 전송 뒤 해제됩니다. | `PENDING`이면 결과를 기다립니다. 같은 요청의 최종 응답 또는 설정된 두 단계 결과 알림으로 수락·거절 사유를 표시합니다. 잠금 해제·대기 상태와 START 허용은 최신 스냅샷으로 확인합니다. 응답이 없거나 연결이 끊기면 결과 미확인으로 표시합니다. |
+| 물류 화면의 분류 팔 복구 알림 (E / MQTT) | `AgentStatus.arm_lock_waiting_user`와 `arm_lock_cause`로 복구 대기와 원인을 표시합니다. 현재 물류 화면에서는 이 알림에 대한 분류 팔 승인 명령을 발행하지 않습니다. | 잠금 ID, 승인·실행 주체, 시도 횟수와 최종 복구 결과를 물류 화면에 연결하는 운영 계약은 §11에서 A·E와 확인합니다. |
+
+검증 근거는 §10의 12/7 E MQTT 모의 연동과 12/8 Windows GUI↔WSL Gazebo TCP 연동입니다. 운영 환경에서 승인 요청을 어느 경로로 보낼지와 최종 결과를 화면에 전달할 필드는 A·E와 합의 후 확정합니다.
 
 ### 5.5 E 상태 JSON과 화면 표시
 
@@ -245,10 +256,11 @@ GUI는 Windows의 `dashboard-client/`에서 개발하고 실행합니다. 기존
 | 12/4 (금) | 1. 분류 팔 Gazebo 통합 시나리오에서 GUI 영상 표시, START/STOP 및 분류 결과 확인<br>2. 예외 상태와 화면 표시 확인<br>3. D지도 작업 완료까지 지도 확인 일정 연기<br>4. 담당자 합의가 필요한 연동 항목 정리 | 1. 부분 확인. GUI에서 raw·detect·center 영상 선택 표시가 동작했고, 정렬 중 영상 갱신은 약 2.7~3.1 fps였습니다. START가 수락되어 `RUNNING`을 확인했고, `BOLT_B` 목표 1건은 `TRACK_LOST`, 이어 `BOLT_B`와 `BOLT_A` 각 1건은 정렬 성공 및 `bin_arrival`·`result_sent=true`를 확인했습니다. STOP 뒤 `GET_STATUS`는 `STOPPED`, `START` 허용, `slot_owner=null`을 반환했습니다. TCP `robot_ready=false` 사유는 `ROS_DISCONNECTED`, `SCENE_NOT_READY`로 남았습니다. 자동 정렬은 별도 `/sort_part` 관리 실행 경로라 정렬 성공과 준비 플래그는 별도 상태입니다. 실행 ID `64c88741-5473-443f-9c4d-4d6094ff637a`; WSL `logs/sort_runs.jsonl` 및 GUI/TCP 조회. 전체 시나리오 통과는 아니며, TRACK_LOST 원인 처리, 분류 단계·수량 표시의 C 확인 사건 기준, 재접속·복구·재시작은 미확인입니다.<br>2. 완료(모의 GUI 화면 확인). ‘사용자 확인 대기’ 예제에서 최초로 파레트 상자 필드 변경(`bin` 단일값 → `bins` 목록)에 따른 로딩 오류를 발견해 `logistics.py`를 새 형식으로 수정했습니다. 오래된 상태·비상정지, 위치 미확정, 최신 비상정지·CRITICAL 오류 모의 장면 3개를 추가해 각각 화면을 확인했습니다. 오래된 데이터는 주행/주문 미확인·마지막 위치(현재 위치 아님)·마지막 수신 기준 비상정지/오류로 표시하고, 위치 미확정은 좌표를 현재 위치로 보이지 않으며, 최신 비상정지·오류는 현재 보고로 구분됩니다. 사용자 확인 대기 화면은 작업 실패와 분류 팔 복구 대기를 알림에 표시했습니다. `dashboard-client/tests/test_logistics_display.py`: 9 passed. 모두 로컬 JSON 모의 장면이며 C/E 실제 상태 발행 연동은 미검증입니다.<br>3. D의 지도 ID와 좌표계 산출물이 확정된 뒤 확인을 재개합니다.<br>4. 부분 완료. 설계와 인터페이스 검토에서 자동 복구 승인과 결과 필드, 분류 팔 잠금 상태의 TCP와 GUI 동기화, 중앙 에이전트 운영 연결, 파트 추적률의 정의와 담당자가 미확정인 항목으로 식별해 정리했습니다. C, D, E 및 A 담당자 합의와 실제 연동 검증은 후속 작업입니다. |
 | 12/6 (일) | 1. 중앙 에이전트 VDA/MQTT 로컬 시나리오 확인<br>2. GUI의 AgentStatus·작업·적재함 표시 확인<br>3. MQTT 연결 끊김·재연결 확인<br>4. 잠금·복구 상태 계약 대조 및 S8/S9 재검증<br>5. 사용자 승인 9개 명령의 GUI 구현<br>6. 파트 추적 코드·자료 출처 확인 | 1. 완료(로컬 시뮬레이션). S1을 통과했습니다. [결과](../../outputs/central_agent/scenarios/20261206-210737/results.json). fake AMR 기반이며 실물 이동 로봇 시험은 아닙니다.<br>2. 완료(실제 GUI·로컬 브로커). retained AgentStatus `RUN-20261206-210741` 순번 31을 수신했습니다. 물류 작업 목록, 적재함 9개, P4 BOLT_A 7/10 및 P3 BOLT_A 10/10을 확인했습니다. GUI는 `--demo --mqtt-status`였고 물류 상태만 실제 MQTT에서 받았습니다.<br>3. 완료(실제 GUI·로컬 브로커). Mosquitto 중지 시 접속 실패와 화면 데이터 초기화를, 재시작 후 브로커 재연결을 확인했습니다. 재시작으로 retained 상태가 사라져 새 상태는 별도 대기 상태였습니다.<br>4. 완료(계약 대조·시뮬레이션). C `GetSortRun`은 `lock_id`, `lock_cause`, `recovery_attempts` 등을 제공하고 E는 복구 결과를 이벤트 로그에 씁니다. 추가 S8/S9가 2/2 통과했습니다. C fake 서비스에서 `PURGE_FAILED` 잠금과 `recover_run` 결과를 확인했고, E 로그에는 S8 `accepted=true / RECOVERED`, S9 `accepted=false / RECOVERY_FAILED`가 기록됐습니다. [S8/S9 결과](../../outputs/central_agent/scenarios/20261206-234414/results.json). 다만 GUI용 `AgentStatus`에는 잠금 대기·원인만 있어 잠금 ID·시도 횟수·복구 최종 결과는 화면으로 전달되지 않습니다. 실물 검증은 아닙니다.<br>5. 완료(구현·로컬 검증). 사용자가 승인한 START/PAUSE/RESUME/STOP, SET_AUTO_RECOVERY, RETRY/CANCEL, SET_MAX_COUNT, EMPTY_BIN을 물류 관제 GUI에 연결했습니다. 상태 신선도·운전 모드·작업 상태로 조작을 제한하고, 위험 변경 확인·요청 ID 대조·응답 시간 초과 처리를 추가했습니다. 명령/ MQTT 테스트 5개와 물류 표시 테스트 9개 통과, fake echo로 9개 명령 왕복, Qt offscreen 화면·상태 잠금 확인. 실제 중앙 에이전트나 로봇에는 명령을 보내지 않았습니다.<br>6. 부분 완료(자료 확인). A 설계는 추적기 1차를 미커밋 내부 실험으로 기록하며 해당 `vision/tracking.py`가 현재 저장소에 없습니다. C에는 실행별 `part_track_id`와 결과가 있으나 통합 추적률의 분자·분모·자료 원본·담당은 정해져 있지 않아 산출하지 않았습니다. |
 | 12/7 (월) | 1. Windows GUI와 중앙 에이전트 간 MQTT 명령·상태 연동 확인<br>2. AgentCommand 9종 fake AMR 시뮬레이션 왕복 확인<br>3. 대시보드 테스트 전체 실행<br>4. 계약 상태 주석 대조<br>5. GUI 승인형 복구 흐름(E MQTT·TCP) 연동 확인 | 1. 완료(시뮬레이션). Windows GUI를 `--demo --mqtt-status`로 실행해 AgentStatus, 작업, 적재함 상태를 수신했습니다. GUI에서 START를 보내 `accepted`와 `RUNNING`, STOP 뒤 `OFF`를 확인했습니다.<br>2. 완료(로컬 MQTT·fake AMR/fake 분류팔). `standalone.launch.py fail:=pick`과 별도 MQTT 시험 클라이언트(`requester=GUI`)로 START, PAUSE, RESUME, STOP, SET_AUTO_RECOVERY, RETRY, CANCEL, SET_MAX_COUNT, EMPTY_BIN을 각각 전송했고 모두 `accepted=true`를 받았습니다. `RUNNING → PAUSED → RUNNING`, `STOPPING → OFF` 상태 전이를 확인했습니다. 기록: [중앙 에이전트 실행 로그](../../outputs/central_agent/logs/central_agent-20261207-121758.jsonl). `restore:=false` 실행으로 `outputs/central_agent/state.json`이 초기화·갱신됐습니다.<br>3. 완료. Windows Python 사용자 환경에 pytest 8.4.2를 설치하고 `dashboard-client`에서 `python -m pytest tests/test_agent_commands.py tests/test_agent_mqtt.py tests/test_logistics_display.py -q` 실행, 14 passed.<br>4. EC-01은 E 상세설계 결정표에서 C 확인 완료로 기록돼 있으나 `AgentCommand.srv`에는 `DRAFT` 주석이 남아 있습니다. 필드·토픽 변경은 하지 않았습니다. `EMPTY_BIN` 명칭은 E 제안으로 임시 상태입니다.<br>5. 완료(시뮬레이션 연동; 실제 C ROS/MoveIt 공동 시험 제외). E MQTT는 GUI RETRY 승인 → `accepted` → 새 주문 `T1#2` → `SUCCEEDED`, GUI CANCEL 승인 → T3 `취소됨`을 확인했습니다. [S9](../../outputs/central_agent/scenarios/20261207-123345/results.json)는 13.6초 PASS였고 같은 AgentStatus의 `분류 팔 복구 대기 · PURGE_FAILED` 알림을 GUI에서 확인했습니다. C/TCP는 격리 로컬 GUI와 저장소 TCP 1.2 서버 처리기를 연결하고 양쪽 `two_stage_results=true`로 시험했습니다. 응용 E-STOP 뒤 GUI에서 복구 조건을 확인하고 RECOVER를 승인해 `PENDING` 접수, 동일 요청 ID의 `last_request` 최종 `ACCEPTED / RECOVER_STARTED`, 다음 `IDLE` 스냅샷을 확인했습니다. C 측 `test/test_tcp_v12.py` 54개 통과. [GUI 송수신 기록](../../dashboard-client/logs/gui/1796614841053293900-b6fa1e420e5b4d638309f235ac42ad57.jsonl). TCP 실행 제어는 fake 서비스이며 실제 C ROS/MoveIt 서버 공동 시험은 요청 범위에서 제외했습니다.<br>6. 부분 완료(독립 동작 사전 점검, 2026-12-07). GUI: `eyetoarm` Conda Python 3.12.15 환경 진단 PASS, `test_d_gui.py`·`test_d_client_v12.py` 53 passed(Python 3.12.15, pytest 8.4.2; pytest는 해당 환경에만 설치). 중앙 에이전트: `run_scenarios` 전체 10/10 PASS, [결과](../../outputs/central_agent/scenarios/20261207-141327/results.json). |
+| 12/8 (화) | 1. 대시보드 독립 동작 사전 점검<br>2. WSL Gazebo 연동 및 복구 흐름 검증 | 1. **완료.** Windows 환경 진단 통과. GUI·TCP·MQTT·물류 표시 등 기존 점검 72건과 모의 TCP 두 단계 응답 시험 5건 통과. 후속 GUI·TCP 회귀 시험은 Gazebo 종료 후 58건 모두 통과했습니다.<br>2. **완료(Gazebo 시뮬레이션).** 서버의 STOP 중 상태 조회 타임아웃을 수정했습니다. WSL 서버 빌드와 테스트 415건이 통과했고, 분류 중 STOP으로 부품 보유 잠금이 걸린 뒤 복구·재시작·정지까지 확인했습니다. GUI는 RECOVER 접수(`PENDING`) 후 최종 결과를 기다리도록 수정했습니다. Windows 대시보드에서 E-STOP → 복구 승인 → 복구 성공 → 재시작 → 최종 정지를 확인했으며, 약 68초의 복구 대기 중 시간 초과 표시나 RECOVER 재전송이 없었습니다. |
 
 ## 11. 구현 전 결정·확인 목록
 
-아래 표는 2026-12-07 기준 합의 상태와 후속 확인 사항입니다. 로컬 fake·시뮬레이션 시험 결과와 운영 계약 확정을 구분합니다. 담당자 회신 전에는 미결·임시안으로 유지하고 오늘 운영값을 새로 확정하지 않습니다. 담당자에게 보낼 질문과 합의 후 산출물을 함께 적어, 회신이 오면 구현 범위와 문서 반영 지점을 추적할 수 있게 합니다.
+아래 표는 2026-12-08 기준 합의 상태와 후속 확인 사항입니다. 로컬 fake·시뮬레이션 시험 결과와 운영 계약 확정을 구분합니다. 담당자 회신 전에는 미결·임시안으로 유지하고 오늘 운영값을 새로 확정하지 않습니다. 담당자에게 보낼 질문과 합의 후 산출물을 함께 적어, 회신이 오면 구현 범위와 문서 반영 지점을 추적할 수 있게 합니다.
 
 | 항목 | 확인 담당 | 합의할 질문 | 합의 후 산출물·반영 위치 | 현재 상태 |
 |---|---|---|---|---|
@@ -257,12 +269,12 @@ GUI는 Windows의 `dashboard-client/`에서 개발하고 실행합니다. 기존
 | 분류 팔 잠금·원인·시도 횟수 조회 및 TCP 화면 동기화 | C·E·A(로봇 실행) | `get_run` 결과의 기준 소유자는 누구인가? TCP↔E↔GUI 필드와 갱신·오래됨 판정은 어떻게 매핑하는가? | 필드별 소유자·출처·갱신 기준 표; §6.3 및 §11.1 | 합의 대기. |
 | 상자 개수 화면의 단일 입력 경로 | C·E | 화면은 어떤 단일 상태 필드를 기준으로 상자 개수를 표시하는가? | 현행 E 파레트 등록부(`AgentStatus`); §6.2 | 확정. (§6.2) |
 | 상태 발행 주기·순번, 일시정지, 최대 개수 설정, 복구 경로 | C·E·A(로봇 실행) | 최종 상태 전이·순번 규칙, 발행 주기·QoS·retain·오래됨 판정은 무엇인가? `EMPTY_BIN` 명칭은 유지하는가? | 상태 전이표와 발행 정책, 명령 이름; §6.2 및 테스트 시나리오 | 로컬 fake AMR에서 명령 접수와 상태 전이는 확인(§10, 12/7). 운영 계약과 명칭은 합의 대기. |
-| VDA `actionType`, topic 식별값, 발행 주기·QoS·오래됨 기준 | C·A(로봇 실행)·E | 운영 `interfaceName`·`manufacturer`·`serialNumber`·로봇 ID는 무엇인가? 허용 `actionType`, 발행 주기·QoS·retain·오래됨 기준은 무엇인가? | 운영 식별값과 메시지 정책표; VDA 설정·§6.1 및 검증 시나리오 | 합의 대기. 코드·시험값을 운영값으로 간주하지 않음. |
-| 지도/로봇 좌표계·경로 자료 형식 | D(지도·좌표), B(좌표 기준 확인), C(화면 반영) | 지도 ID·파일·좌표 프레임/단위·경로 자료 형식과 로봇 pose 변환 기준은 무엇인가? | D 지도 자료와 좌표 설명, B 확인 결과; 수령 후 GUI 지도 표시 설계·구현 | 선행자료 대기. 자료 수령과 B 확인 뒤 재개하며 오늘의 필수 구현 범위에서 제외. |
+| VDA 동작·토픽 및 운영 메시지 정책 | C·A(로봇 실행)·E | EC-02에서 확인한 식별값을 실제 배포에도 동일하게 적용하는가? 발행 주기·QoS·retain·오래됨 판정은 무엇인가? | VDA 연결 설정과 메시지 정책표; §6.1 | 부분 확정. [E 회신표](E담당_협업_요청_초안.md)의 EC-02·EX-02에서 `vda5050/v3/eyetoarm/amr_1/…`, `pick`·`drop`, `stopCharging` 전달 방식을 확인했습니다. 운영 적용 범위와 메시지 정책은 회신 대기입니다. |
+| 지도/로봇 좌표계·경로 자료 형식 | D(지도 제공) → B(좌표 확인) → C(화면 반영), A(라이다 높이 확정) | 배포할 지도 판·`mapId`와 경로 형식은 무엇이며 B의 위치 출력이 같은 좌표 기준을 사용하는가? | 지도 파일·좌표 설명·B 확인 결과; §5.2 지도 표시와 검증 | 가안 자료 확인. [D 상세설계](D담당_지도_좌표_상세설계.md)의 `sort_classroom_v1`(라이다 0.06 m 가안), YAML·PGM이 있습니다. A의 라이다 높이 확정과 D 전달, B 좌표 확인 뒤 GUI에 반영합니다. |
 
 **진행 순서:** C 담당 범위에서는 질문 목록과 현재 로컬 동작 근거를 유지합니다. 운영 브로커·VDA·상태/복구 계약은 각 담당자의 회신과 합의 기록을 받은 뒤 설정·화면·테스트에 반영합니다. 지도 표시는 D 자료 제공 → B 좌표 기준 확인 → C 화면 반영 순서로 진행합니다. 다른 담당자의 값 확정이나 서버 구현을 C의 완료 조건으로 간주하지 않습니다.
 
-2026-12-07에는 새 운영값을 확정하지 않았습니다. fake·로컬 시험 결과는 동작 근거로만 유지합니다. 각 합의 대기 항목은 담당자 회신·결정 날짜가 확인된 뒤에만 상태를 갱신하고 본문·설정에 반영합니다.
+**12/8 추적 결과.** ① A·E와 운영 복구 승인 경로 및 화면 결과 필드를 먼저 확인합니다. ② E와 운영 환경 담당자에게 운영 브로커 설정, 상태 발행·재접속 정책, `EMPTY_BIN` 명칭을 확인합니다. ③ 지도는 A 확정 및 D 자료 전달 후 B의 좌표 확인을 받습니다. 회신을 받으면 항목별 결정 날짜·근거·GUI 반영 위치를 이 표에 기록합니다. 로컬 시험값은 검증 근거로 보관합니다.
 
 ### 11.1 진행 현황 및 다음 확인
 
@@ -271,11 +283,11 @@ GUI는 Windows의 `dashboard-client/`에서 개발하고 실행합니다. 기존
 | 1. 통합 시나리오 GUI 표시 | 12/4, 실행 ID `64c88741-5473-443f-9c4d-4d6094ff637a`; WSL `logs/sort_runs.jsonl` 및 GUI/TCP 조회. GUI의 raw·detect·center 영상, START/STOP, `TRACK_LOST`, 분류 완료 결과와 `bin_arrival`·`result_sent=true`, `robot_ready=false` 사유 표시를 확인했습니다. | 부분 확인. 전체 시나리오 통과 아님. TRACK_LOST 원인 처리와 재접속·복구·재시작은 미확인. 다음은 전체 통합 시나리오 완주 및 화면·기록 대조입니다. |
 | 2. 예외 상태와 화면 표시 | 로컬 JSON 예제 3종(오래된 상태·비상정지, 위치 미확정, 최신 비상정지·CRITICAL 오류)과 사용자 확인 대기 모의 장면, 실제 로컬 MQTT AgentStatus를 사용해 확인. dashboard-client/tests/test_logistics_display.py 9개 통과 기록. | 모의 예외 장면과 실제 AgentStatus 수신·적재함 표시는 확인 완료. 실제 이동 로봇 연동과 오래된 상태 시간 경계 검증은 별도이며, 최신 검증 결과는 §10의 12/6 기록을 참조합니다. |
 | 3. MQTT 연결 끊김·재연결 화면 | 12/6. 로컬 Mosquitto를 중지·재실행하고 Windows 대시보드 물류 관제 화면을 관찰했습니다. | 확인 완료. 연결 실패 문구와 상태 데이터 초기화, 브로커 복구 후 재연결을 확인했습니다. 재시작 뒤 retained 상태가 없어 현재는 새 상태 수신 대기이며, 새 발행은 미확인입니다(§10). |
-| 4. 지도 표시 | 지도 ID와 좌표계 산출물은 D 담당 작업 선행 조건. | 일정 연기. D가 지도 ID·좌표계·경로 형식을 확정한 뒤 재개합니다. |
+| 4. 지도 표시 | D의 `sort_classroom_v1` 가안과 저장소 지도 파일을 확인했습니다. | 운영 지도 판·좌표 계약 확인 대기. §11의 D → B → C 순서를 따릅니다. |
 | 5. 미확정 연동 항목 | 사용자 승인에 따라 E `AgentCommand` 9종 GUI는 구현·검증 완료. 추가 S8/S9(2/2)에서 C `GetSortRun`의 잠금 ID를 E가 읽고, E 이벤트 로그에 복구 완료/실패(`RECOVERED`·`RECOVERY_FAILED`)가 기록됨을 확인했습니다. A 설계의 추적기 1차는 내부 미커밋 실험이며 해당 vision 소스와 통합 관측 기록은 저장소에 없습니다. | 바로 확인할 수 있는 사실과 계약 경계를 확인했습니다. GUI는 기존 `AgentStatus` 필드(잠금 대기·원인)만 표시합니다. 잠금 ID·시도 횟수와 복구 결과의 GUI 표시에는 AgentStatus 필드/이벤트 전달 계약 확장이 필요합니다. 파트 추적률은 자료·분자·분모가 없어 현재 계산할 수 없습니다. ROS/TCP/MQTT 공용 계약은 담당자 결정 없이 변경하지 않았습니다. 근거: §10 12/6 항목 8, A §4·§13.1, `AgentStatus.msg`, `GetSortRun.srv`. |
 | 6. 설계 진행 현황 갱신 | 위 결과와 재현 기준, 완료/보류 구분을 §10 및 이 절에 반영했습니다. | 문서 정리 완료. 미확정 항목의 담당자 합의와 실연동 검증은 별도 후속 작업입니다. |
 | 7. 대시보드↔중앙 에이전트 시뮬레이션 연동 | 12/7. Windows GUI의 START/STOP 화면 조작과 상태 수신, fake AMR 연동에서 AgentCommand 9종, `PAUSED`·`STOPPING` 전이를 확인했습니다. 관련 GUI 테스트 14개 통과. | 시뮬레이션 범위 완료. Gazebo·실물 이동 로봇·운영 브로커 주소/인증은 검증하지 않았습니다. `AgentCommand.srv`의 `DRAFT` 주석과 `EMPTY_BIN` 임시 명칭은 후속 문서 정리 항목입니다. |
-| 8. 복구 승인 흐름 연동 검증 | E MQTT에서는 fake AMR 실패 작업 RETRY 승인 후 `T1#2` `SUCCEEDED`, CANCEL 승인 후 T3 `취소됨`, S9 `PURGE_FAILED` 복구 대기를 확인했습니다. TCP 1.2는 격리 로컬 GUI↔저장소 서버 처리기 시험에서 `PENDING` → 같은 요청 ID의 `last_request` 최종 `ACCEPTED / RECOVER_STARTED` → `IDLE` 스냅샷을 확인했습니다. | E MQTT 승인·상태 반영, 분류 팔 복구 대기 표시, C/TCP 1.2의 두 단계 응답 처리는 시뮬레이션 연동에서 확인 완료. TCP 시험의 C 실행 서비스는 fake이며 실제 C ROS/MoveIt 서버 공동 시험은 남아 있습니다. 잠금 ID·시도 횟수·최종 복구 결과는 GUI AgentStatus 계약에 없어 화면 검증 대상에서 제외했습니다. GUI TCP 1.2 시험 기록은 §10 12/7 항목 5를 참조합니다. |
+| 8. 복구 승인 흐름 연동 검증 | E MQTT에서는 fake AMR 실패 작업 RETRY 승인 후 `T1#2` `SUCCEEDED`, CANCEL 승인 후 T3 `취소됨`, S9 `PURGE_FAILED` 복구 대기를 확인했습니다. TCP 1.2는 격리 로컬 GUI↔저장소 서버 처리기 시험에서 `PENDING` → 같은 요청 ID의 `last_request` 최종 `ACCEPTED / RECOVER_STARTED` → `IDLE` 스냅샷을 확인했습니다. | E MQTT 승인·상태 반영, 분류 팔 복구 대기 표시, C/TCP 1.2의 두 단계 응답 처리는 시뮬레이션 연동에서 확인 완료. 12/8 Windows GUI↔WSL Gazebo에서 실제 서버와의 TCP 복구 승인·결과 표시·재시작·정지도 확인했습니다(§10). 경로별 승인과 상태 표시 기준은 §5.4.1에 정리했습니다. 물류 화면의 분류 팔 잠금 ID·시도 횟수·최종 복구 결과 전달은 운영 계약 합의 대기입니다. |
 
 ## 12. 참고 문서
 

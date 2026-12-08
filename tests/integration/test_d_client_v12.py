@@ -22,7 +22,7 @@ from PySide6.QtCore import QCoreApplication, QEvent  # noqa: E402
 from PySide6.QtNetwork import QAbstractSocket  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from eyetoarm.gui.client import StatusLink, _now_ms  # noqa: E402
+from eyetoarm.gui.client import RUN_FINAL_TIMEOUT_MS, StatusLink, _now_ms  # noqa: E402
 from eyetoarm.tcp import protocol  # noqa: E402
 
 FAST = dict(readiness_poll_ms=30, readiness_timeout_ms=300, status_watchdog_ms=400, reconnect_ms=40,
@@ -352,8 +352,8 @@ class Snapshot(V12Case):
 
 
 class TimeoutAndCorrelation(V12Case):
-    def _request_run_with_pending_receipt(self, action):
-        self.link.config["two_stage_results"] = True
+    def _request_run_with_pending_receipt(self, action, *, two_stage=True):
+        self.link.config["two_stage_results"] = two_stage
         if action == "RECOVER":
             self.peer.snapshot = snap("RECOVERY_REQUIRED", 13, ("STOP", "RECOVER"), hold="HOLD_UNKNOWN")
             self.peer.push(run_status(snapshot=self.peer.snapshot))
@@ -391,8 +391,8 @@ class TimeoutAndCorrelation(V12Case):
     def test_two_stage_recover_timeout_clears_wait_without_resending(self):
         before = _now_ms()
         record = self._request_run_with_pending_receipt("RECOVER")
-        self.assertLessEqual(before + 45_000, record.deadline_ms)
-        self.assertLessEqual(record.deadline_ms, _now_ms() + 45_000)
+        self.assertLessEqual(before + RUN_FINAL_TIMEOUT_MS["RECOVER"], record.deadline_ms)
+        self.assertLessEqual(record.deadline_ms, _now_ms() + RUN_FINAL_TIMEOUT_MS["RECOVER"])
         self.assertFalse(self.link.sort_allowed("RECOVER")[0])
         record.deadline_ms = 0
         self.link._run_tick()
@@ -409,6 +409,19 @@ class TimeoutAndCorrelation(V12Case):
         self.peer.push(notice)
         self.assertTrue(until(lambda: record.final_notice_received))
         self.assertTrue(record.final)
+
+    def test_default_recover_waits_for_direct_result_after_pending(self):
+        record = self._request_run_with_pending_receipt("RECOVER", two_stage=False)
+        self.assertGreater(record.deadline_ms - _now_ms(), 56_000)
+        self.assertFalse(until(lambda: record.final, 0.55))
+        self.assertEqual(len(self.peer.sort_requests()), 1)
+        self.peer.snapshot = snap(rev=14)
+        self.peer.push(run_status(snapshot=self.peer.snapshot))
+        self.assertTrue(until(lambda: self.link.run_snapshot["run_revision"] == 14))
+        self.assertFalse(record.final)
+        self.peer.push(run_status(record.request_id, "ACCEPTED", "RECOVER_STARTED", self.peer.snapshot))
+        self.assertTrue(until(lambda: record.final))
+        self.assertEqual(record.code, "RECOVER_STARTED")
 
     def _request_stop_with_receipt(self):
         self.link.config["two_stage_results"] = True
