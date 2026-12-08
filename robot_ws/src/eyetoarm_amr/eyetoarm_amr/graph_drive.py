@@ -30,6 +30,13 @@ from eyetoarm_amr.route_graph import RouteGraph, Step, wrap_angle
 
 DRIVE_MODES = ('direct', 'graph')
 
+# 이 각보다 작게 어긋나 있으면 spin을 부르지 않는다.
+# 근거: Nav2 spin은 아주 작은 각을 줘도 최소 각속도(0.4 rad/s)와 속도 다듬기 감속 때문에 더 돈다
+# (Gazebo 창고 판에서 상대 각 0°로 부른 spin이 실제로 4.6° 돌았다). 작은 각을 돌리면 오히려 어긋남이 커진다.
+# 2°는 B 정밀 도착 판정 방향 허용(precise_goal_checker yaw 0.05 rad ≈ 2.9°)보다 작아,
+# 생략해도 남는 방향 차이가 B가 도착으로 받아 주는 범위 안이다.
+SPIN_SKIP_RAD = math.radians(2.0)
+
 
 @dataclass(frozen=True)
 class GraphDriveConfig:
@@ -237,6 +244,11 @@ class GraphDriver:
         relative = wrap_angle(step.heading - pose[2])
         self._log(f'spin 각: 멈춘 뒤 AMCL 방향 {math.degrees(pose[2]):.1f}° → 줄 방향 '
                   f'{math.degrees(step.heading):.1f}°, 상대 {math.degrees(relative):+.1f}°')
+
+        # 4) 거의 맞으면 돌지 않음(작은 spin은 더 돌아 어긋남이 커짐)
+        if abs(relative) < SPIN_SKIP_RAD:
+            self._log(f'spin 생략: 상대 각 {math.degrees(relative):+.1f}°가 {math.degrees(SPIN_SKIP_RAD):.1f}° 미만')
+            return Outcome(True, 'spin 생략(이미 줄 방향)')
         return self._ports.spin(relative, cfg.spin_time_allowance_s)
 
 

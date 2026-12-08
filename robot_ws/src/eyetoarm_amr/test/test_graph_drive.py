@@ -181,8 +181,8 @@ def test_bad_aisle_edges_are_rejected(edges, message):
 # ---------------------------------------------------------------- 4 시나리오
 
 def test_cell_1_pick_to_ship_1_drop():
-    """CELL_1에서 pick 뒤(자리에 도킹, +y를 봄): 자리 → TP_CELL_1 후진 4.80 m 한 번 → 통로 navigate → TP_SHIP에서 출하 줄
-    방향으로 spin → 전진 0.20 m로 PRE_SHIP_1(접근점에서 돌지 않음)."""
+    """CELL_1에서 pick 뒤(자리에 도킹, +y를 봄): 자리 → TP_CELL_1 후진 4.80 m 한 번 → 통로 navigate → TP_SHIP에서 이미
+    출하 줄 방향이라 spin 생략(2° 미만은 돌지 않음) → 전진 0.20 m로 PRE_SHIP_1(접근점에서 돌지 않음)."""
     motion = FakeMotion(docked='CELL_1', pose=(0.16, -0.50, HALF_PI))
     out = driver(motion).navigate('SHIP_1', NODES['SHIP_1'])
     assert out.ok, out.detail
@@ -191,8 +191,7 @@ def test_cell_1_pick_to_ship_1_drop():
         ('nav', -6.865, -5.3, round(HALF_PI, 4)),             # AISLE_R_B, 다음 edge(→ AISLE_M_B) 방향 +y
         ('nav', -6.865, 1.65, round(math.pi, 4)),             # AISLE_M_B, 다음(→ TP_SHIP) −x
         ('nav', -7.425, 1.65, round(-HALF_PI, 4)),            # TP_SHIP, 다음 출하 줄(→ PRE_SHIP_1) −y
-        ('spin', 0.0, 20.0),                                  # navigate가 이미 줄 방향으로 세움(상대 각 0)
-        ('drive', 0.2, 0.10, 4.0),
+        ('drive', 0.2, 0.10, 4.0),                            # navigate가 이미 줄 방향으로 세워 spin 생략(상대 각 0)
     ]
 
 
@@ -241,13 +240,13 @@ def test_already_at_destination_does_not_move():
 # ---------------------------------------------------------------- 위치 모름
 
 def test_unknown_position_goes_to_nearest_turn_node_first():
-    """위치 모름: AMCL 자세에서 가장 가까운 회전 지점·통로 node로 navigate(지금 방향) 한 뒤 거기서 길을 펼친다."""
+    """위치 모름: AMCL 자세에서 가장 가까운 회전 지점·통로 node로 navigate(지금 방향) 한 뒤 거기서 길을 펼친다.
+    TP_SHIP navigate가 이미 줄 방향으로 세우므로 spin은 생략(2° 미만은 돌지 않음)."""
     motion = FakeMotion(pose=(-6.5, 1.0, 0.3))                # AISLE_M_B (−6.865, 1.65) 가까이
     out = driver(motion).navigate('SHIP_1', NODES['SHIP_1'])
     assert out.ok, out.detail
     assert motion.calls[0] == ('nav', -6.865, 1.65, 0.3)
-    assert motion.calls[1:] == [('nav', -7.425, 1.65, round(-HALF_PI, 4)),
-                                ('spin', 0.0, 20.0), ('drive', 0.2, 0.10, 4.0)]
+    assert motion.calls[1:] == [('nav', -7.425, 1.65, round(-HALF_PI, 4)), ('drive', 0.2, 0.10, 4.0)]
 
 
 @pytest.mark.parametrize('pose', [(0.16, -1.15, HALF_PI), (0.25, -3.0, HALF_PI), (0.10, 2.0, -HALF_PI),
@@ -450,12 +449,13 @@ def start_cases():
 
 
 def test_ship_2_pick_backs_out_to_turn_point_in_one_go():
-    """SHIP_2 pick 뒤: SHIP_2 → TP_SHIP 후진 2.00 m 한 번(0.65 + 1.35, 비어 있는 SHIP_1 자리를 지남), 접근점에서 회전 없음."""
+    """SHIP_2 pick 뒤: SHIP_2 → TP_SHIP 후진 2.00 m 한 번(0.65 + 1.35, 비어 있는 SHIP_1 자리를 지남), 접근점에서 회전 없음.
+    TP_CELL_1 navigate가 이미 셀 줄 방향으로 세우므로 spin은 생략(2° 미만은 돌지 않음)."""
     motion = FakeMotion(docked='SHIP_2', pose=(-7.425, -0.35, -HALF_PI))
     out = driver(motion).navigate('CELL_1', NODES['CELL_1'])
     assert out.ok, out.detail
     assert motion.calls[0] == ('backup', 2.0, 0.10, 40.0)
-    assert kinds(motion) == ['backup', 'nav', 'nav', 'nav', 'spin', 'drive']   # TP_SHIP에서 AISLE_M_B·AISLE_R_B·TP_CELL_1
+    assert kinds(motion) == ['backup', 'nav', 'nav', 'nav', 'drive']   # TP_SHIP에서 AISLE_M_B·AISLE_R_B·TP_CELL_1
 
 
 @pytest.mark.parametrize('at, distance', [('PRE_SHIP_1', 0.2), ('PRE_SHIP_2', 1.35)])
@@ -471,12 +471,12 @@ def test_ship_drop_departure_backs_out_to_turn_point(at, distance):
 
 def test_charger_departure_turns_only_at_allowed_approach():
     """충전 뒤(충전소에 도킹, +y를 봄) → SHIP_2: 충전소 → 접근점 후진 0.65 m → 접근점(빈 로봇 회전 허용)에서 TP_SHIP으로
-    navigate → TP_SHIP에서 줄 방향 spin → 줄 안 전진 0.20·1.15 m."""
+    navigate → TP_SHIP에서 이미 줄 방향이라 spin 생략(2° 미만은 돌지 않음) → 줄 안 전진 0.20·1.15 m."""
     motion = FakeMotion(docked='CHARGER_1', pose=(-7.425, 5.50, HALF_PI))
     out = driver(motion).navigate('SHIP_2', NODES['SHIP_2'])
     assert out.ok, out.detail
     assert motion.calls == [('backup', 0.65, 0.10, 13.0), ('nav', -7.425, 1.65, round(-HALF_PI, 4)),
-                            ('spin', 0.0, 20.0), ('drive', 0.2, 0.10, 4.0), ('drive', 1.15, 0.10, 23.0)]
+                            ('drive', 0.2, 0.10, 4.0), ('drive', 1.15, 0.10, 23.0)]
 
 
 def test_wrong_heading_at_no_turn_node_is_refused_before_moving():
@@ -588,6 +588,26 @@ def test_spin_angle_uses_settled_pose_not_lagging_amcl():
     assert spin == [('spin', -0.1, 20.0)]                     # 늦은 값이면 −0.1 + 0.3 = +0.2
     assert motion.settle_timeouts == [10.0]                   # 기다림 상한(GraphDriveConfig 기본)
     assert motion.pose_value[2] == pytest.approx(-HALF_PI)    # spin 뒤 실제 방향 = 줄 방향
+
+
+def test_spin_skipped_when_already_on_lane_heading():
+    """멈춘 뒤 방향이 줄 방향과 2° 안이면 spin을 부르지 않고 바로 직선으로 간다."""
+    motion = FakeMotion(pose=(0.16, -3.75, HALF_PI + math.radians(1.0)))
+    out = driver(motion, at='TP_CELL_1').navigate('CELL_1', NODES['CELL_1'])
+
+    assert out.ok, out.detail
+    assert 'spin' not in kinds(motion)
+    assert kinds(motion)[-1] == 'drive'
+
+
+def test_spin_runs_when_off_by_more_than_skip_angle():
+    """멈춘 뒤 방향이 줄 방향과 2°보다 많이 어긋나면 그 차이만큼 spin을 부른다."""
+    motion = FakeMotion(pose=(0.16, -3.75, HALF_PI + math.radians(2.5)))
+    out = driver(motion, at='TP_CELL_1').navigate('CELL_1', NODES['CELL_1'])
+
+    assert out.ok, out.detail
+    spins = [c[1] for c in motion.calls if c[0] == 'spin']
+    assert spins == [pytest.approx(-math.radians(2.5), abs=1e-4)]
 
 
 def test_spin_not_run_when_settle_times_out():

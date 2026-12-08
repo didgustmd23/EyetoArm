@@ -29,14 +29,15 @@ def nav_targets(motion):
 # ---------------------------------------------------------------- 마지막 navigate 표시
 
 def test_cell_destination_marks_only_turn_point():
-    """CELL_2(SHIP_1 pick 뒤): 통로 두 곳은 '', 회전 지점 TP_CELL_2만 CELL_2. 그 뒤 spin·직선 4.15 m는 그대로."""
+    """CELL_2(SHIP_1 pick 뒤): 통로 두 곳은 '', 회전 지점 TP_CELL_2만 CELL_2. 그 뒤 직선 4.15 m는 그대로.
+    TP_CELL_2 navigate가 이미 셀 줄 방향으로 세우므로 spin은 생략(2° 미만은 돌지 않음)."""
     motion = FakeMotion(docked='SHIP_1', pose=(-7.425, 0.80, -HALF_PI))
 
     out = driver(motion).navigate('CELL_2', NODES['CELL_2'])
 
     assert out.ok, out.detail
     assert nav_targets(motion) == [(-6.865, 1.65, ''), (-6.865, 5.3, ''), (0.16, 5.3, 'CELL_2')]
-    assert [c[0] for c in motion.calls] == ['backup', 'nav', 'nav', 'nav', 'spin', 'drive']
+    assert [c[0] for c in motion.calls] == ['backup', 'nav', 'nav', 'nav', 'drive']
     assert motion.calls[-1] == ('drive', 4.15, 0.10, 83.0)
 
 

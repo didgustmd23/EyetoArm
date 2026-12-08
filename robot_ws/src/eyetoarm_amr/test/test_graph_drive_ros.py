@@ -173,8 +173,9 @@ def seconds(duration):
 
 def test_graph_goals_have_right_fields(connector):
     """위치 모름 → TP_CELL_2로 navigate → spin(상대 각 = 줄 방향 − AMCL 방향) → drive_on_heading 4.15 m(양수, 0.10 m/s,
-    83 s). 다음 order(→ SHIP_1)는 셀 접근점에서 backup 4.15 m(양수 거리·속도)부터, 통로를 지나 TP_SHIP에서 spin →
-    출하 줄 전진 0.20 m로 끝난다(PRE_SHIP_1로 navigate하지 않음)."""
+    83 s). 다음 order(→ SHIP_1)는 셀 접근점에서 backup 4.15 m(양수 거리·속도)부터, 통로를 지나 TP_SHIP에서 출하 줄
+    전진 0.20 m로 끝난다(PRE_SHIP_1로 navigate하지 않음). TP_SHIP에서는 AMCL 방향이 이미 줄 방향(−y)이라 spin을 생략한다
+    (2° 미만은 돌지 않음)."""
     node, servers = connector
     core = node._core
     set_pose(node, 0.16, 5.30, 0.2)
@@ -201,7 +202,7 @@ def test_graph_goals_have_right_fields(connector):
     last = servers['nav'].goals[-1].pose.pose.position
     assert (round(last.x, 3), round(last.y, 3)) == (-7.425, 1.65)          # TP_SHIP
     assert len(servers['nav'].goals) == 1 + 3                 # 처음 1 + 통로 AISLE_L_B·AISLE_M_B·TP_SHIP
-    assert len(servers['spin'].goals) == 2
+    assert len(servers['spin'].goals) == 1                    # TP_CELL_2의 spin 하나, TP_SHIP은 생략
     assert round(servers['drive'].goals[-1].target.x, 3) == 0.2
     assert core.build_state()['lastNodeId'] == 'SHIP_1'
     assert [g.behavior_tree for g in servers['nav'].goals] == [''] * 4      # 정밀 도착 꺼짐(기본): 모두 기본 BT
