@@ -200,6 +200,18 @@ def estimate(pts, base_tf, seat, d, rail=RAIL_MAP, rng=None):
     return seat_from_rail(fit, d, seat_nom), fit
 
 
+def read_attached(data):
+    """load_state JSON 글 → `attached`(JSON true/false)만 bool로, 그 밖(문자열 "false", 키 없음, 깨진 JSON)은 None.
+
+    None이면 지금 값을 그대로 둠 — 파레트 인식기(`b_pallet_dock_detector.py`)·외곽 전환 노드(#278)와 같은 규칙(#354).
+    """
+    try:
+        attached = json.loads(data).get("attached")
+    except (ValueError, TypeError, AttributeError):
+        return None
+    return attached if isinstance(attached, bool) else None
+
+
 def scan_points(ranges, angle_min, angle_inc, range_min, range_max):
     r = np.asarray(ranges, float)
     a = angle_min + angle_inc * np.arange(r.size)
@@ -353,10 +365,11 @@ def run_ros(a):
     log.info(f"자리 {seats}, 자리↔레일 {dist}, 레일 {rail}")
 
     def on_load(m):
-        try:
-            state["attached"] = bool(json.loads(m.data).get("attached"))
-        except (ValueError, AttributeError):
-            log.warn(f"load_state 못 읽음: {m.data!r}")
+        attached = read_attached(m.data)
+        if attached is None:
+            log.warn(f"load_state attached를 읽지 못함, 그대로 둠: {m.data!r}")
+            return
+        state["attached"] = attached
 
     def base_in_map(stamp):
         for t in (stamp, Time()):

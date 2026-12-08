@@ -37,6 +37,17 @@ class GeometryTest(unittest.TestCase):
         self.assertIsNone(rd.select_seat((-3.0, 1.65, 0.0), seats))                     # 멀리
 
 
+class LoadStateTest(unittest.TestCase):
+    """#354: `attached`는 JSON true/false만 받고, 나머지는 None(지금 값 그대로) — 파레트 인식기와 같은 규칙."""
+
+    def test_only_json_bool(self):
+        self.assertIs(rd.read_attached('{"attached": true, "pallet_id": "P1", "lifted": true}'), True)
+        self.assertIs(rd.read_attached('{"attached": false}'), False)
+        for bad in ('{"attached": "false"}', '{"attached": "no"}', '{"attached": 1}', '{}',
+                    '{"attached": null}', 'null', '[]', 'not json', ''):
+            self.assertIsNone(rd.read_attached(bad), bad)
+
+
 class ClassroomScanTest(unittest.TestCase):
     """강의실 월드를 라이다 평면 0.04 m로 자른 선분에 광선을 쏜 합성 스캔(A 라이다 181개·σ 5 mm)."""
 
