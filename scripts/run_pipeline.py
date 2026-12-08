@@ -199,6 +199,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--live-sort-part", dest="live_sort_part", action="store_true",
                         help="--live-observation-out 전용(#214 D13 해제): 수락된 B 결과의 C 목표를 /sort_part로 송신. 단계 T, 또는 "
                              "단계 L(#233, B가 고른 1개만). 설정 sort_part 필수. robot_ws의 eyetoarm_interfaces 빌드·source 필요")
+    parser.add_argument("--place-table", dest="place_table", action="store_true",
+                        help="--live-sort-part 전용(#608, B DB-11·A DA-22): 볼트 PICK_PLACE의 놓는 자리를 D 결정(E 놓을 상자 표 + "
+                             "B 상자 관측 + /clock)으로 채운다. 결정이 없으면 그 볼트는 SKIP(고정 상자로 대신 놓지 않음). "
+                             "기본 끔 = 고정 상자. 입력을 못 만들면 실행 거부")
+    parser.add_argument("--place-layout", dest="place_layout", metavar="YAML", default=None,
+                        help="--place-table 전용: D 자리 표(기본 config/logistics/layout.yaml, 상대 경로는 저장소 기준)")
     parser.add_argument("--b-center-overlay", dest="b_center_overlay", action="store_true",
                         help="--live-observation-out --b-input list 전용(#233): 목록 소비자 자리에 B center_overlay_consumer를 붙여 "
                              "/b/center_overlay/image(인터페이스가 있으면 /b/center_overlay도)로 B center 주석 영상을 발행")
@@ -398,6 +404,13 @@ def _check_source_args(args, ros_available) -> None:
     if args.live_sort_part:
         if args.live_observation_out is None:
             build_parser().error("--live-sort-part requires --live-observation-out (live accepted B results only)")
+
+    # 놓는 자리 표(#608): 목표를 보내는 실행에서만(A 결정 2026-12-08: 기록만 실행은 허용하지 않음)
+    if getattr(args, "place_table", False) and not args.live_sort_part:
+        build_parser().error("--place-table requires --live-sort-part (place targets only matter for sent goals)")
+
+    if getattr(args, "place_layout", None) is not None and not getattr(args, "place_table", False):
+        build_parser().error("--place-layout is for --place-table only")
 
     # B center 발행기는 실시간 기록 연결의 단계 L(목록 소비자 자리)에서만
     if args.b_center_overlay:
@@ -745,7 +758,7 @@ def main(argv=None, *, stderr=None, model_factory=None, import_module=None, ros_
          live_run_controller=None, list_consumer_factory=None,
          live_sort_part_factory=None, live_conveyor_probe=None, live_handoff_factory=None,
          center_publisher_factory=None, live_gripper_factory=None, center_process_factory=None, infer_process_options=None,
-         live_track_stream_factory=None) -> int:
+         live_track_stream_factory=None, place_input_factory=None) -> int:
     """CLI 진입점. 종료 코드를 돌려준다.
 
     나머지 키워드 인자(`b_stage_hook`·`extension_source`·`ros_available`·`*_factory`·`live_run_controller`·
@@ -849,7 +862,8 @@ def main(argv=None, *, stderr=None, model_factory=None, import_module=None, ros_
                                      live_handoff_factory=live_handoff_factory,
                                      center_publisher_factory=center_publisher_factory, center_process_factory=center_process_factory,
                                      live_gripper_factory=live_gripper_factory,
-                                     live_track_stream_factory=live_track_stream_factory)
+                                     live_track_stream_factory=live_track_stream_factory,
+                                     place_input_factory=place_input_factory)
 
     if capture is not None and args.b_input == "list":
         return _run_capture_list(args, settings, runner_config, detector_kw, capture, err, b_stage_hook,
@@ -1518,6 +1532,89 @@ class _ArmRegionRecords:
             self._fh.close()
 
 
+PLACE_LAYOUT_DEFAULT_REL = "config/logistics/layout.yaml"   # D 자리 표(읽기만). D place_target_ros.DEFAULT_LAYOUT과 같음
+PLACE_TABLE_STALE_REASON = "PLACE_TABLE_STALE"                # C 결과 사유: 보낸 세대가 C 표와 다름(§5.4 D7)
+
+
+def _default_place_input():
+    """D 놓는 자리 입력(따로 된 rclpy Context·노드·spin 스레드). 인터페이스·rclpy가 없으면 ImportError."""
+    from eyetoarm.logistics.place_target_ros import PlaceTargetRosInput
+
+    return PlaceTargetRosInput()
+
+
+class _PlaceTableProvider:
+    """D 공급자를 감싸 결정 사유를 세고, 사유별 첫 SKIP·수신 멈춤을 한 번씩 알린다(#608).
+
+    결정 내용은 바꾸지 않는다(B `_apply_place`가 그대로 받음). 공급자 예외도 그대로 다시 던져 B가
+    `PLACE_PROVIDER_ERROR`로 SKIP하게 둔다. B 계산 시간 상한 초과(`B_TIMEOUT`)는 B가 공급자 뒤에 판정하므로 여기서 세지 않는다.
+    호출은 디스패처 작업 스레드, 요약은 정리 스레드에서 읽으므로 계수는 잠금 안에서만 바꾼다.
+    """
+
+    def __init__(self, provider, state, err) -> None:
+        """`provider`: D `make_provider` 결과, `state`: 입력 상태(`dead` 읽기), `err`: 알림 줄을 쓸 곳."""
+        self._provider = provider
+        self._state = state
+        self._err = err
+        self._lock = threading.Lock()
+        self.calls = 0
+        self.decisions: dict[str, int] = {}     # "TABLE"(결정 있음) 또는 D 사유 → 수
+        self.errors = 0
+        self.first_error: str | None = None
+        self._noted: set[str] = set()
+        self.dead_noted: str | None = None
+
+    def __call__(self, part_class):
+        """D 결정을 그대로 돌려주며 사유를 센다. 예외는 세고 다시 던진다."""
+        try:
+            decision = self._provider(part_class)
+        except Exception as exc:
+            with self._lock:
+                self.calls += 1
+                self.errors += 1
+                first = self.first_error is None
+                self.first_error = self.first_error or f"{type(exc).__name__}: {exc}"
+
+            if first:
+                self._note(f"place table provider error (goal SKIP PLACE_PROVIDER_ERROR): {type(exc).__name__}: {exc}")
+            raise
+
+        key = "TABLE" if getattr(decision, "target", None) is not None else str(getattr(decision, "reason", "") or "?")
+
+        with self._lock:
+            self.calls += 1
+            self.decisions[key] = self.decisions.get(key, 0) + 1
+            new = key != "TABLE" and key not in self._noted
+            self._noted.add(key)
+
+        if new:   # 사유마다 처음 한 번(시작 직후 표·관측을 받기 전 SKIP도 여기서 보임)
+            self._note(f"place table: first bolt SKIP reason={key} (no fixed-bin fallback)")
+
+        dead = self._state.dead
+
+        with self._lock:   # 작업 스레드가 여럿이어도 한 번만 알림
+            dead_new = dead is not None and self.dead_noted is None
+
+            if dead_new:
+                self.dead_noted = dead
+
+        if dead_new:
+            self._note(f"place table input stopped ({dead}); every bolt is SKIP from now on")
+
+        return decision
+
+    def _note(self, text: str) -> None:
+        """알림 한 줄(stderr)."""
+        self._err.write(f"run_pipeline: {text}\n")
+        self._err.flush()
+
+    def summary(self) -> dict:
+        """실행 요약 `place_table` 블록에 넣을 계수."""
+        with self._lock:
+            return {"provider_calls": self.calls, "decisions": dict(sorted(self.decisions.items())),
+                    "provider_errors": self.errors, "first_provider_error": self.first_error}
+
+
 def _run_live_observation(*args, **kw) -> int:
     """`_run_live_observation_body`를 신호 처리기 안에서 부른다. 처리기는 정리가 끝날 때까지 둔다(D-9).
 
@@ -1544,7 +1641,7 @@ def _run_live_observation_body(args, settings, runner_config, detector_kw, err, 
                                live_tf_factory, controller, list_consumer_factory=None,
                                live_sort_part_factory=None, live_conveyor_probe=None, live_handoff_factory=None,
                                center_publisher_factory=None, live_gripper_factory=None, center_process_factory=None,
-                               live_track_stream_factory=None, signals=None) -> int:
+                               live_track_stream_factory=None, place_input_factory=None, signals=None) -> int:
     """실시간 A→B 기록 전용 시험. 리셋이면 실행을 멈추고 정리한다(자동 재시작 없음).
 
     경로: LiveLinkSource → 실행기 → AiSegDetector → 코어 → `live_observation_sink` → 디스패처 → TF → B → 기록기.
@@ -1659,6 +1756,11 @@ def _run_live_observation_body(args, settings, runner_config, detector_kw, err, 
 
     controller.close_limit_s = link_config.close_limit_s
     sort_rt = None
+    place_on = bool(getattr(args, "place_table", False))
+    place_in = None        # D 놓는 자리 입력(#608). 켬일 때만
+    place_wrap = None      # 결정 사유를 세는 공급자 감싸개
+    place_layout = None    # 읽은 D 자리 표 경로(요약용)
+    place_stale = {"results": 0}   # C 결과 사유 PLACE_TABLE_STALE 수(재시도 한도에는 지금처럼 셈, A 결정 2026-12-08)
     center_pub = None
     stream_sender = None
     # 추적 흐름을 켰을 때만(기본 link, #430). 끄면 소스 팩토리도 감싸지 않는다
@@ -1678,8 +1780,25 @@ def _run_live_observation_body(args, settings, runner_config, detector_kw, err, 
             err.write(f"run_pipeline: center draw process close failed: {type(pexc).__name__}: {pexc}\n")
             return None
 
+    def close_place_in():
+        """놓는 자리 입력을 닫는다(없으면 아무것도 안 함). 닫으면 D가 표·관측·시계를 비워 낡은 결정이 나가지 않는다."""
+        if place_in is None:
+            return None
+
+        try:
+            place_in.close(link_config.close_limit_s)
+        except Exception as pexc:
+            return f"place table input close failed: {type(pexc).__name__}: {pexc}"
+
+        return None
+
     def close_sort_rt():
-        """세션이 만들어지지 않았을 때만: 이 함수가 만든 송신 런타임·center 발행기를 닫는다."""
+        """세션이 만들어지지 않았을 때만: 이 함수가 만든 송신 런타임·center 발행기·놓는 자리 입력을 닫는다."""
+        place_problem = close_place_in()
+
+        if place_problem is not None:
+            err.write(f"run_pipeline: {place_problem}\n")
+
         if sort_rt is not None:
             try:
                 sort_rt.close(link_config.close_limit_s)
@@ -1711,6 +1830,43 @@ def _run_live_observation_body(args, settings, runner_config, detector_kw, err, 
             return 1
         except Exception as exc:
             err.write(f"run_pipeline: sort_part runtime start failed: {type(exc).__name__}: {exc}\n")
+            close_sort_rt()
+            return 1
+
+    # 놓는 자리 입력(#608)도 TF·세션 앞. 못 만들면 실행 거부(고정 상자로 계속하지 않음, A 결정 2026-12-08)
+    if place_on:
+        from eyetoarm.logistics.place_target_ros import load_layout, make_provider
+
+        place_layout = getattr(args, "place_layout", None) or PLACE_LAYOUT_DEFAULT_REL
+
+        try:
+            layout = load_layout(place_layout, REPO_ROOT)
+        except Exception as exc:   # 파일 없음·YAML 오류·사전 아님
+            err.write(f"run_pipeline: --place-table: layout error ({place_layout}): {type(exc).__name__}: {exc}\n")
+            close_sort_rt()
+            return 1
+
+        try:
+            place_in = (place_input_factory or _default_place_input)()
+        except ImportError as exc:
+            err.write(f"run_pipeline: --place-table: eyetoarm_interfaces PlaceTable/rclpy not found ({exc}); build robot_ws "
+                      "and source robot_ws/install/setup.bash\n")
+            close_sort_rt()
+            return 1
+        except Exception as exc:
+            err.write(f"run_pipeline: place table input start failed: {type(exc).__name__}: {exc}\n")
+            close_sort_rt()
+            return 1
+
+        place_wrap = _PlaceTableProvider(make_provider(place_in.state, layout), place_in.state, err)
+
+        # C 인터페이스에 세대 필드가 없으면(옛 SortPart.Goal) 표 목표를 하나도 보낼 수 없으므로 시작을 거절한다
+        # (A 결정 2026-12-08: 경고 대신 거절). 입력·송신 런타임을 닫고 1
+        client = getattr(sort_rt, "client", None)
+
+        if client is not None and getattr(client, "has_table_generation", True) is False:
+            err.write("run_pipeline: --place-table: SortPart.Goal has no place_table_generation (old interface); "
+                      "TABLE goals cannot be sent. Rebuild robot_ws and source robot_ws/install/setup.bash\n")
             close_sort_rt()
             return 1
 
@@ -1805,6 +1961,9 @@ def _run_live_observation_body(args, settings, runner_config, detector_kw, err, 
         lookup = EnvelopeTfLookup()
         stage = BStage.from_config(REPO_ROOT, camera, lookup)
 
+        if place_wrap is not None:   # B DB-11: 볼트 PICK_PLACE 놓는 자리를 D 결정으로(모든 단계가 같은 공급자)
+            stage.place_provider = place_wrap
+
         if b_stage_hook is not None:
             b_stage_hook(stage)
 
@@ -1869,7 +2028,16 @@ def _run_live_observation_body(args, settings, runner_config, detector_kw, err, 
         set_sink = getattr(sort_rt, "set_event_sink", None)
 
         if callable(set_sink):
-            set_sink(link.sort_part.on_client_event)
+            if place_on:
+                def sink(event, goal_id, detail, _forward=link.sort_part.on_client_event):
+                    """C 결과 중 PLACE_TABLE_STALE만 세고 그대로 넘긴다(재시도 판정은 연결부 그대로)."""
+                    if event.startswith("result:") and (detail or {}).get("reason") == PLACE_TABLE_STALE_REASON:
+                        place_stale["results"] += 1   # spin 스레드 하나만 부름
+                    _forward(event, goal_id, detail)
+
+                set_sink(sink)
+            else:
+                set_sink(link.sort_part.on_client_event)
 
         # B 클라이언트의 release 대상 = 연결부의 모든 B 단계(추적 켬일 때만)
         set_release = getattr(sort_rt, "set_release_target", None)
@@ -1908,6 +2076,12 @@ def _run_live_observation_body(args, settings, runner_config, detector_kw, err, 
         if not seen:
             err.write("run_pipeline: warning: /sort_part server not seen at start; goals will be recorded as no_server "
                       "until it appears\n")
+
+        if place_on:
+            counts = dict(place_in.state.counts)
+            err.write(f"run_pipeline: PLACE TABLE ON layout={place_layout} received table={counts.get('table', 0)} "
+                      f"observations={counts.get('observations', 0)} (bolt PICK_PLACE place = D decision; no decision -> "
+                      "SKIP with D reason, no fixed-bin fallback; not waiting for the first table)\n")
 
         run_source = link_config.sort_part.run_source
 
@@ -2197,6 +2371,16 @@ def _run_live_observation_body(args, settings, runner_config, detector_kw, err, 
             else:
                 problems.append("track stream publisher left open (world tracking not confirmed stopped)")
 
+        # 놓는 자리 입력: 연결부 정리 뒤 닫는다. 실행 중 수신이 멈췄으면(닫기 전 dead) 성공으로 숨기지 않음
+        place_dead = None if place_in is None else place_in.state.dead
+        place_close_problem = close_place_in()
+
+        if place_dead is not None:
+            problems.append(f"place table input stopped during run: {place_dead}")
+
+        if place_close_problem is not None:
+            problems.append(place_close_problem)
+
         if world_stream is not None and world_stream.counts["publish_errors"]:
             problems.append(f"track stream publish errors: {world_stream.counts['publish_errors']} "
                             f"(first: {world_stream.first_error})")
@@ -2248,6 +2432,12 @@ def _run_live_observation_body(args, settings, runner_config, detector_kw, err, 
 
             if belt_summary is not None:
                 tracking_extra["belt_region_filter"] = belt_summary
+
+            if place_on:   # #608: 놓는 자리 표 블록(받은 수·결정 사유별 수·C STALE 결과 수)
+                tracking_extra["place_table"] = {
+                    "on": True, "layout": str(place_layout),
+                    "received": dict(place_in.state.counts), "input_stopped": place_dead,
+                    **place_wrap.summary(), "c_place_table_stale_results": place_stale["results"]}
             link.write_summary({"exit_code": exit_code, "reset_detected": reset, "problems": problems, **tracking_extra,
                                 "runner": None if result is None else {
                                     "exit_code": result.exit_code, "stop_reason": result.stop_reason,
