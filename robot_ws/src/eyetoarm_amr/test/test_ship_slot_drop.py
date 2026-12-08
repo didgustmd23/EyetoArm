@@ -11,8 +11,9 @@ from dataclasses import replace
 
 import pytest
 
-from eyetoarm_amr.docking import (PLACE_DOCK_FAILED, UNDER_PALLET, DockConfig, DockedSlot, DockPorts, UnderPallet,
-                                  with_docking)
+from eyetoarm_amr.docking import (DROP_OUTSIDE_ZONE, PLACE_DOCK_FAILED, UNDER_PALLET, DockConfig, DockedSlot, DockPorts,
+                                  UnderPallet, with_docking)
+from eyetoarm_amr.drop_zone import DropZone
 from eyetoarm_amr.graph_drive import GraphDriveConfig, GraphDriver
 from eyetoarm_amr.order_runner import OrderRunner, Outcome, Ports
 from eyetoarm_amr.settings import DEFAULT_ACTION_MAP
@@ -152,8 +153,13 @@ def test_not_a_drive_in_slot_returns_none(node):
 class ShipRobot:
     """GraphDriver(가짜 Nav2 동작) + 도킹 가짜를 한 기록으로 남긴다. 로봇은 CELL_1에 도킹해 파레트를 든 채 시작."""
 
-    def __init__(self, motion_fail=(), drop_ok=True, use_graph=True):
-        """motion_fail: 실패시킬 Nav2 동작 차례(0부터). use_graph False면 enter_slot·leave_slot을 넣지 않음(직접 주행)."""
+    def __init__(self, motion_fail=(), drop_ok=True, use_graph=True, zone=None, drop_pose=None):
+        """motion_fail: 실패시킬 Nav2 동작 차례(0부터). use_graph False면 enter_slot·leave_slot을 넣지 않음(직접 주행).
+
+        zone: DockConfig.drop_zone. drop_pose: 바닥 구역 검사용 자세 함수(없으면 가짜 동작의 지금 자세).
+        """
+        self.zone = zone
+        self.drop_pose = drop_pose
         self.log = []
         self.drop_ok = drop_ok
         self.under_pallet = UnderPallet()
@@ -194,8 +200,9 @@ class ShipRobot:
                          attached=lambda: False, slot=self.slot)
         if self.use_graph:
             dock.enter_slot, dock.leave_slot = self._enter, self._leave
+            dock.drop_pose = self.drop_pose or (lambda: (self.motion.pose_value, ''))
         navigate = self.driver.navigate if self.use_graph else (lambda n, t: Outcome(True, f'{n} 도착'))
-        ports = Ports(navigate=navigate, run_action=with_docking(self.run_action, DockConfig('nav2'), dock),
+        ports = Ports(navigate=navigate, run_action=with_docking(self.run_action, DockConfig('nav2', drop_zone=self.zone), dock),
                       order_block=self.under_pallet.order_block)
         self.runner = OrderRunner(ports, DEFAULT_ACTION_MAP, NODES)
         return self.runner
@@ -330,3 +337,101 @@ def test_graph_mode_drop_at_non_ship_node_keeps_undock():
     assert robot.log[-3:] == [('srv', f'lift/{P}/drop'), ('dock_state', ''), ('undock',)]
     assert robot.log[0] == ('enter', 'PARK')                      # 물어봤지만 None(움직이지 않음)
     assert robot.driver.at == 'PRE_PARK'                          # 주행 도착 뒤 더 움직이지 않음
+
+
+# ---------------------------------------------------------------- 바닥 구역 검사(A 결정 2026-12-09)
+
+SHIP_2_CENTER = (-7.425, -0.35)
+# 강의실 판에는 출하 바닥 구역이 없어 시험용으로 SHIP_2 중심 둘레 1.0 × 1.0 m 구역을 둔다
+TEST_ZONE = DropZone(((-7.925, -0.85), (-6.925, -0.85), (-6.925, 0.15), (-7.925, 0.15)), ('SHIP_1', 'SHIP_2'))
+
+
+def test_drop_inside_zone_succeeds_and_reports_margin():
+    """칸 중심에 들어가면 구역 안: 내리고 나오며, 결과 설명에 검사 결과가 남는다."""
+    robot = ShipRobot(zone=TEST_ZONE)
+    seen = []
+    original = robot.run_action
+    robot.run_action = lambda *a: (seen.append(a), original(*a))[1]
+    result, snap = run_drop(robot)
+
+    assert result == 'SUCCEEDED', snap['errors']
+    assert robot.log == [('enter', 'SHIP_2'), ('srv', f'lift/{P}/drop'), ('dock_state', ''), ('leave', 'SHIP_2')]
+    assert '바닥 구역 검사' in snap['actionStates'][0].get('actionResult', '')
+
+
+def test_drop_outside_zone_does_not_drop_and_blocks_new_orders():
+    """칸 안 추정 자세가 구역에 걸치면 내리지 않고 파레트를 든 채 멈춤: DROP_OUTSIDE_ZONE(FATAL), 새 order 거부."""
+    robot = ShipRobot(zone=TEST_ZONE, drop_pose=lambda: ((-7.0, -0.35, -HALF_PI), ''))
+    result, snap = run_drop(robot)
+
+    assert result == 'FAILED'
+    assert robot.log == [('enter', 'SHIP_2')]                 # 들기 drop·나오기 없음
+    errors = robot.under_pallet.errors()
+    assert [(e['errorType'], e['errorLevel']) for e in errors] == [(DROP_OUTSIDE_ZONE, 'FATAL')]
+    assert '밖으로' in errors[0]['errorDescription']
+    assert '바닥 구역 밖' in robot.under_pallet.order_block()
+    assert robot.slot.node_id == 'SHIP_2'                     # 칸 안에 있음
+
+
+def test_drop_with_unknown_pose_does_not_drop():
+    """자세를 못 얻으면 판정 못 함: 안으로 치지 않고 내리지 않는다."""
+    robot = ShipRobot(zone=TEST_ZONE, drop_pose=lambda: (None, '10.0 s 안에 새 위치 없음'))
+    result, _snap = run_drop(robot)
+
+    assert result == 'FAILED'
+    assert robot.log == [('enter', 'SHIP_2')]
+    assert '판정 못 함' in robot.under_pallet.errors()[0]['errorDescription']
+
+
+def test_drop_pose_exception_does_not_drop():
+    """자세 함수 예외도 판정 못 함으로 보고 내리지 않는다."""
+    def broken():
+        """자세 함수가 예외를 낸다."""
+        raise RuntimeError('끊김')
+
+    robot = ShipRobot(zone=TEST_ZONE, drop_pose=broken)
+    result, _snap = run_drop(robot)
+    assert result == 'FAILED' and robot.log == [('enter', 'SHIP_2')]
+    assert 'RuntimeError' in robot.under_pallet.errors()[0]['errorDescription']
+
+
+def test_drop_without_zone_skips_the_check():
+    """구역 설정이 없으면 검사 없이 하던 대로 내린다(자세 함수를 부르지 않음)."""
+    calls = []
+    robot = ShipRobot(zone=None, drop_pose=lambda: (calls.append(1), ((-7.0, -0.35, 0.0), ''))[1])
+    result, snap = run_drop(robot)
+
+    assert result == 'SUCCEEDED', snap['errors']
+    assert calls == []
+    assert '바닥 구역' not in snap['actionStates'][0].get('actionResult', '')
+
+
+def test_zone_check_only_for_listed_nodes():
+    """구역의 자리 목록에 없는 칸은 검사하지 않는다."""
+    only_ship_1 = replace(TEST_ZONE, nodes=('SHIP_1',))
+    robot = ShipRobot(zone=only_ship_1, drop_pose=lambda: ((-7.0, -0.35, -HALF_PI), ''))
+    result, snap = run_drop(robot)
+    assert result == 'SUCCEEDED', snap['errors']
+
+
+def test_center_mode_accepts_the_overlap():
+    """같은 걸친 자세라도 「중심」 판정이면 내린다."""
+    robot = ShipRobot(zone=replace(TEST_ZONE, require='center'), drop_pose=lambda: ((-7.0, -0.35, -HALF_PI), ''))
+    result, snap = run_drop(robot)
+    assert result == 'SUCCEEDED', snap['errors']
+
+
+def test_direct_mode_ignores_zone():
+    """직접 주행(칸까지 들어가지 않음)에서는 구역이 있어도 지금 그대로 내리고 undock_robot."""
+    robot = ShipRobot(use_graph=False, zone=TEST_ZONE)
+    result, snap = run_drop(robot)
+    assert result == 'SUCCEEDED', snap['errors']
+    assert robot.log == [('srv', f'lift/{P}/drop'), ('dock_state', ''), ('undock',)]
+
+
+def test_clear_service_releases_drop_outside_zone():
+    """구역 밖으로 멈춘 뒤 사용자 확인(clear)으로 풀리면 새 order를 다시 받는다."""
+    robot = ShipRobot(zone=TEST_ZONE, drop_pose=lambda: ((-7.0, -0.35, -HALF_PI), ''))
+    run_drop(robot)
+    assert robot.under_pallet.clear()
+    assert robot.under_pallet.order_block() == '' and robot.under_pallet.errors() == []

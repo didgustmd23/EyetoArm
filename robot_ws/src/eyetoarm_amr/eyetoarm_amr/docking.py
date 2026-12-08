@@ -52,6 +52,11 @@ B 요청 BA-05(A 결정 2026-12-02, #540): `undock_robot`이 실패하면 한 �
   FATAL). 내린 뒤 나오기 실패면 파레트 밑 표시(UNDER_PALLET). 나오기는 다시 시도하지 않는다(일부 물러난 뒤라
   같은 거리로 다시 가면 지나침).
 - 길 그래프 주행이 아니면(enter_slot이 늘 None) 지금 그대로.
+
+바닥 구역 검사(A 결정 2026-12-09). DockConfig.drop_zone이 있고 그 자리가 검사 대상이면, 칸에 들어간 뒤 내리기 전에
+로봇 추정 자세(DockPorts.drop_pose)로 파레트 바닥면이 구역 안인지 본다(drop_zone.check_drop). 밖이거나 자세를 모르면
+내리지 않고 파레트를 든 채 칸 안에 멈춘다(DROP_OUTSIDE_ZONE, FATAL, clear_under_pallet로 품). 내린 뒤에 보지 않는
+이유: 내린 뒤 밖으로 판정돼도 이미 놓여 있어 되돌릴 수 없다. 내리는 동안 로봇은 움직이지 않으므로 자세는 같다.
 """
 from __future__ import annotations
 
@@ -62,6 +67,7 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from eyetoarm_amr import vda_messages as vm
+from eyetoarm_amr.drop_zone import DropZone, check_drop
 from eyetoarm_amr.order_runner import Outcome, valid_load_id
 
 DOCK_MODES = ('none', 'nav2')
@@ -84,6 +90,11 @@ PLACE_DOCK_HINT = ('로봇이 파레트를 든 채 셀 자리 앞에 멈춤. 사
                    '연결부 서비스 clear_under_pallet(std_srvs/Trigger)를 부름')
 SLOT_ENTER_HINT = ('로봇이 파레트를 든 채 칸 앞이나 칸 안에 멈춤. 사람이 로봇·파레트 위치를 확인하고 정리한 뒤 '
                    '연결부 서비스 clear_under_pallet(std_srvs/Trigger)를 부름')
+# 칸 안까지 들어갔지만 내려놓을 파레트 바닥면이 출하장 바닥 구역 밖(A 결정 2026-12-09). VDA5050_EN.md 6.6.5.4 표에 맞는
+# 미리 정한 이름이 없어 이 프로젝트가 정한 이름. 수준 FATAL: 파레트를 든 채 칸 안에 멈춰 사람이 확인해야 함(PLACE_DOCK_FAILED와 같은 이유)
+DROP_OUTSIDE_ZONE = 'DROP_OUTSIDE_ZONE'
+DROP_ZONE_HINT = ('로봇이 파레트를 든 채 칸 안에 멈춤(내려놓을 자리가 바닥 구역 밖). 사람이 로봇·파레트 위치를 확인하고 정리한 뒤 '
+                  '연결부 서비스 clear_under_pallet(std_srvs/Trigger)를 부름')
 DEFAULT_PLACE_DOCK_TYPE = 'place_dock'   # B config/nav2/amr_nav2_params.yaml의 도킹 종류 이름
 
 
@@ -113,6 +124,7 @@ class DockConfig:
     dock_ids: dict[str, str] = field(default_factory=dict)   # 표에 없으면 nodeId 그대로(BA-04)
     place_docks: dict[str, PlacePose] = field(default_factory=dict)   # nodeId → 자리 자세. 표에 있는 자리의 drop만 도킹
     place_dock_type: str = DEFAULT_PLACE_DOCK_TYPE
+    drop_zone: DropZone | None = None   # 칸까지 들어가 내릴 때 파레트가 있어야 할 바닥 구역. 없으면 검사 안 함
 
     def __post_init__(self):
         """모르는 방식이나 비어 있는 이름은 설정 오류."""
@@ -126,6 +138,8 @@ class DockConfig:
                 raise ValueError(f'place_docks 항목이 잘못됨: {node_id!r} → {pose!r}')
         if not _name(self.place_dock_type):
             raise ValueError(f'place_dock_type이 잘못됨: {self.place_dock_type!r}')
+        if self.drop_zone is not None and not isinstance(self.drop_zone, DropZone):
+            raise ValueError(f'drop_zone이 잘못됨: {self.drop_zone!r}')
 
     def dock_id_for(self, node_id: str) -> str:
         """그 자리(node)의 dock_id."""
@@ -162,7 +176,7 @@ class UnderPallet:
 
     def mark(self, description: str, references: list[tuple[str, str]],
              error_type: str = UNDER_PALLET, hint: str = CLEAR_HINT) -> None:
-        """켠다(이미 켜져 있으면 새것으로). error_type은 UNDER_PALLET 또는 PLACE_DOCK_FAILED(#568)."""
+        """켠다(이미 켜져 있으면 새것으로). error_type은 UNDER_PALLET, PLACE_DOCK_FAILED, DROP_OUTSIDE_ZONE."""
         err = vm.make_error(error_type, 'FATAL', description, references)
         err['errorHint'] = hint
         with self._lock:
@@ -184,6 +198,8 @@ class UnderPallet:
         with self._lock:
             if self._error is None:
                 return ''
+            if self._error['errorType'] == DROP_OUTSIDE_ZONE:
+                return f'파레트를 든 채 멈춤(내려놓을 자리가 바닥 구역 밖), 사용자 확인 전 새 order 받지 않음: {self._error["errorDescription"]}'
             if self._error['errorType'] == PLACE_DOCK_FAILED:
                 return f'파레트를 든 채 멈춤(내려놓기 도킹 실패), 사용자 확인 전 새 order 받지 않음: {self._error["errorDescription"]}'
             return f'로봇이 파레트 밑에 있음(빠져나오기 실패), 사용자 확인 전 새 order 받지 않음: {self._error["errorDescription"]}'
@@ -277,6 +293,8 @@ class DockPorts:
     enter_slot: Callable[[str], Outcome | None] = lambda _node_id: None
     # 내린 뒤 칸에서 접근점으로 나오기: nodeId → 결과, 그 자리가 아니면 None(GraphDriver.leave_slot)
     leave_slot: Callable[[str], Outcome | None] = lambda _node_id: None
+    # 칸에 들어가 멈춘 뒤 로봇 추정 자세: ((x, y, yaw) 또는 None, 못 얻은 이유). 바닥 구역 검사에 씀
+    drop_pose: Callable[[], tuple[tuple[float, float, float] | None, str]] = lambda: (None, '로봇 자세를 얻는 함수가 없음')
 
 
 RunAction = Callable[[str, str, dict], Outcome]
@@ -480,6 +498,20 @@ def with_docking(run_action: RunAction, cfg: DockConfig, ports: DockPorts | None
         retried = f' (재시도 뒤 성공, 첫 실패: {failures[0]})' if failures else ''
         return Outcome(False, f'pick 실패(붙이기 전, 빠져나옴{retried}): {picked.detail}')
 
+    def _zone_check(node_id: str) -> tuple[str, str]:
+        """바닥 구역 검사. (안일 때 덧붙일 설명, 밖이거나 판정 못 할 때 이유). 검사 대상이 아니면 ('', '')."""
+        zone = cfg.drop_zone
+        if zone is None or node_id not in zone.nodes:
+            return '', ''
+        try:
+            pose, why = ports.drop_pose()
+        except Exception as exc:                  # 자세를 못 얻으면 판정 못 함: 안으로 치지 않는다
+            pose, why = None, f'{type(exc).__name__}: {exc}'
+        if pose is None:
+            return '', f'로봇 자세를 몰라 바닥 구역 안인지 판정 못 함: {why}'
+        result = check_drop(zone, pose)
+        return (f'바닥 구역 검사: {result.detail}', '') if result.inside else ('', f'바닥 구역 검사: {result.detail}')
+
     def _drop(service: str, action_type: str, params: dict) -> Outcome:
         """(셀 자리면 내려놓기 도킹 →) 들기 drop → 도킹 신호 풂 → undock_robot. drop 실패면 움직이지 않고 파레트 밑 표시(#551).
 
@@ -505,6 +537,15 @@ def with_docking(run_action: RunAction, cfg: DockConfig, ports: DockPorts | None
                     return Outcome(False, f'drop 안 함(붙인 뒤, 파레트 든 채 멈춤, 사용자 확인, D8): {entered.detail}')
                 ports.slot.set(node_id)
                 drive_in, docked_note = True, entered.detail
+
+                # 0'') 바닥 구역 검사: 내리기 전에 본다. 밖이면 내리지 않고 파레트를 든 채 칸 안에 멈춤
+                zone_note, outside = _zone_check(node_id)
+                if outside:
+                    ports.under_pallet.mark(f'칸 {node_id} 안에서 내려놓지 않음: {outside}', _refs(params),
+                                            error_type=DROP_OUTSIDE_ZONE, hint=DROP_ZONE_HINT)
+                    return Outcome(False, f'drop 안 함(파레트 든 채 칸 안에 멈춤, 사용자 확인, D8): {outside}')
+                if zone_note:
+                    docked_note = f'{docked_note}; {zone_note}'
 
         # 1) 내림·떼기(실패면 도킹 풀지 않고 파레트 밑 표시, 사용자 확인)
         dropped = _lift(service, action_type, params)

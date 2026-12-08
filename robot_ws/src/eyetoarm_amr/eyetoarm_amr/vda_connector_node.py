@@ -136,7 +136,8 @@ class VdaConnectorNode(Node):
 
         settings = load_settings(g('config_file'), g('map_id'))
         self._precise = make_precise_arrival(settings.precise_nodes, g('precise_arrival_bt'))
-        dock_cfg = DockConfig(g('dock_mode'), settings.dock_ids, settings.place_docks, settings.place_dock_type)
+        dock_cfg = DockConfig(g('dock_mode'), settings.dock_ids, settings.place_docks, settings.place_dock_type,
+                              drop_zone=settings.drop_zone)
         self._map_id = g('map_id')
         self._nav_frame = g('nav_frame')
         self._nav_wait = float(g('nav_server_wait_s'))
@@ -189,7 +190,10 @@ class VdaConnectorNode(Node):
         if dock_ports is not None and self._graph_driver is not None:
             dock_ports.enter_slot = self._graph_driver.enter_slot
             dock_ports.leave_slot = self._graph_driver.leave_slot
+            settle_timeout = float(g('settle_timeout_s'))
+            dock_ports.drop_pose = lambda: self._settler.wait(settle_timeout)
             self.get_logger().info(f'칸까지 들어가 내려놓기: {self._graph_driver.drive_in_slots}')
+        self._log_drop_zone(dock_cfg.drop_zone, dock_ports is not None and self._graph_driver is not None)
         ports = Ports(navigate=navigate, run_action=with_docking(self._run_action, dock_cfg, dock_ports),
                       zone_lock=self._zone_lock, cancel_navigation=self._cancel_navigation,
                       order_block=under_pallet.order_block,
@@ -268,6 +272,18 @@ class VdaConnectorNode(Node):
             self.get_logger().info('길 그래프 주행 정밀 도착: 정밀 대상 order node로 가는 길의 마지막 navigate에만 '
                                    '(셀 TP_CELL_n, 출하장 TP_SHIP, 충전소 PRE_CHARGER_1)')
         return driver.navigate
+
+    def _log_drop_zone(self, zone, drive_in: bool) -> None:
+        """바닥 구역 검사를 하는지 시작할 때 한 줄로 남긴다(검사하지 않는 것이 조용히 지나가지 않게)."""
+        log = self.get_logger()
+        if zone is None:
+            log.warning('바닥 구역 검사 안 함: 설정에 drop_zone 없음(내려놓은 파레트가 구역 안인지 보지 않음)')
+        elif not drive_in:
+            log.warning(f'바닥 구역 검사 안 함: 칸까지 들어가 내려놓기가 꺼져 있음(drive_mode graph·dock_mode nav2일 때만), '
+                        f'설정의 구역 자리 {list(zone.nodes)}')
+        else:
+            log.info(f'바닥 구역 검사: 자리 {list(zone.nodes)}, 판정 {zone.require}, 파레트 {zone.pallet_size} m, '
+                     f'구역 {zone.polygon}')
 
     def _make_zone_lock(self, g, zone_of_node: dict, group):
         """zone_lock_enabled면 E ZoneLock 클라이언트(갱신 스레드 시작), 아니면 언제나 허락하는 NoZoneLock."""
