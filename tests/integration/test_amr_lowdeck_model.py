@@ -100,8 +100,8 @@ class AmrLowdeckModel(unittest.TestCase):
         self.assertAlmostEqual(radius, float(drive.findtext("wheel_radius")))
         self.assertAlmostEqual(separation, float(drive.findtext("wheel_separation")))
 
-    def test_lidar_inside_front_below_lift_plate(self):
-        """라이다는 gpu_lidar, 10 Hz 이하, 몸체 앞쪽 안(앞면 x 0.20 m 안쪽)이고 들기 판 밑면보다 낮다."""
+    def test_lidar_inside_front_sees_rail_and_legs(self):
+        """라이다는 gpu_lidar, 10 Hz 이하, 몸체 앞쪽 안이고 들기 판 앞 끝보다 앞이며, 레일과 놓인 다리를 함께 보는 높이다."""
         base = self.model.find("link[@name='base_link']")
         lidar = base.find("sensor[@name='lidar']")
         self.assertEqual(lidar.get("type"), "gpu_lidar")
@@ -109,9 +109,23 @@ class AmrLowdeckModel(unittest.TestCase):
         x, _, z = floats(lidar.findtext("pose"))[:3]
         body = floats(base.find("collision[@name='body']/geometry/box/size").text)
         self.assertLessEqual(x, body[0] / 2)
+
+        # 내린 들기 판 밑면(0.060)과 같은 높이라도 판 앞 끝(0.18)보다 앞이면 판이 빛줄기를 가리지 않는다(#581)
         lift = self.model.find("link[@name='lift_link']")
-        plate_bottom = floats(lift.findtext("pose"))[2] - floats(lift.find("visual[@name='plate']/geometry/box/size").text)[2] / 2
-        self.assertLess(z, plate_bottom)
+        plate_front = floats(lift.findtext("pose"))[0] + floats(lift.find("visual[@name='plate']/geometry/box/size").text)[0] / 2
+        self.assertGreater(x, plate_front)
+
+        # 높이: 벨트 받침 레일 아래 끝 0.040 m보다 높고(0.04는 레일을 비스듬히 보면 놓침, DA-17·#581)
+        # 놓인 파레트 다리 위 끝 = 밑면 0.085 m보다 낮다(놓인 다리를 봄). A 로봇 실행 상세설계 §4.1 「운반 상태에 따른 감지」 4번
+        self.assertGreater(z, 0.040)
+        self.assertLess(z, 0.085)
+
+    def test_lidar_visual_at_sensor_height(self):
+        """라이다 겉모양 원기둥 가운데 높이가 센서 높이와 같다(높이를 바꿀 때 하나만 바뀌지 않게)."""
+        base = self.model.find("link[@name='base_link']")
+        sensor_z = floats(base.find("sensor[@name='lidar']").findtext("pose"))[2]
+        visual_z = floats(base.find("visual[@name='lidar_visual']").findtext("pose"))[2]
+        self.assertAlmostEqual(visual_z, sensor_z)
 
     def test_sensor_frames_match_helper(self):
         """센서 pose가 launch가 발행하는 고정 TF(amr_sdf.SENSOR_FRAMES)와 같다."""

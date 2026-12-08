@@ -16,6 +16,7 @@
     state_period_s: 1.0         # 미정(E 제안 1 s)
     map_id: map                 # 가안
     # B-16 정밀 도착 BT 절대 경로(#598). 빈 값 = 끔(모든 주행 기본 BT). 켜려면 <저장소>/config/nav2/bt/b_nav_to_pose_precise.xml.
+    # eyetoarm_amr.launch.py로 띄우면 launch 인자 precise_arrival_bt(기본 = 패키지에 설치한 B BT, 켬)가 이 값보다 앞선다(#620).
     # 대상 node는 vda_connector.yaml precise_arrival.nodes. 파일이 없거나 상대 경로면 연결부가 시작하지 않음
     precise_arrival_bt: ''
 /**/battery:

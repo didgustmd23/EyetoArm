@@ -132,7 +132,7 @@ def test_repo_config_lists_docking_staging_nodes_only():
 
 
 def test_repo_node_params_keep_precise_arrival_off():
-    """패키지 amr_nodes.yaml의 precise_arrival_bt는 빈 값(기본은 지금 동작 그대로)."""
+    """패키지 amr_nodes.yaml의 precise_arrival_bt는 빈 값(launch 없이 노드만 띄우면 꺼짐, launch 기본 켬은 test_precise_arrival_launch)."""
     data = yaml.safe_load(NODE_PARAMS.read_text(encoding='utf-8'))
 
     assert data['/**/vda_connector']['ros__parameters']['precise_arrival_bt'] == ''

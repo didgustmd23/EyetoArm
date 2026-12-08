@@ -1,0 +1,12 @@
+# 다리 지우기 필터(scan_footprint_filter) 설정. A 로봇 실행 상세설계 §4.1 「운반 상태에 따른 감지」 1번, #581.
+# 담당자 B 외곽(local_costmap/footprint) 안에 든 스캔 점을 지워 scan_filtered로 낸다. 토픽은 이름공간 상대.
+/**/scan_footprint_filter:
+  ros__parameters:
+    # 담당자 B 외곽 토픽(scripts/b_footprint_switcher.py, geometry_msgs/Polygon). lifted면 0.48 x 0.48, 아니면 몸체
+    footprint_topic: local_costmap/footprint
+    # 외곽을 받기 전 다각형 = 로봇 몸체 0.40 x 0.30(config/nav2/amr_nav2_params.yaml 168·204행 footprint와 같음)
+    polygon: '[[0.20, 0.15], [0.20, -0.15], [-0.20, -0.15], [-0.20, 0.15]]'
+    # 외곽 프레임: B 외곽은 Nav2 costmap이 받는 외곽이라 costmap robot_base_frame(base_link, 같은 파일 132·175행)과 같음
+    polygon_frame: base_link
+    # 여유(가안): 파레트 다리 바깥 면이 윗판 가장자리 ±0.24 m와 같은 자리라 잡음(σ 5 mm)을 덮게 꼭짓점마다 더함
+    polygon_padding: 0.015

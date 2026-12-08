@@ -3,7 +3,7 @@
 <package format="3">
   <name>eyetoarm_amr</name>
   <version>0.0.0</version>
-  <description>EyetoArm 이동 로봇 쪽: VDA 5050 3.0.0 연결부, 모의 배터리, 파레트 들기 (A 로봇 실행 상세설계 §6·§7)</description>
+  <description>EyetoArm 이동 로봇 쪽: VDA 5050 3.0.0 연결부, 모의 배터리, 파레트 들기, 다리 지우기 필터 (A 로봇 실행 상세설계 §6·§7)</description>
 
   <maintainer email="todo@example.com">EyetoArm 담당자 A (로봇 실행)</maintainer>
   <license>TODO</license>
@@ -18,6 +18,7 @@
   <exec_depend>sensor_msgs</exec_depend>
   <exec_depend>std_msgs</exec_depend>
   <exec_depend>std_srvs</exec_depend>
+  <exec_depend>tf2_ros</exec_depend>
   <exec_depend>python3-paho-mqtt</exec_depend>
   <exec_depend>python3-yaml</exec_depend>
   <exec_depend>launch</exec_depend>
