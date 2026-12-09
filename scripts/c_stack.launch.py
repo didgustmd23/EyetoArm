@@ -42,6 +42,11 @@ stack_guard = importlib.util.module_from_spec(_spec)
 sys.modules[_spec.name] = stack_guard          # dataclass가 모듈을 찾을 수 있게
 _spec.loader.exec_module(stack_guard)
 
+# A 인식 Python 고르기(#657): a_python을 주지 않으면 .venv → .venv-a 순서로 찾는다
+_spec = importlib.util.spec_from_file_location("eyetoarm_a_python_select", ROOT / "scripts" / "a_python_select.py")
+a_python_select = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(a_python_select)
+
 
 def _guard_and_watch(context, marker, stamp):
     """시작 전 처리(run_mode)와 종료 정리 감시 프로세스 실행.
@@ -100,13 +105,22 @@ def resolve_ai_config(value, root=ROOT):
     return path
 
 
+def _a_python_value(context):
+    """a_python 인자 값. 인자 일부만 넣고 부르는 경우(시험 등)를 위해 없으면 빈 값(= 기본 후보)."""
+    return context.launch_configurations.get("a_python", "")
+
+
 def _check_ai_config(context):
-    """start_a:=true일 때만 ai_config 파일을 Gazebo·노드보다 먼저 확인하고, 어떤 설정으로 띄우는지 한 줄 남긴다."""
+    """start_a:=true일 때만 ai_config 파일과 A 인식 Python을 Gazebo·노드보다 먼저 확인하고, 무엇으로 띄우는지 남긴다.
+
+    둘 중 하나라도 없으면 FileNotFoundError로 아무것도 띄우지 않고 멈춘다(#657: Python이 없으면 A만 조용히 빠졌음).
+    """
     if LaunchConfiguration("start_a").perform(context).lower() != "true":
         return []
 
     path = resolve_ai_config(LaunchConfiguration("ai_config").perform(context))
-    return [LogInfo(msg=f"A AI 설정: {path}")]
+    _python, note = a_python_select.resolve_a_python(_a_python_value(context), ROOT)
+    return [LogInfo(msg=f"A AI 설정: {path}"), LogInfo(msg=note)]
 
 
 def _live_pipeline_actions(context, root, live_config, ai_log, stamp):
@@ -122,7 +136,7 @@ def _live_pipeline_actions(context, root, live_config, ai_log, stamp):
             return [LogInfo(msg="start_b requires start_a:=true; B consumes live A candidates.")]
         return []
 
-    python = LaunchConfiguration("a_python").perform(context)
+    python = str(a_python_select.resolve_a_python(_a_python_value(context), root)[0])
     ai_config = resolve_ai_config(LaunchConfiguration("ai_config").perform(context), root)
     cmd = [
         python, str(root / "scripts" / "run_pipeline_supervisor.py"), "--",
@@ -223,8 +237,9 @@ def generate_launch_description():
         DeclareLaunchArgument("ai_config", default_value=str(AI_CONFIG),
                               description="A AI 설정 JSON(기본: 운영 모델 S1-08). 상대 경로는 저장소 맨 위 기준, "
                                           "start_a:=true일 때 파일이 없으면 아무것도 띄우지 않고 멈춤"),
-        DeclareLaunchArgument("a_python", default_value=str(ROOT / ".venv" / "bin" / "python"),
-                              description="A 파이프라인에 사용할 Python 실행 파일"),
+        DeclareLaunchArgument("a_python", default_value="",
+                              description="A 파이프라인에 사용할 Python 실행 파일. 비우면 저장소 .venv/bin/python, 없으면 "
+                                          ".venv-a/bin/python. start_a:=true일 때 쓸 파일이 없으면 아무것도 띄우지 않고 멈춤"),
         DeclareLaunchArgument("bin_layout", default_value="",
                               description="C 상자 자리 표 YAML(#534). 예: config/robot/bin_layout_pallets.yaml(파레트 판), "
                                           "상대 경로는 저장소 맨 위 기준. 비우면 고정 상자 판(1~3주차)"),
@@ -245,7 +260,7 @@ def generate_launch_description():
         DeclareLaunchArgument("run_state", default_value=str(ROOT / "logs" / "sort_run.sqlite3"),
                               description="분류 실행 상태 SQLite(--run-state). 상대 경로는 저장소 맨 위 기준"),
 
-        # AI 설정 파일이 없으면 남은 프로세스 정리·Gazebo보다 먼저 멈춘다.
+        # AI 설정 파일이나 A 인식 Python이 없으면 남은 프로세스 정리·Gazebo보다 먼저 멈춘다.
         OpaqueFunction(function=_check_ai_config),
 
         # 이 실행이 띄우는 모든 프로세스에 표식을 물려주고, 시작 전 검사·종료 정리 감시를 가장 먼저 한다.

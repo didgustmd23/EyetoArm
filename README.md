@@ -49,7 +49,7 @@ D 운영 GUI는 **Windows**, A·B·C와 ROS 2·MoveIt 2·Gazebo는 **WSL2**에�
 
 ## 개발 환경
 
-A 담당 Python 의존성은 가상환경에서 `pip install -r requirements.txt`로 설치합니다(실시간 AI 실행은 저장소 `.venv`의 Python을 씁니다). ROS·Gazebo·드라이버 선행조건과 설치·확인 절차는 [A 개발환경 설치 안내](docs/setup/A_개발환경_설치.md)를 따릅니다. 새 환경은 pip OpenCV를 사용하며 기존 `.venv`는 유지합니다.
+A 담당 Python 의존성은 가상환경에서 `pip install -r requirements.txt`로 설치합니다(실시간 AI 실행은 `a_python`을 주지 않으면 저장소 `.venv`, 없으면 `.venv-a`의 Python을 찾아 씁니다. 자세한 것은 아래 설치 안내). ROS·Gazebo·드라이버 선행조건과 설치·확인 절차는 [A 개발환경 설치 안내](docs/setup/A_개발환경_설치.md)를 따릅니다. 새 환경은 pip OpenCV를 사용하며 기존 `.venv`는 유지합니다.
 
 현재 선택한 [S1-08 모델 가중치·실행 안내](models/vision/s1_08/README.md)는 저장소에 포함합니다. 학습 데이터와 전체 학습 출력은 포함하지 않습니다.
 
@@ -85,7 +85,7 @@ ros2 launch scripts/c_stack.launch.py gui:=false start_a:=true start_b:=true
 
 ### 통합 실행(분류 셀 + 이동 로봇 + 중앙 에이전트)
 
-창고 월드에서 분류 셀, 이동 로봇(생성·Nav2·VDA 연결부), 중앙 에이전트를 한 번에 띄웁니다. 저장소 맨 위에서 실행하며, MQTT 브로커(기본 `localhost:1883`)가 떠 있어야 합니다. A 인식은 위 설치 안내의 저장소 `.venv` Python으로 뜹니다.
+창고 월드에서 분류 셀, 이동 로봇(생성·Nav2·VDA 연결부), 중앙 에이전트를 한 번에 띄웁니다. 저장소 맨 위에서 실행하며, MQTT 브로커(기본 `localhost:1883`)가 떠 있어야 합니다. A 인식 Python은 저장소 `.venv`, 없으면 위 설치 안내의 `.venv-a`를 쓰고(`a_python:=<경로>`로 바꿀 수 있음), 둘 다 없으면 아무것도 띄우지 않고 멈춥니다. 인식 없이 띄우려면 `start_a:=false`를 줍니다.
 
 ```bash
 source /opt/ros/jazzy/setup.bash

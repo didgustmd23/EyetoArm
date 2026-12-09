@@ -69,6 +69,11 @@ setup = importlib.util.module_from_spec(_spec)
 sys.modules[_spec.name] = setup
 _spec.loader.exec_module(setup)
 
+# A 인식 Python 고르기(#657, c_stack과 같은 규칙): 분류 셀을 띄우기 전에 여기서 먼저 확인한다
+_spec = importlib.util.spec_from_file_location("eyetoarm_a_python_select", SCRIPTS / "a_python_select.py")
+a_python_select = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(a_python_select)
+
 # (이름, 기본값, 설명). 경로 기본값은 저장소 최상위 기준 상대 경로로 적고, 실행 때 절대 경로로 푼다.
 ARGUMENTS = [
     # 무엇을 띄우나
@@ -90,6 +95,7 @@ ARGUMENTS = [
      "공급기 첫 부품용 시작 부품(part_*)을 가져올 월드. 월드에 part_ 모형이 없을 때만 사본에 넣음. 비우면 넣지 않음"),
     ("start_a", "true", "A AI 검출·영상 handoff"),
     ("start_b", "true", "A 안의 B 목록 처리"),
+    ("a_python", "", "A 인식 Python. 비우면 저장소 .venv, 없으면 .venv-a. start_a:=true인데 없으면 아무것도 띄우지 않고 멈춤"),
     ("bin_layout", "config/robot/bin_layout_pallets.yaml", "C 상자 자리 표(파레트 판)"),
     ("place_layout", "config/logistics/layout.yaml",
      "B 놓는 점 계산용 D 자리 표(agent:=true일 때 c_stack --place-table). CELL 상자 중심이 bin_layout과 맞아야 함"),
@@ -177,8 +183,16 @@ def plan(context, run_dir):
         agent_dir = setup.resolve(_value(context, "agent_config_dir"), ROOT)
         setup.check_agent_port(agent_dir, port)
 
+    # A 인식 Python: c_stack도 같은 검사를 하지만 그때는 브로커가 이미 떠 있으므로 여기서 먼저 본다
+    a_python, a_python_note = "", ""
+    if cell and _on(context, "start_a"):
+        found, a_python_note = a_python_select.resolve_a_python(_value(context, "a_python"), ROOT)
+        a_python = str(found)
+
     run_dir.mkdir(parents=True, exist_ok=True)
     actions = [LogInfo(msg=f"통합 실행 폴더: {run_dir}")]
+    if a_python_note:
+        actions.append(LogInfo(msg=a_python_note))
 
     # 2) 환경: 모든 하위 launch·프로세스가 같은 도메인·파티션·DDS 설정을 보게 가장 먼저 준다
     for env, arg in (("ROS_DOMAIN_ID", "ros_domain_id"), ("GZ_PARTITION", "gz_partition")):
@@ -205,7 +219,8 @@ def plan(context, run_dir):
         actions.append(_include(C_STACK, {
             "world": world, "gui": _value(context, "gui"), "run_mode": _value(context, "run_mode"),
             "auto_sort": _value(context, "auto_sort"), "start_a": _value(context, "start_a"),
-            "start_b": _value(context, "start_b"), "bin_layout": _value(context, "bin_layout"),
+            "start_b": _value(context, "start_b"), "a_python": a_python,
+            "bin_layout": _value(context, "bin_layout"),
             "logistics": str(agent).lower(), "zone_lock": str(agent and _on(context, "zone_lock")).lower(),
             "place_layout": place_layout,
             "bin_count_file": run_dir / "bin_counts.json", "run_state": run_dir / "sort_run.sqlite3",

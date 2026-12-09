@@ -236,6 +236,8 @@ def _context(mod, **overrides):
     context = launch.LaunchContext()
     for name, default, _text in mod.ARGUMENTS:
         context.launch_configurations[name] = default
+    # A 인식 Python은 실제 저장소 .venv에 기대지 않게 PATH의 python3로 둔다(#657)
+    context.launch_configurations["a_python"] = "python3"
     for name, value in overrides.items():
         context.launch_configurations[name] = value
     return context
@@ -561,3 +563,38 @@ def test_default_place_target_is_accepted_by_c_pallet_bins():
         t = decision.target
         spot = c_layout.match_place(part_class, (*t.center_xy_m, t.top_z_m + lift))
         assert spot is not None, (slot_id, part_class, t)
+
+
+def test_a_python_goes_to_c_stack(tmp_path):
+    """통합 실행 파일의 a_python이 고른 절대 경로로 c_stack에 그대로 넘어간다(#657)."""
+    mod = _launch_module()
+    python = tmp_path / "venv" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    python.write_text("#!/bin/sh\n", encoding="utf-8")
+    python.chmod(0o755)
+
+    inc = _includes(mod.plan(_context(mod, a_python=str(python)), tmp_path / "run"))
+
+    assert inc["c_stack.launch.py"]["a_python"] == str(python)
+
+
+def test_missing_a_python_stops_before_anything(tmp_path):
+    """start_a:=true인데 준 a_python이 없으면 실행 폴더도 만들기 전에(아무것도 띄우기 전에) 멈춘다(#657)."""
+    mod = _launch_module()
+    missing = tmp_path / "no_such" / "python"
+    run_dir = tmp_path / "run"
+
+    with pytest.raises(FileNotFoundError, match="start_a:=false"):
+        mod.plan(_context(mod, a_python=str(missing)), run_dir)
+
+    assert not run_dir.exists()
+
+
+def test_start_a_false_skips_a_python_check(tmp_path):
+    """start_a:=false면 a_python을 검사하지 않고 c_stack에는 빈 값을 넘긴다(#657)."""
+    mod = _launch_module()
+
+    inc = _includes(mod.plan(_context(mod, start_a="false", start_b="false", auto_sort="false",
+                                      a_python=str(tmp_path / "no_such")), tmp_path / "run"))
+
+    assert inc["c_stack.launch.py"]["a_python"] == ""
