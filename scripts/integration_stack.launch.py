@@ -17,6 +17,8 @@
   + 전역 keepout 필터 서버 3개 + eyetoarm_amr.launch.py(배터리·들기·VDA 연결부·다리 지우기 필터).
   월드의 /world/<world_name>/create 서비스가 뜬 뒤에 띄운다.
 - agent(true): central_agent agent_node(진짜 E). standalone.launch.py의 가짜 이동 로봇·가짜 상자 개수는 쓰지 않는다.
+  설정 폴더 기본값은 창고 판 robot_ws/src/central_agent/config_warehouse(D 창고 후보 배치, 파레트 P1·P2).
+  강의실 판으로 띄우려면 agent_config_dir:=robot_ws/src/central_agent/config와 그에 맞는 월드를 준다.
 - broker(false): true면 이 PC 안(127.0.0.1)에서만 받는 mosquitto를 mqtt_port로 띄운다.
 
 시작 전에 실행 폴더 logs/integration_<시각>/에 사본을 만든다(원본은 고치지 않음, scripts/integration_setup.py):
@@ -59,7 +61,7 @@ AMR_NAV2 = SCRIPTS / "amr_nav2.launch.py"
 BIN_OBSERVER = SCRIPTS / "b_color_bin_observer.py"
 AMR_LAUNCH = ROOT / "robot_ws" / "src" / "eyetoarm_amr" / "launch" / "eyetoarm_amr.launch.py"
 AMR_CFG = ROOT / "robot_ws" / "src" / "eyetoarm_amr" / "config"
-AGENT_CFG = ROOT / "robot_ws" / "src" / "central_agent" / "config"
+AGENT_CFG = ROOT / "robot_ws" / "src" / "central_agent" / "config_warehouse"   # E 창고 판 설정(E-20·E-21 회신)
 D_WH = ROOT / "evaluation" / "logistics" / "map_coords" / "warehouse_slam_v1"   # D 창고 후보(지도·keepout·배치·도킹)
 DDS_PROFILE = ROOT / "config" / "dds" / "fastdds_large_image.xml"
 NS = "amr1"            # 이동 로봇 이름공간 = Gazebo 모델 이름 = 월드에서 뺄 include 이름
@@ -117,7 +119,8 @@ ARGUMENTS = [
     ("route_layout", "", "길 그래프 node 좌표 layout. 비우면 amr_params의 route_layout_file"),
     ("dock_mode", "nav2", "도킹 방식(none / nav2). nav2면 들기 노드 dock_check는 topic"),
     # 중앙 에이전트
-    ("agent_config_dir", str(AGENT_CFG.relative_to(ROOT)), "E 설정 폴더(agent.yaml·slots.yaml·thresholds.yaml)"),
+    ("agent_config_dir", str(AGENT_CFG.relative_to(ROOT)), "E 설정 폴더(agent.yaml·slots.yaml·thresholds.yaml). 기본 = 창고 판. "
+                         "강의실 판은 robot_ws/src/central_agent/config와 그에 맞는 월드"),
     ("agent_restore", "false", "true면 지난 상태 파일에서 이어 감(기본: 새로 시작)"),
 ]
 
