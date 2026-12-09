@@ -58,3 +58,27 @@ zone_lock:
   zones:
     HZ_CELL_1: [CELL_1]
     HZ_CELL_2: [CELL_2]
+# route_graph: 길 그래프 주행(drive_mode graph일 때만, #582, A 상세설계 §6.2 「길 그래프 따라 달리기」).
+# node(자리·접근점·회전 지점·통로)는 D config/logistics/layout.yaml v0(매개변수 route_layout_file)에서 읽는다.
+# aisle_edges: 서로 이어지는 통로·접근점 쌍(양방향, navigate_to_pose). D가 layout 109~110행 주석으로만 준 연결을 옮긴 것이다.
+# straight_lanes: 회전 지점에서 시작해 한 직선 위에 놓인 node 사슬(바깥쪽 순서). 줄 안에서는 돌지 않고 회전 지점까지 후진으로
+#   나가고, 회전 지점에서 돌아 전진으로 들어간다. 셀 줄([TP_CELL_n, PRE_CELL_n, CELL_n])은 코드가 layout에서 만든다.
+# turn_allowed_nodes: 회전 지점·통로 말고 제자리 회전해도 되는 node. 충전소·대기소 접근점은 빈 로봇만 오므로 돌 수 있다
+#   (layout 110행 「PRE_CHARGER_1(빈 로봇 회전 가능)」, PRE_PARK는 같은 자리).
+# D graph.yaml이 오면 이 표들은 지우고 graph.yaml을 읽는다. 줄 밖 자리 → 접근점 후진은 코드가 만든다.
+# 벨트 앞(강의실 y 2.5~3.4)은 팔 받침이 가로막아 TP_CELL_1과 TP_CELL_2를 바로 잇지 않는다(layout 111행).
+route_graph:
+  aisle_edges:
+    - [TP_CELL_1, AISLE_R_B]        # 오른쪽 벽 통로
+    - [AISLE_R_B, AISLE_M_B]        # 뒤줄
+    - [AISLE_M_B, AISLE_L_B]        # 뒤줄
+    - [AISLE_L_B, TP_CELL_2]        # 왼쪽 벽 통로
+    - [AISLE_M_B, TP_SHIP]
+    - [TP_SHIP, PRE_CHARGER_1]      # 빈 로봇 회전 가능
+    - [TP_SHIP, PRE_PARK]
+    - [PRE_CHARGER_1, PRE_PARK]     # 같은 자리(PARK = 충전소 앞, D BD-03): 충전 뒤 대기로 갈 때 TP_SHIP을 돌지 않게
+  straight_lanes:
+    # 출하 줄(y_c −4.45, layout 110행 「TP_SHIP ─ PRE_SHIP_1 → SHIP_1 → PRE_SHIP_2 → SHIP_2」).
+    # PRE_SHIP_2로 들어가면 SHIP_1 자리를 지나감(SHIP_1이 비어 있을 때만, layout 80행)
+    - [TP_SHIP, PRE_SHIP_1, SHIP_1, PRE_SHIP_2, SHIP_2]
+  turn_allowed_nodes: [PRE_CHARGER_1, PRE_PARK]

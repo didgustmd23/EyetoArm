@@ -15,6 +15,13 @@ ROS   Nav2 액션 navigate_to_pose(nav2_msgs/NavigateToPose), 동작 서비스(s
       navigate_to_pose에만 behavior_tree를 그 경로로 넣는다. 기본 빈 값 = 모든 목표 behavior_tree 빈 값(지금 동작 그대로).
       정밀 BT 목표가 실패하면(BT를 못 읽어 Nav2가 중단한 경우 포함) 기본 BT로 다시 가지 않고 그 node 주행 실패로 보고한다.
 
+길 그래프 주행(#582, §6.2): `drive_mode: graph`면 order node로 갈 때 navigate_to_pose 한 번 대신 길 그래프(D layout.yaml +
+설정 route_graph.aisle_edges)로 길을 펼쳐 edge마다 navigate_to_pose·backup·spin·drive_on_heading을 부른다(graph_drive.py).
+기본 direct는 지금 동작 그대로. cancelOrder는 지금 도는 동작(어느 액션이든)을 취소한다.
+정밀 도착을 켜면(#608, A 결정 2026-12-08) 정밀 대상 order node로 가는 길의 마지막 navigate_to_pose에만 정밀 BT를 넣는다:
+셀은 회전 지점 TP_CELL_n(뒤 직선 4.15 m는 drive_on_heading 그대로), 출하장은 TP_SHIP, 충전소는 PRE_CHARGER_1. 통로 중간
+node·위치 모를 때 가까운 통로 node로 가는 목표는 기본 BT.
+
 교대 구역 잠금: 기본은 꺼짐(`zone_lock_enabled: false`, 지금 동작 그대로). 켜면 E `ZoneLock` 서비스를 부르는
 zone_lock_client.ZoneLockClient를 쓴다(설정 파일 `zone_lock.zones` 표가 비면 시작하지 않음, §6.3).
 """
@@ -29,6 +36,7 @@ import rclpy
 from action_msgs.msg import GoalStatus
 from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped
 from nav2_msgs.action import NavigateToPose
+from nav_msgs.msg import Odometry
 from rclpy.action import ActionClient
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.clock import Clock, ClockType
@@ -37,14 +45,17 @@ from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import BatteryState
 from std_msgs.msg import String
-from std_srvs.srv import Trigger
+from std_srvs.srv import Empty, Trigger
 
 from eyetoarm_amr import vda_messages as vm
 from eyetoarm_amr.connector_core import ConnectorCore, Sources, TopicConfig
-from eyetoarm_amr.docking import DockConfig, DockPorts, UnderPallet, charger_before_drive, with_docking
+from eyetoarm_amr.docking import DockConfig, DockedSlot, DockPorts, UnderPallet, charger_before_drive, with_docking
+from eyetoarm_amr.graph_drive import DRIVE_MODES, GraphDriveConfig, GraphDriver, MotionPorts, PoseSettler, SettleConfig
+from eyetoarm_amr.nav2_motion import Nav2Motion
 from eyetoarm_amr.nav2_dock_client import Nav2DockClient
 from eyetoarm_amr.order_runner import NavTarget, NoZoneLock, OrderRunner, Outcome, Ports
 from eyetoarm_amr.settings import load_settings, make_precise_arrival
+from eyetoarm_amr.route_graph import load_layout_graph
 from eyetoarm_amr.zone_lock_client import DEFAULT_SERVICE, RosZoneLockCall, ZoneLockClient, ZoneLockTiming
 
 LATCHED = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
@@ -95,6 +106,23 @@ class VdaConnectorNode(Node):
             'dock_topic': 'dock/state',       # 들기 노드 dock_check: topic이 보는 도킹 신호(가안 형식: 파레트 이름)
             'dock_timeout_s': 120.0,          # 가안
             'undock_timeout_s': 60.0,         # 가안
+            'drive_mode': 'direct',           # #582: direct(order node로 navigate_to_pose 한 번) | graph(길 그래프)
+            'route_layout_file': '',          # graph일 때 필수: D config/logistics/layout.yaml 경로
+            'backup_action': 'backup',
+            'drive_on_heading_action': 'drive_on_heading',
+            'spin_action': 'spin',
+            'straight_speed_mps': 0.10,       # 가안: backup·drive_on_heading 속도
+            'straight_time_factor': 2.0,      # 가안: 시간 여유 = 거리 / 속도 × 이 값
+            'spin_time_allowance_s': 20.0,    # 가안
+            'cell_lane_tolerance_m': 0.30,    # 가안: 위치 모를 때 직선 줄 위로 보는 옆 거리
+            'departure_tolerance_rad': 0.35,  # 가안: 회전 금지 node에서 떠날 때 허용 방향 차이(#582 r1)
+            # #612: spin 각을 세기 전 「멈춤(odom) → AMCL 갱신 요청 → 새 위치」 기다림(graph일 때만 씀)
+            'odom_topic': 'odom',
+            'amcl_update_service': 'request_nomotion_update',   # nav2_amcl std_srvs/Empty
+            'settle_timeout_s': 10.0,         # 가안: 기다림 상한(벽시계). 넘기면 spin 안 하고 그 edge 실패
+            'settle_linear_tolerance_mps': 0.01,    # 가안: 멈춤으로 보는 odom 선속도
+            'settle_angular_tolerance_radps': 0.02,  # 가안: 멈춤으로 보는 odom 각속도
+            'settle_hold_s': 0.5,             # 가안: 멈춤 조건이 이어져야 하는 시간(메시지 stamp 기준)
         }
         for name, value in p.items():
             self.declare_parameter(name, value)
@@ -132,6 +160,9 @@ class VdaConnectorNode(Node):
         self._action_services: dict[str, object] = {}     # 서비스 이름 → 클라이언트({loadId}를 채운 이름별로 처음 쓸 때 만듦)
         self._nav_lock = threading.Lock()
         self._nav_handle = None                            # 달리는 Nav2 목표(cancelOrder가 취소)
+        self._motion = None                                # 그래프 주행의 backup·drive_on_heading·spin(#582)
+        self._settler: PoseSettler | None = None           # 그래프 주행 spin 전 멈춤·새 위치 기다림(#612, graph일 때만)
+        docked_slot = DockedSlot()
 
         # 4) 연결부 중심(MQTT 발행은 아래 클라이언트)
         topics = TopicConfig(g('interface_name'), g('major_version'), g('manufacturer'), g('serial_number'))
@@ -147,9 +178,11 @@ class VdaConnectorNode(Node):
                                    announce=lambda p: self._pub_dock.publish(String(data=p)),
                                    node_id=lambda: self._core.runner.action_node_id, under_pallet=under_pallet,
                                    attached=self._get_attached,
-                                   dock_at=dock_client.dock_at, undock_as=dock_client.undock_as)
+                                   dock_at=dock_client.dock_at, undock_as=dock_client.undock_as,
+                                   slot=docked_slot)
         self._zone_lock = self._make_zone_lock(g, settings.zone_of_node, group)
-        ports = Ports(navigate=self._navigate, run_action=with_docking(self._run_action, dock_cfg, dock_ports),
+        navigate = self._make_navigate(g, settings, docked_slot, group)
+        ports = Ports(navigate=navigate, run_action=with_docking(self._run_action, dock_cfg, dock_ports),
                       zone_lock=self._zone_lock, cancel_navigation=self._cancel_navigation,
                       order_block=under_pallet.order_block,
                       before_drive=charger_before_drive(dock_cfg, dock_ports))
@@ -160,7 +193,7 @@ class VdaConnectorNode(Node):
             self._mqtt_publish,
             Sources(loads=self._get_loads, power=self._get_power, position=self._get_position),
             run_action=self._run_action, stop_charging_service=settings.action_map['stopCharging'],
-            under_pallet=under_pallet)
+            under_pallet=under_pallet, zone_lock_errors=getattr(self._zone_lock, 'errors', lambda: []))
         self.create_service(Trigger, '~/clear_under_pallet', self._on_clear_under_pallet, callback_group=group)
 
         # 5) MQTT: 마지막 메시지 CONNECTION_BROKEN, 연결되면 order 구독·ONLINE
@@ -187,6 +220,46 @@ class VdaConnectorNode(Node):
         else:
             self.get_logger().info('정밀 도착 꺼짐(precise_arrival_bt 빈 값): 모든 주행 기본 BT')
 
+    def _make_navigate(self, g, settings, docked_slot: DockedSlot, group):
+        """drive_mode에 맞는 주행 함수. direct면 _navigate 그대로, graph면 길 그래프 주행(GraphDriver.navigate)."""
+        mode = g('drive_mode')
+        if mode not in DRIVE_MODES:
+            raise ValueError(f'drive_mode는 {DRIVE_MODES} 가운데 하나: {mode!r}')
+        if mode == 'direct':
+            return self._navigate
+        if not g('route_layout_file'):
+            raise ValueError('drive_mode graph에는 route_layout_file(D config/logistics/layout.yaml)이 필요')
+
+        # 1) 그래프(D layout + A 통로 edge 표)와 동작 클라이언트
+        graph = load_layout_graph(g('route_layout_file'), settings.aisle_edges, settings.straight_lanes,
+                                  settings.turn_allowed_nodes)
+        config = GraphDriveConfig(float(g('straight_speed_mps')), float(g('straight_time_factor')),
+                                  float(g('spin_time_allowance_s')), float(g('cell_lane_tolerance_m')),
+                                  float(g('departure_tolerance_rad')), float(g('settle_timeout_s')))
+        cancelled = lambda: self._core.runner.cancel_requested  # noqa: E731
+        self._motion = Nav2Motion(self, g('backup_action'), g('drive_on_heading_action'), g('spin_action'),
+                                  self._nav_wait, cancelled=cancelled, callback_group=group)
+
+        # 2) spin 전 멈춤·새 위치 기다림(#612): odom 구독, AMCL 갱신 요청 클라이언트
+        settle_cfg = SettleConfig(float(g('settle_linear_tolerance_mps')), float(g('settle_angular_tolerance_radps')),
+                                  float(g('settle_hold_s')))
+        update_client = self.create_client(Empty, g('amcl_update_service'), callback_group=group)
+        self._settler = PoseSettler(lambda: self._request_amcl_update(update_client), settle_cfg)
+        self.create_subscription(Odometry, g('odom_topic'), self._on_odom, 10, callback_group=group)
+
+        # 3) 주행 함수
+        # 마지막 navigate는 order nodeId로 불러 정밀 도착 BT를 고르게 하고(#608), 그 밖은 'graph'(정밀 대상 아님)
+        ports = MotionPorts(navigate=lambda target, node_id: self._navigate(node_id or 'graph', target),
+                            backup=self._motion.backup, drive_on_heading=self._motion.drive_on_heading,
+                            spin=self._motion.spin, pose=self._get_pose, settled_pose=self._settler.wait,
+                            docked_slot=lambda: docked_slot.node_id, cancelled=cancelled)
+        driver = GraphDriver(graph, ports, config, self._map_id, log=lambda text: self.get_logger().info(text))
+        self.get_logger().info(f'길 그래프 주행: node {len(graph.nodes)}개, 직선 줄 {graph.lanes}, 회전 허용 {sorted(graph.turn_allowed)}')
+        if self._precise.enabled:
+            self.get_logger().info('길 그래프 주행 정밀 도착: 정밀 대상 order node로 가는 길의 마지막 navigate에만 '
+                                   '(셀 TP_CELL_n, 출하장 TP_SHIP, 충전소 PRE_CHARGER_1)')
+        return driver.navigate
+
     def _make_zone_lock(self, g, zone_of_node: dict, group):
         """zone_lock_enabled면 E ZoneLock 클라이언트(갱신 스레드 시작), 아니면 언제나 허락하는 NoZoneLock."""
         if not g('zone_lock_enabled'):
@@ -199,10 +272,16 @@ class VdaConnectorNode(Node):
         call = RosZoneLockCall(self, g('zone_lock_service'), wait_s=self._nav_wait,
                                timeout_s=float(g('zone_lock_call_timeout_s')), callback_group=group)
         client = ZoneLockClient(call, lambda: self.get_clock().now().nanoseconds, zone_of_node,
-                                g('serial_number'), timing, log=self._zone_log)
+                                g('serial_number'), timing, log=self._zone_log, on_change=self._zone_errors_changed)
         client.start()
         self.get_logger().info(f'교대 구역 잠금 켜짐: {g("zone_lock_service")}, 구역 node {zone_of_node}')
         return client
+
+    def _zone_errors_changed(self) -> None:
+        """갱신 실패 경고가 생기거나 지워짐: state를 바로 보낸다(갱신 스레드에서, 연결부가 아직 없으면 주기 state에 맡김)."""
+        core = getattr(self, '_core', None)
+        if core is not None:
+            core.publish_state()
 
     def _zone_log(self, level: str, text: str) -> None:
         """교대 구역 잠금 클라이언트의 기록을 노드 로거로 남긴다.
@@ -291,11 +370,31 @@ class VdaConnectorNode(Node):
             return self._load_attached
 
     def _on_pose(self, msg: PoseWithCovarianceStamped) -> None:
-        """지도 위치(amcl) → mobileRobotPosition."""
+        """지도 위치(amcl) → mobileRobotPosition. 그래프 주행이면 spin 전 기다림에도 stamp와 함께 넘긴다(#612)."""
         pos, q = msg.pose.pose.position, msg.pose.pose.orientation
         yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
         with self._lock:
             self._position = vm.mobile_robot_position(pos.x, pos.y, yaw, self._map_id, True)
+
+        if self._settler is not None:
+            stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+            self._settler.on_pose(stamp, (pos.x, pos.y, math.atan2(math.sin(yaw), math.cos(yaw))))
+
+    def _on_odom(self, msg: Odometry) -> None:
+        """odom 속도 → spin 전 멈춤 판정(#612, 그래프 주행일 때만 구독)."""
+        stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+        twist = msg.twist.twist
+        self._settler.on_odom(stamp, math.hypot(twist.linear.x, twist.linear.y), twist.angular.z)
+
+    def _request_amcl_update(self, client) -> str:
+        """AMCL nomotion 갱신 요청(응답은 기다리지 않음, 새 위치가 오는 것으로 확인). 서비스가 없으면 설명."""
+        if not client.wait_for_service(timeout_sec=1.0):
+            return f'서비스 {client.srv_name} 없음'
+
+        future = client.call_async(Empty.Request())
+        future.add_done_callback(lambda f: f.exception() and self.get_logger().error(
+            f'AMCL 갱신 요청 오류: {f.exception()!r}'))
+        return ''
 
     def _get_loads(self):
         """loads 사본."""
@@ -306,6 +405,12 @@ class VdaConnectorNode(Node):
         """powerSupply 사본."""
         with self._lock:
             return dict(self._power)
+
+    def _get_pose(self):
+        """그래프 주행용 AMCL (x, y, yaw). 모르면 None."""
+        with self._lock:
+            pos = self._position
+            return None if pos is None else (pos['x'], pos['y'], pos['theta'])
 
     def _get_position(self):
         """mobileRobotPosition 사본(모르면 None)."""
@@ -363,7 +468,10 @@ class VdaConnectorNode(Node):
             return Outcome(False, 'Nav2 목표 취소됨')
         if status != GoalStatus.STATUS_SUCCEEDED:
             # Jazzy bt_navigator는 behavior_tree 파일을 못 읽으면 목표를 중단(ABORTED)한다: 정밀 도착 실패와 같이 보고
-            return Outcome(False, f'Nav2 상태 {status}' + why_bt)
+            res = result.result().result
+            code = getattr(res, 'error_code', 0)
+            msg = getattr(res, 'error_msg', '')
+            return Outcome(False, f'Nav2 상태 {status}, error_code={code} {msg}'.rstrip() + why_bt)
         return Outcome(True, f'{node_id} 도착')
 
     def _cancel_navigation(self) -> None:
@@ -373,6 +481,8 @@ class VdaConnectorNode(Node):
         if handle is not None:
             handle.cancel_goal_async()
             self.get_logger().info('cancelOrder: Nav2 목표 취소 요청')
+        if self._motion is not None:
+            self._motion.cancel()                 # 그래프 주행의 backup·drive_on_heading·spin(#582)
 
     def _run_action(self, service: str, action_type: str, params: dict) -> Outcome:
         """동작 서비스(Trigger) 하나를 부른다. loadId는 서비스 이름으로 이미 반영됐고 나머지 매개변수는 기록만."""
