@@ -82,3 +82,10 @@ route_graph:
     # PRE_SHIP_2로 들어가면 SHIP_1 자리를 지나감(SHIP_1이 비어 있을 때만, layout 80행)
     - [TP_SHIP, PRE_SHIP_1, SHIP_1, PRE_SHIP_2, SHIP_2]
   turn_allowed_nodes: [PRE_CHARGER_1, PRE_PARK]
+# drop_zone: 칸까지 들어가 내릴 때 파레트가 있어야 할 바닥 구역(A 결정 2026-12-09). 강의실 판에는 출하 바닥 구역이 없어
+# 두지 않는다(검사 안 함, 연결부가 시작할 때 경고 한 줄을 남김). 형식(지도 좌표 m, 볼록 다각형):
+# drop_zone:
+#   nodes: [SHIP_1, SHIP_2]                 # 검사할 자리
+#   polygon: [[x, y], [x, y], [x, y], ...]  # 구역 꼭짓점
+#   pallet_size_m: [0.48, 0.48]             # 파레트 바닥면(로봇 앞뒤, 좌우)
+#   require: footprint                      # footprint = 바닥면 전체가 안, center = 가운데만 안

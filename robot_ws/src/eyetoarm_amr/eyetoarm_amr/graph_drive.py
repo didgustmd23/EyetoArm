@@ -16,6 +16,9 @@ A 로봇 실행 상세설계 §6.2 「길 그래프 따라 달리기」(A 결정
   받은 위치로 센다(PoseSettler). 시간 상한 안에 못 받으면 옛 값으로 돌지 않고 그 edge를 실패로 올린다.
 - 실패: 그 edge에서 멈추고 실패 설명에 edge·동작·Nav2 오류를 담는다(OrderRunner가 NODE_UNREACHABLE로 보고). 다시 시도하지
   않는다(셀 직선 구간은 벨트 옆이라 특히).
+- 칸까지 들어가 내려놓기(A 결정 2026-12-09): 출하 칸처럼 설정 직선 줄 끝의 자리(drive_in_slots)에서는 `drop` 차례에
+  연결부가 enter_slot(접근점 → 칸 중심 직선 전진) → 들기 drop → leave_slot(칸 → 접근점 직선 후진)을 부른다.
+  길 찾기 도착은 그대로 접근점이다(같은 자리의 pick은 지금처럼 접근점에서 도킹). 들어가기가 실패하면 내리지 않는다.
 """
 from __future__ import annotations
 
@@ -26,7 +29,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from eyetoarm_amr.order_runner import NavTarget, Outcome
-from eyetoarm_amr.route_graph import RouteGraph, Step, wrap_angle
+from eyetoarm_amr.route_graph import BACKUP, DRIVE, GraphEdge, RouteGraph, Step, wrap_angle
 
 DRIVE_MODES = ('direct', 'graph')
 
@@ -93,6 +96,11 @@ class GraphDriver:
         self._log = log
         self._lock = threading.Lock()
         self._at: str | None = None            # 지난 주행이 닿은 그래프 node(모르면 None)
+
+    @property
+    def drive_in_slots(self) -> dict[str, str]:
+        """칸까지 들어가 내려놓는 자리 → 그 접근점(사본)."""
+        return dict(self._graph.drive_in_slots)
 
     @property
     def at(self) -> str | None:
@@ -187,6 +195,68 @@ class GraphDriver:
 
         self._set_at(goal)
         return Outcome(True, f'{node_id} 도착(그래프 {goal}, edge {len(route)}개)')
+
+    # ── 칸까지 들어가 내려놓기 ───────────────────────────────────────
+    def enter_slot(self, node_id: str) -> Outcome | None:
+        """drop 앞: 접근점에서 칸(자리) 중심까지 곧게 전진한다(제자리 회전 없음).
+
+        칸까지 들어가는 자리(drive_in_slots)가 아니면 None(연결부가 하던 대로 그 자리에서 내림).
+        그래프 위치가 그 접근점이 아니거나, 방향이 줄 방향에서 어긋나 있거나, 전진이 실패하면 실패를 돌려준다
+        (그 자리에 내리지 않게). 실패하면 위치를 모름으로 둔다.
+        """
+        approach = self._graph.drive_in_slots.get(node_id)
+        if approach is None:
+            return None
+
+        # 1) 지난 주행이 그 접근점에 닿았어야 함(어디서 얼마나 갈지 모르면 움직이지 않음)
+        at = self.at
+        if at != approach:
+            return Outcome(False, f'칸 {node_id}로 들어가려면 접근점 {approach}에 있어야 하는데 그래프 위치 {at}, '
+                                  f'움직이지 않음')
+
+        # 2) 접근점에서는 돌 수 없음: 로봇이 이미 줄 방향을 보고 있어야 함
+        edge = GraphEdge(approach, node_id, DRIVE, straight=True)
+        step = Step('drive', edge, distance=self._graph.distance(approach, node_id),
+                    departure=self._graph.heading(approach, node_id))
+        why = self._check_departures([step])
+        if why:
+            return Outcome(False, why)
+
+        # 3) 곧게 전진
+        outcome = self._straight(step, 'drive_on_heading', f'칸 {node_id} 들어가기')
+        self._set_at(node_id if outcome.ok else None)
+        return outcome
+
+    def leave_slot(self, node_id: str) -> Outcome | None:
+        """drop 뒤: 칸(자리)에서 그 접근점까지 곧게 후진한다(빈 로봇이 파레트 밑에서 돌지 않게).
+
+        칸까지 들어가는 자리가 아니면 None. 그래프 위치가 그 칸이 아니거나 후진이 실패하면 실패(위치는 모름으로 둠).
+        """
+        approach = self._graph.drive_in_slots.get(node_id)
+        if approach is None:
+            return None
+        at = self.at
+        if at != node_id:
+            return Outcome(False, f'칸 {node_id}에서 나오려는데 그래프 위치 {at}, 움직이지 않음')
+
+        step = Step('backup', GraphEdge(node_id, approach, BACKUP, straight=True),
+                    distance=self._graph.distance(node_id, approach))
+        outcome = self._straight(step, 'backup', f'칸 {node_id}에서 나오기')
+        self._set_at(approach if outcome.ok else None)
+        return outcome
+
+    def _straight(self, step: Step, action: str, what: str) -> Outcome:
+        """직선 동작 하나(drive·backup)를 부르고 설명을 붙인다. 취소됐거나 예외면 실패."""
+        if self._ports.cancelled():
+            return Outcome(False, f'cancelOrder: {what} 앞에서 멈춤')
+        try:
+            outcome = self._run_step(step, self._map_id, '')
+        except Exception as exc:               # 동작 함수 예외도 실패로 보고(그 자리에 내리지 않게)
+            outcome = Outcome(False, f'예외 {type(exc).__name__}: {exc}')
+        if not outcome.ok:
+            return Outcome(False, f'{what} 실패({step.edge.start}→{step.edge.end} {action} {step.distance:.2f} m): '
+                                  f'{outcome.detail}')
+        return Outcome(True, f'{what} {step.edge.start}→{step.edge.end} {step.distance:.2f} m')
 
     def _check_departures(self, steps: list[Step]) -> str:
         """AMCL 방향에서 시작해 단계마다 로봇 방향을 따라가며, 회전 금지 node에서 떠나는 단계의 방향을 본다.
