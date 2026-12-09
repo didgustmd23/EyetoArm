@@ -17,6 +17,7 @@ _AMR_NODES = _ROOT / "robot_ws" / "src" / "eyetoarm_amr" / "config" / "amr_nodes
 _NAV2 = _ROOT / "config" / "nav2" / "amr_nav2_params.yaml"
 _D_WH = _ROOT / "evaluation" / "logistics" / "map_coords" / "warehouse_slam_v1"
 _AGENT_CFG = _ROOT / "robot_ws" / "src" / "central_agent" / "config"
+_AGENT_WH = _ROOT / "robot_ws" / "src" / "central_agent" / "config_warehouse"   # agent_config_dir 기본값(창고 판)
 _CHANGED = ["scripts/integration_stack.launch.py", "scripts/integration_setup.py", "scripts/c_stack.launch.py",
             "scripts/sim_sort_cell.launch.py", "tests/unit/test_integration_stack_launch.py", "README.md"]
 
@@ -598,3 +599,34 @@ def test_start_a_false_skips_a_python_check(tmp_path):
                                       a_python=str(tmp_path / "no_such")), tmp_path / "run"))
 
     assert inc["c_stack.launch.py"]["a_python"] == ""
+
+
+def _yaml_file(path):
+    """YAML 파일을 읽어 돌려준다."""
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+def test_warehouse_agent_config_matches_robot_pallets():
+    """창고 판 E 설정의 파레트는 P1·P2(+옮기지 않는 너트)뿐이고, load_id가 이동 로봇 들기 노드의 파레트 이름과 같다(#658)."""
+    slots = _yaml_file(_AGENT_WH / "slots.yaml")
+    lift = _yaml_file(_AMR_NODES)["/**/lift"]["ros__parameters"]
+
+    moved = [p for p in slots["initial_pallets"] if p["pallet_id"] != "PN"]
+    assert [p["pallet_id"] for p in moved] == ["P1", "P2"]
+    assert [p["load_id"] for p in moved] == lift["pallets"] == ["pallet_p1", "pallet_p2"]
+    assert slots["temporary_slots"] == []
+    assert (_ROOT / slots["layout_file"]).is_file()
+
+
+def test_default_agent_config_is_warehouse():
+    """agent_config_dir 기본값은 창고 판 폴더이고, 그 agent.yaml 포트가 mqtt_port 기본값과 같으며 파레트 이름 인자와도 맞는다(#658)."""
+    mod = _launch_module()
+    defaults = {n: d for n, d, _t in mod.ARGUMENTS}
+
+    assert _ROOT / defaults["agent_config_dir"] == _AGENT_WH
+    assert (_AGENT_WH / "slots.yaml").is_file()
+    assert setup.agent_mqtt_port(_AGENT_WH) == int(defaults["mqtt_port"])
+    setup.check_agent_port(_AGENT_WH, int(defaults["mqtt_port"]))
+
+    loads = [p["load_id"] for p in _yaml_file(_AGENT_WH / "slots.yaml")["initial_pallets"] if p["pallet_id"] != "PN"]
+    assert defaults["pallets"].split(",") == loads
