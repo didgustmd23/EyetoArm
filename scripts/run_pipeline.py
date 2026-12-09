@@ -116,6 +116,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help=f"AI 모델 준비 상한(기본 {RunnerConfig.model_load_timeout_s} s, A 임시 개발값)")
     parser.add_argument("--log-instance-geometry", action="store_true",
                         help="AI 인스턴스 박스·다각형을 ai_geometry로 기록한다(선택)")
+    parser.add_argument("--log-handoff-frames", dest="log_handoff_frames", action="store_true",
+                        help="C 연결부가 영상 한 장마다 [C handoff] RESULT·FRAME 줄을 찍는다(기본 꺼짐: 약 1초에 요약 한 줄)")
     parser.add_argument("--stage-timing", metavar="PATH", default=None,
                         help="진단: A 처리 단계별 단조 시각과 스레드 이름표를 PATH(JSONL, 새 파일)에 남긴다. "
                              "--live-observation-out 실시간 경로 전용, 기본 끔(#372)")
@@ -890,7 +892,7 @@ def main(argv=None, *, stderr=None, model_factory=None, import_module=None, ros_
         err.write(f"run_pipeline: cannot open log: {exc}\n")
         return 2
 
-    probe = HandoffProbe()
+    probe = HandoffProbe(frame_log=args.log_handoff_frames)
     handoff = AToCHandoff(notify=probe.notify)
     probe.start(handoff)
     infer_failed = infer_record_ok = None
@@ -2209,6 +2211,10 @@ def _run_live_observation_body(args, settings, runner_config, detector_kw, err, 
 
         if world_on and callable(set_track_source):
             set_track_source(link.world.peek)
+
+        # 장마다 줄은 인자로 켤 때만(#660). 시험 대역 묶음은 바꾸지 않게 켤 때만 넣는다
+        if args.log_handoff_frames:
+            handoff_probe.frame_log = True
 
         handoff_probe.start(handoff)
         link.start()

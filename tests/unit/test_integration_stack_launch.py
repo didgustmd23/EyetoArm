@@ -630,3 +630,14 @@ def test_default_agent_config_is_warehouse():
 
     loads = [p["load_id"] for p in _yaml_file(_AGENT_WH / "slots.yaml")["initial_pallets"] if p["pallet_id"] != "PN"]
     assert defaults["pallets"].split(",") == loads
+
+
+def test_log_handoff_frames_goes_to_c_stack(tmp_path):
+    """통합 실행 파일의 log_handoff_frames(기본 false)가 c_stack에 그대로 넘어간다(#660)."""
+    mod = _launch_module()
+
+    assert dict((n, d) for n, d, _t in mod.ARGUMENTS)["log_handoff_frames"] == "false"
+    assert _includes(mod.plan(_context(mod), tmp_path / "off"))["c_stack.launch.py"]["log_handoff_frames"] == "false"
+
+    inc = _includes(mod.plan(_context(mod, log_handoff_frames="true"), tmp_path / "on"))
+    assert inc["c_stack.launch.py"]["log_handoff_frames"] == "true"

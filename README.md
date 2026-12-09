@@ -101,6 +101,7 @@ ros2 service call /c_sort_goal_receiver/start_run std_srvs/srv/Trigger
 ```
 
 - **켜고 끄기**: `cell`(분류 셀: `c_stack.launch.py`. 시작 부품은 `start_parts:=`로 빼면 넣지 않음), `amr`(이동 로봇), `agent`(중앙 에이전트)는 기본으로 모두 켜집니다. `gui:=true`면 Gazebo 화면을 띄웁니다. `cell:=false`면 팔·인식·C 없이 월드와 `/clock`만 띄웁니다. `cell:=true`이고 `agent:=true`면 B가 중앙 에이전트의 놓을 상자 표로 놓는 점을 정하도록(`--place-table`) B 색 상자 관측기(`scripts/b_color_bin_observer.py`)도 함께 띄웁니다.
+- **인식 로그**: A 인식은 C 연결부로 넘긴 결과·영상을 약 1초에 한 줄(`[C handoff] summary …`)로 요약해 찍습니다. 예전처럼 영상 한 장마다 `[C handoff] kind=RESULT …`·`FRAME …` 줄을 보려면 `log_handoff_frames:=true`를 줍니다(`c_stack.launch.py`도 같은 인자, `run_pipeline.py`는 `--log-handoff-frames`).
 - **MQTT**: `mqtt_port`(기본 1883)가 이동 로봇 연결부 설정에 들어가며, 에이전트 설정 폴더(`agent_config_dir`)의 `agent.yaml` 포트와 다르면 아무것도 띄우지 않고 멈춥니다. 자기 PC 안에서만 시험할 때는 `broker:=true mqtt_port:=<포트>`로 127.0.0.1 전용 브로커를 함께 띄우고, 같은 포트를 쓴 에이전트 설정 폴더를 줍니다.
 - **에이전트 설정**: `agent_config_dir` 기본값은 창고 판 `robot_ws/src/central_agent/config_warehouse`(D 창고 후보 배치, 파레트 P1·P2)입니다. 강의실 판으로 띄우려면 `agent_config_dir:=robot_ws/src/central_agent/config`와 그에 맞는 월드(`world:=`)를 줍니다.
 - **격리**: 여러 사람이 한 PC에서 띄울 때는 `ros_domain_id:=<번호> gz_partition:=<이름>`을 줍니다(셸에서 export해도 같음). 시작 전 같은 도메인·파티션의 남은 Gazebo·노드 정리는 `c_stack.launch.py`의 `run_mode`를 그대로 따릅니다.
