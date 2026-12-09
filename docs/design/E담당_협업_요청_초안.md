@@ -878,7 +878,7 @@ E가 D `layout.yaml` v0을 직접 읽도록 코드를 바꾸면서 D의 질문([
 1. **방식:** `central_agent/config/`를 복사한 창고 판 설정 폴더를 하나 두고 `config_dir`로 고릅니다. 사본에서는 `slots.yaml`의 `layout_file`만 다르고 `agent_node` 코드는 고치지 않습니다(위 (가)).
    - (나) 경로 매개변수 추가는 하지 않습니다. 통합 전날 코드를 바꾸면 회귀 위험이 있습니다.
    - (다) D 운영 `layout.yaml` 전환(12/10 가안)은 기다리지 않습니다. 전환되면 사본의 `layout_file` 한 줄만 바꿉니다.
-2. **파일:** E 설정 읽기가 `candidate_layout.yaml`(`map_id: sort_warehouse_racks_v1`)을 받는 것을 확인했습니다. 자리는 `CELL_1`·`CELL_2`·`CELL_NUT`·`CHARGER_1`·`PARK`·`SHIP_1`·`SHIP_2`, 구역은 `HZ_CELL_1`·`HZ_CELL_2`로 읽힙니다. 이 확인은 `load_config(설정 폴더, layout_file=<절대 경로>)`로 한 것이고, 설정 폴더 사본에서 `layout_file`을 상대 경로로 읽는 것은 아직 확인하지 않았습니다.
+2. **파일:** E 설정 읽기가 `candidate_layout.yaml`(`map_id: sort_warehouse_racks_v1`)을 받는 것을 확인했습니다. 자리는 `CELL_1`·`CELL_2`·`CELL_NUT`·`CHARGER_1`·`PARK`·`SHIP_1`·`SHIP_2`, 구역은 `HZ_CELL_1`·`HZ_CELL_2`로 읽힙니다. **설정 폴더 사본을 만들어 확인했습니다(2026-12-09):** `robot_ws/src/central_agent/config_warehouse/`(`slots.yaml`만 다름)를 두고 `layout_file`을 저장소 기준 상대 경로로 읽는 것, 설치본(`install/.../config_warehouse`)에서 읽는 것을 확인했습니다. 시나리오 S1을 이 설정으로 돌려 통과했고(`--config-dir`·`--interval-s 2.0`, `20261209-180534`), 가짜 이동 로봇이 받은 order에 `STORE`는 없었습니다. 실행은 `ros2 run central_agent run_scenarios S1 --config-dir <설정 폴더> --interval-s 2.0`.
 3. **`SHIP_2` 지나감 규칙:** 12/10에는 그대로 둡니다. D 그래프에 `passes_slots`가 없는 것은 「불필요하다」는 D의 추정이라, 뺐을 때 `SHIP_1` 파레트와 부딪히는지 E가 검증하지 못합니다. 규칙을 두면 `SHIP_2`에 넣고 빼는 순서가 보수적으로 잡힐 뿐입니다.
    - **D에게 질문:** [ED-05](#ed-05-창고-판에서-ship_2-접근점이-ship_1-파레트와-겹치는지-확인-2026-12-09)로 올렸습니다. 겹치지 않는다고 확인되면 규칙을 뺍니다.
 4. **실행 명령(E-12 1번과 같은 건):** 제안은 `config_dir:=<창고 판 설정 폴더>`, `use_sim_time:=true`, `restore:=false`(첫날은 새로 시작)입니다. `restore`는 지금 기본이 켬이라 이전 상태 파일이 남아 있으면 `PAUSED`로 시작합니다. 실제 명령은 통합 전에 E가 따로 정리합니다.
@@ -893,5 +893,5 @@ E가 D `layout.yaml` v0을 직접 읽도록 코드를 바꾸면서 D의 질문([
    - P1이 차면 `P1 CELL_1→SHIP_2`, 이어서 `P1 SHIP_2→CELL_1`로 갑니다. 비운 파레트가 보관 자리 대신 같은 셀로 돌아옵니다.
    - P2가 차면 같은 방식(`P2 CELL_2→SHIP_2`, `P2 SHIP_2→CELL_2`)으로 돕니다. 열린 작업이 남지 않았고 보관 자리로 가는 order는 없었습니다.
 4. **화면:** 새 알림은 없습니다. 파레트가 셀과 출하장을 도는 것으로 보입니다.
-5. **한계:** 위 시험은 E의 판단 규칙만 본 것이고 실제 A 연결부·Gazebo로는 돌리지 않았습니다. 비운 파레트를 같은 셀로 되돌리는 동작이 실제 월드에서 맞는지(출하장에서 비우는 동작, `pick`·`drop`)는 A 쪽 확인이 필요합니다.
+5. **한계:** 위 시험과 S1은 E의 판단 규칙·가짜 로봇 기준이고 실제 A 연결부·Gazebo로는 돌리지 않았습니다. 파레트가 둘뿐이라 가짜 분류 팔이 0.5 s마다 세면(S1 기본) 비운 파레트가 돌아오기 전에 다음 파레트가 차 하네스 판정이 안 맞습니다(계속 돌고 막히지는 않음, 120 s 동안 운반 20건 성공·실패 0). 그래서 `--interval-s 2.0`으로 돌렸습니다. 비운 파레트를 같은 셀로 되돌리는 동작이 실제 월드에서 맞는지(출하장에서 비우는 동작, `pick`·`drop`)는 A 쪽 확인이 필요합니다.
 6. **12/10 이후:** 보관 자리가 정해지면(D `layout.yaml` v1, 12/10 가안) E 설정에 `STORE`를 다시 넣고 P3·P4 모델도 함께 정합니다.

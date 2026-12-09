@@ -33,6 +33,7 @@ mosquitto_pub -t eyetoarm/agent/command -q 1 -m '{"request_id":"r1","command":"S
 ```
 ros2 run central_agent run_scenarios           # 전부(S1~S7, S2A, S7A, S8, S9, 약 7분)
 ros2 run central_agent run_scenarios S1 S4     # 고른 것만
+ros2 run central_agent run_scenarios S1 --config-dir install/central_agent/share/central_agent/config_warehouse --interval-s 2.0   # 창고 판 설정(파레트 둘뿐이라 느리게)
 ```
 
 시나리오마다 세 프로세스를 새로 띄우고, `START`를 보내고, 상태 스냅샷으로 판정한 뒤 끕니다.

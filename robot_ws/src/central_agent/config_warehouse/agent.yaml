@@ -1,0 +1,51 @@
+# 중앙 에이전트 운전 설정 (E 상세설계 §3·§4·§6·§8·§9·§12).
+# 「임시」 표시 값은 12/2 계약 회의·측정 뒤 바꿈.
+
+tick_period_s: 1.0                 # 판단 주기, 시뮬 시계 (§3)
+get_run_poll_period_s: 0.5         # C get_run 조회 주기. 임시(12/2 계약, EA-01 회신)
+stale_after_s: 3.0                 # 사본·놓을 상자 표 「오래됨」 기준. 임시(12/2 계약)
+place_table_republish_s: 1.0       # 놓을 상자 표·잠금 상태 재발행. 임시(12/2 계약)
+
+zone_lock:                         # 구역 이름·자리는 D layout.yaml의 zones·slots[].zone_id(12/2 회의: 자리별 두 구역)
+  lease_s: 20.0                    # 임대 시간. 임시(12/2 계약, 분류 팔 한 건 시간을 잰 뒤)
+
+battery:                           # §6.3, 계획 §2.8 값 미결 참고값(ts_power)
+  low_percent: 30.0
+  recover_percent: 60.0
+  critical_percent: 15.0           # 임시(E 제안)
+  drive_percent_per_m: 0.15        # 주행 소모, 참고값(ts_power). 임시
+  idle_percent_per_s: 0.01         # 정지 소모, 참고값(ts_power). 임시
+  est_speed_mps: 0.3               # 소모 어림용 평균 속도. 임시
+  est_handling_s: 30.0             # 붙이기·내리기 시간 어림. 임시
+
+recovery:
+  auto_recovery_default: false     # 자동 복구 스위치 기본 끔 (계획 §2.1)
+  run_auto_recovery_limit: 3       # 실행 전체 상한. 임시(계획 값 미결)
+
+amr:
+  serials: [amr_1]                 # 이동 로봇 1대로 시작 (계획 §2.8)
+  order_accept_timeout_s: 10.0     # 임시(한 번 운반 시간을 잰 뒤)
+  offline_grace_s: 5.0             # 임시
+  cancel_timeout_s: 30.0           # STOP 때 cancelOrder가 끝나기를 기다리는 시간(EA-08). 임시
+
+mqtt:                              # VDA 5050 3.0.0 (계획 §2.8.1). 토픽 앞부분은 EC-02 C 회신으로 확정
+  host: localhost                  # 임시(12/2 안건 #11·#14)
+  port: 1883
+  interface_name: vda5050
+  major_version: v3
+  manufacturer: eyetoarm
+  agent_prefix: eyetoarm/agent     # 화면 ↔ E: command·command_reply·status (EC-01 확정)
+
+ros:                               # 이름은 임시(12/2 안건 #2, 담당자 A 구현 #238과 같음)
+  bin_count_topic: /c_sort_goal_receiver/bin_count
+  get_run_service: /c_sort_goal_receiver/get_run
+  set_sort_plan_service: /c_sort_goal_receiver/set_sort_plan
+  recover_run_service: /c_sort_goal_receiver/recover_run
+  place_table_topic: /central_agent/place_table
+  zone_lock_service: /central_agent/zone_lock
+  zone_lock_state_topic: /central_agent/zone_lock_state
+  bin_count_depth: 3               # A 값 「상자 수 이상」(안건 #9)
+  service_timeout_s: 2.0           # C 서비스 응답을 기다리는 시간. 넘으면 잃은 것으로(#264)
+
+state_file: outputs/central_agent/state.json   # §9. 저장소 최상위 기준(.gitignore /outputs/)
+event_log_dir: outputs/central_agent/logs   # §10. 저장소 최상위 기준(.gitignore /outputs/)

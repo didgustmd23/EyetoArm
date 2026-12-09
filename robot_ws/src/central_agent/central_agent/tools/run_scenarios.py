@@ -79,9 +79,10 @@ class Proc:
 
 
 class Runner(Ctx):
-    def __init__(self, host: str, port: int, out: Path) -> None:
+    def __init__(self, host: str, port: int, out: Path, config_dir: str = '') -> None:
         import paho.mqtt.client as mqtt
         self.out = out
+        self.config_dir = config_dir          # 비우면 E 노드 기본 설정(강의실 판)
         self.inbox: queue.Queue[tuple[str, dict]] = queue.Queue()
         self.client = mqtt.Client(client_id=f'scenario_runner_{os.getpid()}', clean_session=True)
         self.client.on_message = self._on_message
@@ -129,11 +130,13 @@ class Runner(Ctx):
             self.inbox.put(x)
         return {'accepted': False, 'reason': 'NO_REPLY'}
 
-    @staticmethod
-    def _agent_args(log_dir: Path) -> list[str]:
+    def _agent_args(self, log_dir: Path) -> list[str]:
         """시나리오마다 따로 쓰는 기록 폴더·상태 파일(다른 시나리오 상태를 복원하지 않게)."""
-        return ['agent_node', '--ros-args', '-p', f'event_log_dir:={log_dir}',
+        args = ['agent_node', '--ros-args', '-p', f'event_log_dir:={log_dir}',
                 '-p', f'state_file:={log_dir / "state.json"}']
+        if self.config_dir:
+            args += ['-p', f'config_dir:={self.config_dir}']
+        return args
 
     def restart_agent(self) -> None:
         """E 노드를 끄고(SIGINT) 같은 상태 파일로 다시 켠다(S6)."""
@@ -232,6 +235,10 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument('scenarios', nargs='*', default=list(ALL), help=f'{list(ALL)} 중 고름')
     ap.add_argument('--host', default='localhost')
     ap.add_argument('--port', type=int, default=1883)
+    ap.add_argument('--config-dir', default='',
+                    help='E 설정 폴더(예: 창고 판 config_warehouse). 비우면 기본 설정(강의실 판)')
+    ap.add_argument('--interval-s', type=float, default=0.0,
+                    help='개수 하나 올리는 간격 s(시나리오 기본값 대신). 파레트가 둘뿐인 설정은 느리게')
     ap.add_argument('--out', default='',
                     help='결과 폴더(기본 <저장소>/outputs/central_agent/scenarios/<시각>)')
     a = ap.parse_args(argv)
@@ -243,11 +250,13 @@ def main(argv: list[str] | None = None) -> None:
         'scenarios' / stamp
     out.mkdir(parents=True, exist_ok=True)
 
-    runner = Runner(a.host, a.port, out)
+    runner = Runner(a.host, a.port, out, str(Path(a.config_dir).resolve()) if a.config_dir else '')
     results = []
     try:
         for name in a.scenarios:
             sc = ALL[name]()
+            if a.interval_s > 0:
+                sc.interval_s = a.interval_s
             print(f'▶ {name} {sc.title} …', flush=True)
             r = runner.run(sc)
             results.append(r)

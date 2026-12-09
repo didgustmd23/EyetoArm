@@ -1,0 +1,10 @@
+# 상자 교체 기준 (E 상세설계 §4.4, 계획 v2.5 §2.8 값 미결 표 「상자 교체 기준」).
+# max_count(= 꽉 참)는 대시보드에서 부품 종류별로 바뀜(EC-04). 여기 값은 시작 기본값.
+# near_full_count는 담당자 D 값(ED-02)이 오기 전까지 max_count - near_full_margin.
+
+default_max_count: 10              # 팀 회의 2026-12-01
+near_full_margin: 3                # E 임시값
+part_classes:
+  BOLT_A: {max_count: 10, near_full_count: null, upper_limit: null}   # null = 아직 없음(D)
+  BOLT_B: {max_count: 10, near_full_count: null, upper_limit: null}
+  NUT:    {max_count: 10, near_full_count: null, upper_limit: null}
