@@ -162,6 +162,11 @@ def _live_pipeline_actions(context, root, live_config, ai_log, stamp):
         place_layout = context.launch_configurations.get("place_layout", "").strip()
         if place_layout:
             cmd.extend(["--place-layout", place_layout])
+    # 영상 한 장마다 [C handoff] 줄(#660). 기본 꺼짐이면 A가 약 1초에 요약 한 줄만 찍는다.
+    # 인자 일부만 넣고 부르는 경우를 위해 없으면 끈 것으로 본다
+    frame_log = context.launch_configurations.get("log_handoff_frames", "false")
+    if evaluate_condition_expression(context, [TextSubstitution(text=frame_log)]):
+        cmd.append("--log-handoff-frames")
     cmd.extend(["--log", str(ai_log)])
     return [ExecuteProcess(cmd=cmd, cwd=str(root), output="screen")]
 
@@ -243,6 +248,8 @@ def generate_launch_description():
         DeclareLaunchArgument("bin_layout", default_value="",
                               description="C 상자 자리 표 YAML(#534). 예: config/robot/bin_layout_pallets.yaml(파레트 판), "
                                           "상대 경로는 저장소 맨 위 기준. 비우면 고정 상자 판(1~3주차)"),
+        DeclareLaunchArgument("log_handoff_frames", default_value="false",
+                              description="true면 A가 영상 한 장마다 [C handoff] RESULT·FRAME 줄을 찍음(기본: 약 1초에 요약 한 줄)"),
         DeclareLaunchArgument("run_mode", default_value="single",
                               description="single(기본): 같은 ROS_DOMAIN_ID·GZ_PARTITION의 남은 Gazebo·노드를 정리 후 시작, "
                                           "기본 포트를 남이 쓰면 거부 / multi: 경고만 하고 시작"),

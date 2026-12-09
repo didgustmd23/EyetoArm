@@ -193,3 +193,16 @@ def test_check_stops_on_missing_given_a_python(tmp_path):
 
     assert mod._check_ai_config(_context(start_a="false", start_b="false", auto_sort="false",
                                          a_python=missing)) == []
+
+
+def test_log_handoff_frames_default_off_and_passed_when_on():
+    """log_handoff_frames는 기본 false이고 A 명령에 플래그가 없으며, true면 `--log-handoff-frames`가 붙는다(#660)."""
+    mod = _module()
+    args = {e.name: e for e in _entities(mod) if isinstance(e, DeclareLaunchArgument)}
+
+    assert [t.text for t in args["log_handoff_frames"].default_value] == ["false"]
+    assert "--log-handoff-frames" not in _a_command(mod, _context())
+    assert "--log-handoff-frames" not in _a_command(mod, _context(log_handoff_frames="false"))
+
+    cmd = _a_command(mod, _context(log_handoff_frames="true"))
+    assert cmd.count("--log-handoff-frames") == 1 and cmd.index("--log-handoff-frames") < cmd.index("--log")
