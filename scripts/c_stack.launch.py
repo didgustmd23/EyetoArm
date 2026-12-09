@@ -25,9 +25,9 @@ from launch.actions import (
     LogInfo,
     OpaqueFunction,
 )
-from launch.conditions import IfCondition
+from launch.conditions import IfCondition, evaluate_condition_expression
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
+from launch.substitutions import LaunchConfiguration, PathJoinSubstitution, TextSubstitution
 from launch_ros.substitutions import FindPackageShare
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -138,8 +138,53 @@ def _live_pipeline_actions(context, root, live_config, ai_log, stamp):
         cmd.extend(["--live-sort-part", "--tracking", "--tracking-space", "world",
                     "--world-tracker-config", str(root / "config/vision/world_tracker_gripper_test.json"),
                     "--track-stream", str(root / "config/vision/track_stream_test.json"), "--gripper-handoff"])
+
+    # 물류 연동이면 B도 C와 같은 놓을 상자 표로 놓는 점을 정한다(--place-table). 빠지면 B는 고정 상자 점을 보내고
+    # 파레트 판 C는 맞는 상자가 없어 INVALID_TARGET으로 거절한다(12-09 통합 Gazebo 확인).
+    # logistics·place_layout은 이 launch가 늘 선언하지만, 인자 일부만 넣고 부르는 경우를 위해 없으면 끈 것으로 본다
+    logistics = context.launch_configurations.get("logistics", "false")
+    if sorting and evaluate_condition_expression(context, [TextSubstitution(text=logistics)]):
+        cmd.append("--place-table")
+        place_layout = context.launch_configurations.get("place_layout", "").strip()
+        if place_layout:
+            cmd.extend(["--place-layout", place_layout])
     cmd.extend(["--log", str(ai_log)])
     return [ExecuteProcess(cmd=cmd, cwd=str(root), output="screen")]
+
+
+def sort_receiver_command(context, executable, root=ROOT):
+    """sort_goal_receiver 명령 인자 목록을 만든다(물류 연동 옵션은 인자를 켰을 때만 붙임).
+
+    logistics:=true면 중앙 에이전트의 놓을 상자 표로 분류하고(--logistics), zone_lock:=true면 목표마다 교대 구역
+    잠금을 잡는다(--zone-lock-enabled, --logistics 없이는 실행기가 경고만 하고 무시). bin_count_file은 상자별 개수
+    저장 파일(비우면 실행 기록 옆 bin_counts.json). run_state 상대 경로는 저장소 맨 위 기준.
+    """
+    lc = lambda name: LaunchConfiguration(name).perform(context).strip()  # noqa: E731
+    run_state = Path(lc("run_state")).expanduser()
+    if not run_state.is_absolute():
+        run_state = Path(root) / run_state
+
+    cmd = [str(executable), "--gazebo-project-root", str(root), "--moving-belt",
+           "--pose-source", "track", "--feed-parts", "--run-state", str(run_state),
+           f"--bin-layout={lc('bin_layout')}"]
+
+    # 참·거짓 해석은 IfCondition과 같게(true·false·1·0, 대소문자 무시, 그 밖의 값은 오류)
+    if evaluate_condition_expression(context, [LaunchConfiguration("logistics")]):
+        cmd.append("--logistics")
+    if evaluate_condition_expression(context, [LaunchConfiguration("zone_lock")]):
+        cmd.append("--zone-lock-enabled")
+    if lc("bin_count_file"):
+        cmd.append(f"--bin-count-file={lc('bin_count_file')}")
+    return cmd
+
+
+def _sort_receiver_actions(context, executable):
+    """auto_sort:=true일 때 sort_goal_receiver 프로세스 하나."""
+    if not evaluate_condition_expression(context, [LaunchConfiguration("auto_sort")]):
+        return []
+
+    # 이 entry point는 rclpy Node가 아니라 argparse 기반 프로세스이므로 launch_ros Node가 붙이는 --ros-args를 전달하지 않는다.
+    return [ExecuteProcess(cmd=sort_receiver_command(context, executable), output="screen")]
 
 
 def generate_launch_description():
@@ -186,6 +231,19 @@ def generate_launch_description():
         DeclareLaunchArgument("run_mode", default_value="single",
                               description="single(기본): 같은 ROS_DOMAIN_ID·GZ_PARTITION의 남은 Gazebo·노드를 정리 후 시작, "
                                           "기본 포트를 남이 쓰면 거부 / multi: 경고만 하고 시작"),
+        DeclareLaunchArgument("arm", default_value="true",
+                              description="false면 UR5e·제어기·카메라 없이 월드와 /clock 다리만 띄움(sim_sort_cell에 그대로 넘김)"),
+        DeclareLaunchArgument("logistics", default_value="false",
+                              description="true면 중앙 에이전트의 놓을 상자 표로 분류(sort_goal_receiver --logistics)"),
+        DeclareLaunchArgument("zone_lock", default_value="false",
+                              description="true면 목표마다 교대 구역 잠금을 잡음(--zone-lock-enabled, logistics:=true일 때만 유효)"),
+        DeclareLaunchArgument("place_layout", default_value="",
+                              description="logistics:=true·auto_sort:=true일 때 B 놓는 점 계산에 쓸 D 자리 표(--place-layout). "
+                                          "비우면 run_pipeline 기본값 config/logistics/layout.yaml"),
+        DeclareLaunchArgument("bin_count_file", default_value="",
+                              description="상자별 개수 저장 파일(--bin-count-file). 비우면 실행 기록 옆 bin_counts.json"),
+        DeclareLaunchArgument("run_state", default_value=str(ROOT / "logs" / "sort_run.sqlite3"),
+                              description="분류 실행 상태 SQLite(--run-state). 상대 경로는 저장소 맨 위 기준"),
 
         # AI 설정 파일이 없으면 남은 프로세스 정리·Gazebo보다 먼저 멈춘다.
         OpaqueFunction(function=_check_ai_config),
@@ -205,7 +263,8 @@ def generate_launch_description():
 
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(str(SIM_LAUNCH)),
-            launch_arguments={"gui": gui, "world": LaunchConfiguration("world")}.items(),
+            launch_arguments={"gui": gui, "world": LaunchConfiguration("world"),
+                              "arm": LaunchConfiguration("arm")}.items(),
         ),
 
         GroupAction(actions=[
@@ -219,14 +278,11 @@ def generate_launch_description():
             ], condition=IfCondition(moveit_gui)),
         ], condition=IfCondition(start_moveit)),
 
-        # 이 두 entry point는 rclpy Node가 아니라 argparse 기반 프로세스이므로
+        # 이 세 entry point는 rclpy Node가 아니라 argparse 기반 프로세스이므로
         # launch_ros Node가 붙이는 --ros-args를 전달하지 않는다.
-        ExecuteProcess(cmd=[str(c_executables / "sort_goal_receiver"),
-                            "--gazebo-project-root", str(ROOT), "--moving-belt",
-                            "--pose-source", "track", "--feed-parts", "--run-state",
-                            str(ROOT / "logs" / "sort_run.sqlite3"),
-                            ["--bin-layout=", LaunchConfiguration("bin_layout")]],
-                       condition=IfCondition(LaunchConfiguration("auto_sort")), output="screen"),
+        OpaqueFunction(function=lambda context: _sort_receiver_actions(
+            context, c_executables / "sort_goal_receiver"
+        )),
         ExecuteProcess(cmd=[str(c_executables / "tcp_server")], output="screen"),
         ExecuteProcess(cmd=[str(c_executables / "display_relay")], output="screen"),
         OpaqueFunction(function=lambda context: _live_pipeline_actions(

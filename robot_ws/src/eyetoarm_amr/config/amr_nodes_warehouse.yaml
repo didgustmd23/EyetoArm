@@ -48,7 +48,7 @@
     stopped_speed_mps: 0.03     # 미정(참고값)
 /**/lift:
   ros__parameters:
-    pallets: [pallet_bolt_a, pallet_bolt_b, pallet_nut]   # 가안(#506 모델 이름)
+    pallets: [pallet_p1, pallet_p2]   # A 결정 2026-12-09: 창고 월드 파레트 include 이름·E slots.yaml load_id와 같게
     world_name: sort_cell       # 가안: system/add를 부를 월드
     dock_check: distance        # 가안: 도킹 신호 형식 미정(12/2 계약) 동안 로봇-파레트 수평 거리로 확인(시뮬 전용)
     dock_tolerance_m: 0.10      # 가안: #506 도킹 자리 0.049 m

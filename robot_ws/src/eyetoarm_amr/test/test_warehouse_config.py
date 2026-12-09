@@ -25,9 +25,13 @@ D_DIR = REPO / 'evaluation' / 'logistics' / 'map_coords' / 'warehouse_slam_v1'
 D_LAYOUT = D_DIR / 'nav2' / 'candidate_layout.yaml'
 D_DOCKS = D_DIR / 'nav2' / 'candidate_docks.yaml'
 D_GRAPH = D_DIR / 'nav2' / 'candidate_graph.yaml'
+# 창고 월드(담당자 D)와 E 자리 표: 파레트 이름 비교에 읽기만 함
+WH_WORLD = REPO / 'simulation' / 'rack_preview' / 'worlds' / 'sort_warehouse_racks.sdf'
+E_SLOTS = PKG.parent / 'central_agent' / 'config' / 'slots.yaml'
 
-# 강의실 판과 값이 달라도 되는 노드 매개변수(지도·자리에 묶인 값)
-WH_DIFF = {('/**/vda_connector', 'map_id'), ('/**/battery', 'charger_x'), ('/**/battery', 'charger_y')}
+# 강의실 판과 값이 달라도 되는 노드 매개변수(지도·자리에 묶인 값, 월드의 파레트 이름)
+WH_DIFF = {('/**/vda_connector', 'map_id'), ('/**/battery', 'charger_x'), ('/**/battery', 'charger_y'),
+           ('/**/lift', 'pallets')}
 # 창고 판에만 있는 노드 매개변수(#640 길 그래프 주행. 강의실 판은 적지 않아 기본 direct)
 WH_ONLY = {('/**/vda_connector', 'drive_mode'), ('/**/vda_connector', 'route_layout_file')}
 
@@ -143,8 +147,22 @@ def test_warehouse_charger_equals_d_charger_dock():
         assert math.hypot(t.x - battery['charger_x'], t.y - battery['charger_y']) < battery['charger_radius']
 
 
+def test_warehouse_lift_pallets_match_world_and_agent():
+    """창고 판 들기 노드 파레트 이름(A 결정 2026-12-09)은 창고 월드의 파레트 include 이름과 같고, 모두 E 자리 표 load_id에 있다."""
+    import re
+
+    pallets = _yaml(WH_NODES)['/**/lift']['ros__parameters']['pallets']
+    world = WH_WORLD.read_text(encoding='utf-8')
+    in_world = re.findall(r'<uri>model://pallet_[^<]*</uri>\s*<name>([^<]+)</name>', world)
+    load_ids = {p['load_id'] for p in _yaml(E_SLOTS)['initial_pallets']}
+
+    assert pallets == ['pallet_p1', 'pallet_p2']
+    assert sorted(pallets) == sorted(in_world)
+    assert set(pallets) <= load_ids
+
+
 def test_warehouse_node_params_differ_only_in_map_bound_values():
-    """창고 판 노드 매개변수는 강의실 판과 map_id·충전소 xy만 다르고, 길 그래프 주행 두 값만 더 있다(나머지 매개변수·노드는 같음)."""
+    """창고 판 노드 매개변수는 강의실 판과 map_id·충전소 xy·파레트 이름만 다르고, 길 그래프 주행 두 값만 더 있다(나머지 매개변수·노드는 같음)."""
     wh, cls = _yaml(WH_NODES), _yaml(CLASS_NODES)
 
     assert set(wh) == set(cls)
