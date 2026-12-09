@@ -47,7 +47,8 @@ class ConnectorCore:
                  publish: Callable[[str, str, int, bool], None], sources: Sources,
                  wall_clock: Callable[[], float] = time.time, start_thread: Callable[[Callable[[], None]], None] | None = None,
                  run_action: Callable[[str, str, dict], Outcome] | None = None,
-                 stop_charging_service: str = 'battery/stop_charging', under_pallet: UnderPallet | None = None):
+                 stop_charging_service: str = 'battery/stop_charging', under_pallet: UnderPallet | None = None,
+                 zone_lock_errors: Callable[[], list[dict]] = lambda: []):
         """runner_factory(on_change)로 OrderRunner를 만든다(on_change = state 보내기).
 
         start_thread: order 실행·instant action 서비스 호출을 띄우는 함수(기본은 데몬 스레드, 시험에서는 바로 실행).
@@ -55,6 +56,7 @@ class ConnectorCore:
         (order의 `stopCharging`과 같은 것, settings.action_map). run_action이 없으면 stopCharging은 FAILED.
         under_pallet: 파레트 밑 표시(BA-05). 켜져 있으면 그 FATAL 오류를 state `errors`에 더한다
         (order 거부는 OrderRunner가 Ports.order_block으로 함).
+        zone_lock_errors: 교대 구역 임대 갱신 실패 경고(잠금 클라이언트가 구역마다 하나 들고 있음). 기본은 없음.
         """
         self.topics = topics
         self.base = base
@@ -64,6 +66,7 @@ class ConnectorCore:
         self._headers = vm.HeaderCounter()
         self._send_lock = threading.Lock()
         self.under_pallet = under_pallet or UnderPallet()
+        self._zone_lock_errors = zone_lock_errors
         self.runner = runner_factory(self.publish_state)
         self._start = start_thread or (lambda fn: threading.Thread(target=fn, name='vda_order', daemon=True).start())
         self.instant = InstantActions(self.runner, run_action or _no_action_port, stop_charging_service,
@@ -115,9 +118,10 @@ class ConnectorCore:
 
     # ── 보내기 ─────────────────────────────────────────────────────────
     def build_state(self) -> dict:
-        """지금 state 한 개. errors = order 처리 오류 + 파레트 밑 FATAL(켜져 있을 때, 개수 상한과 따로 늘 보임)."""
+        """지금 state 한 개. errors = order 처리 오류 + 파레트 밑 FATAL(켜져 있을 때, 개수 상한과 따로 늘 보임)
+        + 교대 구역 임대 갱신 실패 경고(구역마다 하나, 새 order로 지우지 않음 — 잠금 클라이언트가 지움)."""
         order = self.runner.snapshot()
-        order['errors'] = order['errors'] + self.under_pallet.errors()
+        order['errors'] = order['errors'] + self.under_pallet.errors() + self._zone_lock_errors()
         return vm.build_state(self._headers.next('state'), vm.iso_timestamp(self._wall()), self.base,
                               order, loads=self._sources.loads(), power=self._sources.power(),
                               position=self._sources.position(), instant_action_states=self.instant.states())
