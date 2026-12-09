@@ -1,0 +1,297 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "운송 시나리오 · 참여자와 통로",
+    "output": "운송_01_참여자와_통로.html",
+    "locale": "ko",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "auto",
+      "entries": {
+        "backend": {
+          "label": "노드"
+        },
+        "security": {
+          "label": "교대 구역 잠금"
+        },
+        "cloud": {
+          "label": "B Nav2"
+        },
+        "database": {
+          "label": "배치 파일"
+        },
+        "frontend": {
+          "label": "화면"
+        },
+        "messagebus": {
+          "label": "MQTT 브로커"
+        }
+      }
+    }
+  },
+  "components": [
+    {
+      "id": "agent",
+      "type": "backend",
+      "label": "central_agent 노드",
+      "pos": [
+        218,
+        494
+      ],
+      "size": [
+        178,
+        60
+      ]
+    },
+    {
+      "id": "zlock",
+      "type": "security",
+      "label": "교대 구역 잠금",
+      "sublabel": "/central_agent/zone_lock",
+      "pos": [
+        468,
+        494
+      ],
+      "size": [
+        160,
+        60
+      ]
+    },
+    {
+      "id": "broker",
+      "type": "messagebus",
+      "label": "MQTT 브로커",
+      "pos": [
+        359,
+        672
+      ],
+      "size": [
+        128,
+        60
+      ]
+    },
+    {
+      "id": "vda",
+      "type": "backend",
+      "label": "이동 로봇 연결부",
+      "sublabel": "vda_connector",
+      "pos": [
+        306,
+        286
+      ],
+      "size": [
+        164,
+        60
+      ]
+    },
+    {
+      "id": "lift",
+      "type": "backend",
+      "label": "들기 노드",
+      "sublabel": "lift",
+      "pos": [
+        648,
+        286
+      ],
+      "size": [
+        120,
+        60
+      ]
+    },
+    {
+      "id": "bat",
+      "type": "backend",
+      "label": "배터리 노드",
+      "sublabel": "battery",
+      "pos": [
+        78,
+        286
+      ],
+      "size": [
+        128,
+        60
+      ]
+    },
+    {
+      "id": "nav",
+      "type": "cloud",
+      "label": "Nav2 주행",
+      "sublabel": "navigate_to_pose, backup, spin, drive_on_heading",
+      "pos": [
+        948,
+        494
+      ],
+      "size": [
+        256,
+        60
+      ]
+    },
+    {
+      "id": "dock",
+      "type": "cloud",
+      "label": "Nav2 도킹",
+      "sublabel": "dock_robot, undock_robot",
+      "pos": [
+        752,
+        494
+      ],
+      "size": [
+        160,
+        60
+      ]
+    },
+    {
+      "id": "layout",
+      "type": "database",
+      "label": "배치 파일",
+      "sublabel": "route_layout_file, graph",
+      "pos": [
+        359,
+        78
+      ],
+      "size": [
+        128,
+        60
+      ]
+    },
+    {
+      "id": "dash",
+      "type": "frontend",
+      "label": "대시보드",
+      "pos": [
+        363,
+        830
+      ],
+      "size": [
+        120,
+        60
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "E 중앙 에이전트",
+      "wraps": [
+        "agent",
+        "zlock"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "A 로봇 실행",
+      "wraps": [
+        "vda",
+        "lift",
+        "bat"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "B 인식·주행",
+      "wraps": [
+        "nav",
+        "dock"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "D 지도·좌표",
+      "wraps": [
+        "layout"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "C 통신·화면",
+      "wraps": [
+        "dash"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "c01",
+      "from": "agent",
+      "to": "broker",
+      "label": "order, instantActions",
+      "variant": "emphasis"
+    },
+    {
+      "id": "c02",
+      "from": "broker",
+      "to": "vda",
+      "label": "order, instantActions",
+      "variant": "emphasis"
+    },
+    {
+      "id": "c03",
+      "from": "vda",
+      "to": "broker",
+      "label": "state, connection"
+    },
+    {
+      "id": "c04",
+      "from": "broker",
+      "to": "agent",
+      "label": "state, connection"
+    },
+    {
+      "id": "c05",
+      "from": "vda",
+      "to": "zlock",
+      "label": "ZoneLock 요청, 반납",
+      "variant": "security"
+    },
+    {
+      "id": "c06",
+      "from": "vda",
+      "to": "nav",
+      "label": "Nav2 액션"
+    },
+    {
+      "id": "c07",
+      "from": "vda",
+      "to": "dock",
+      "label": "도킹 액션"
+    },
+    {
+      "id": "c08",
+      "from": "vda",
+      "to": "lift",
+      "label": "lift/pallet/pick, drop 서비스"
+    },
+    {
+      "id": "c09",
+      "from": "lift",
+      "to": "vda",
+      "label": "lift/load_state"
+    },
+    {
+      "id": "c10",
+      "from": "bat",
+      "to": "vda",
+      "label": "battery_state"
+    },
+    {
+      "id": "c11",
+      "from": "layout",
+      "to": "vda",
+      "label": "시작할 때 읽음",
+      "variant": "dashed"
+    },
+    {
+      "id": "c12",
+      "from": "agent",
+      "to": "broker",
+      "label": "eyetoarm/agent/status"
+    },
+    {
+      "id": "c13",
+      "from": "broker",
+      "to": "dash",
+      "label": "eyetoarm/agent/status"
+    }
+  ]
+}

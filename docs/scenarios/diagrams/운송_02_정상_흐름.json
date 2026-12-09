@@ -1,0 +1,226 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "운송 시나리오 · 정상 흐름(셀 자리 1 → 출하 칸 2)",
+    "output": "운송_02_정상_흐름.html",
+    "locale": "ko",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "auto",
+      "entries": {
+        "default": {
+          "label": "요청·지시"
+        },
+        "return": {
+          "label": "응답·보고"
+        }
+      }
+    }
+  },
+  "participants": [
+    {
+      "id": "AGENT",
+      "type": "backend",
+      "label": "E 중앙 에이전트"
+    },
+    {
+      "id": "VDA",
+      "type": "backend",
+      "label": "A 이동 로봇 연결부"
+    },
+    {
+      "id": "NAV",
+      "type": "cloud",
+      "label": "B Nav2 주행"
+    },
+    {
+      "id": "DOCK",
+      "type": "cloud",
+      "label": "B Nav2 도킹"
+    },
+    {
+      "id": "LIFT",
+      "type": "backend",
+      "label": "A 들기 노드"
+    }
+  ],
+  "messages": [
+    {
+      "id": "m01",
+      "from": "AGENT",
+      "to": "VDA",
+      "y": 170,
+      "label": "order MOVE_PALLET: CELL_1 pick, SHIP_2 drop, loadId",
+      "variant": "emphasis"
+    },
+    {
+      "id": "m02",
+      "from": "VDA",
+      "to": "AGENT",
+      "y": 204,
+      "label": "state orderId, actionStates WAITING",
+      "variant": "return"
+    },
+    {
+      "id": "m03",
+      "from": "VDA",
+      "to": "AGENT",
+      "y": 238,
+      "label": "ZoneLock ACQUIRE HZ_CELL_1",
+      "variant": "security"
+    },
+    {
+      "id": "m04",
+      "from": "AGENT",
+      "to": "VDA",
+      "y": 272,
+      "label": "GRANTED, lease_id",
+      "variant": "return"
+    },
+    {
+      "id": "m05",
+      "from": "VDA",
+      "to": "NAV",
+      "y": 306,
+      "label": "navigate_to_pose TP_CELL_1, 마지막만 정밀 BT",
+      "variant": "default"
+    },
+    {
+      "id": "m06",
+      "from": "VDA",
+      "to": "NAV",
+      "y": 340,
+      "label": "spin, 2도 미만이면 생략",
+      "variant": "default"
+    },
+    {
+      "id": "m07",
+      "from": "VDA",
+      "to": "NAV",
+      "y": 374,
+      "label": "drive_on_heading 셀 줄 안으로",
+      "variant": "default"
+    },
+    {
+      "id": "m08",
+      "from": "VDA",
+      "to": "AGENT",
+      "y": 408,
+      "label": "state lastNodeId CELL_1",
+      "variant": "return"
+    },
+    {
+      "id": "m09",
+      "from": "VDA",
+      "to": "DOCK",
+      "y": 442,
+      "label": "dock_robot dock_id CELL_1",
+      "variant": "default"
+    },
+    {
+      "id": "m10",
+      "from": "DOCK",
+      "to": "VDA",
+      "y": 476,
+      "label": "성공",
+      "variant": "return"
+    },
+    {
+      "id": "m11",
+      "from": "VDA",
+      "to": "LIFT",
+      "y": 510,
+      "label": "lift/pallet_bolt_a/pick",
+      "variant": "emphasis"
+    },
+    {
+      "id": "m12",
+      "from": "LIFT",
+      "to": "VDA",
+      "y": 544,
+      "label": "lift/load_state attached, lifted",
+      "variant": "return"
+    },
+    {
+      "id": "m13",
+      "from": "VDA",
+      "to": "AGENT",
+      "y": 578,
+      "label": "state loads pallet_bolt_a, pick FINISHED",
+      "variant": "return"
+    },
+    {
+      "id": "m14",
+      "from": "VDA",
+      "to": "NAV",
+      "y": 612,
+      "label": "backup 셀 줄 밖으로 직선 후진",
+      "variant": "default"
+    },
+    {
+      "id": "m15",
+      "from": "VDA",
+      "to": "NAV",
+      "y": 646,
+      "label": "spin, navigate_to_pose 통로를 따라 TP_SHIP",
+      "variant": "default"
+    },
+    {
+      "id": "m16",
+      "from": "VDA",
+      "to": "NAV",
+      "y": 680,
+      "label": "drive_on_heading 출하 줄 안으로",
+      "variant": "default"
+    },
+    {
+      "id": "m17",
+      "from": "VDA",
+      "to": "AGENT",
+      "y": 714,
+      "label": "state lastNodeId SHIP_2",
+      "variant": "return"
+    },
+    {
+      "id": "m18",
+      "from": "VDA",
+      "to": "AGENT",
+      "y": 748,
+      "label": "ZoneLock RELEASE HZ_CELL_1",
+      "variant": "security"
+    },
+    {
+      "id": "m19",
+      "from": "VDA",
+      "to": "LIFT",
+      "y": 782,
+      "label": "lift/pallet_bolt_a/drop",
+      "variant": "emphasis"
+    },
+    {
+      "id": "m20",
+      "from": "LIFT",
+      "to": "VDA",
+      "y": 816,
+      "label": "attached false",
+      "variant": "return"
+    },
+    {
+      "id": "m21",
+      "from": "VDA",
+      "to": "DOCK",
+      "y": 850,
+      "label": "undock_robot",
+      "variant": "default"
+    },
+    {
+      "id": "m22",
+      "from": "VDA",
+      "to": "AGENT",
+      "y": 884,
+      "label": "state loads 비어 있음, drop FINISHED, 끝",
+      "variant": "return"
+    }
+  ]
+}

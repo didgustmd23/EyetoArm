@@ -1,0 +1,148 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "운송 실패 갈래 · 붙인 뒤 실패(들기·떼기·도킹 풀기)",
+    "output": "운송_04_붙인_뒤_실패.html",
+    "locale": "ko",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "auto",
+      "entries": {
+        "default": {
+          "label": "요청·지시"
+        },
+        "return": {
+          "label": "응답·보고"
+        }
+      }
+    }
+  },
+  "participants": [
+    {
+      "id": "AGENT",
+      "type": "backend",
+      "label": "E 중앙 에이전트"
+    },
+    {
+      "id": "VDA",
+      "type": "backend",
+      "label": "A 이동 로봇 연결부"
+    },
+    {
+      "id": "LIFT",
+      "type": "backend",
+      "label": "A 들기 노드"
+    },
+    {
+      "id": "DOCK",
+      "type": "cloud",
+      "label": "B Nav2 도킹"
+    },
+    {
+      "id": "USER",
+      "type": "external",
+      "label": "사용자"
+    }
+  ],
+  "messages": [
+    {
+      "id": "m01",
+      "from": "LIFT",
+      "to": "VDA",
+      "y": 204,
+      "label": "실패, attached true 또는 모름",
+      "variant": "return"
+    },
+    {
+      "id": "m02",
+      "from": "VDA",
+      "to": "AGENT",
+      "y": 238,
+      "label": "ACTION_FAILED, 파레트 밑 표시, 움직이지 않음",
+      "variant": "return"
+    },
+    {
+      "id": "m07a",
+      "from": "VDA",
+      "to": "AGENT",
+      "y": 272,
+      "label": "새 order는 MOBILE_ROBOT_NOT_AVAILABLE로 거부",
+      "variant": "return"
+    },
+    {
+      "id": "m03",
+      "from": "VDA",
+      "to": "DOCK",
+      "y": 340,
+      "label": "undock_robot 2회",
+      "variant": "default"
+    },
+    {
+      "id": "m04",
+      "from": "DOCK",
+      "to": "VDA",
+      "y": 374,
+      "label": "실패",
+      "variant": "return"
+    },
+    {
+      "id": "m05",
+      "from": "VDA",
+      "to": "AGENT",
+      "y": 408,
+      "label": "UNDER_PALLET FATAL",
+      "variant": "return"
+    },
+    {
+      "id": "m07b",
+      "from": "VDA",
+      "to": "AGENT",
+      "y": 442,
+      "label": "새 order는 MOBILE_ROBOT_NOT_AVAILABLE로 거부",
+      "variant": "return"
+    },
+    {
+      "id": "m06",
+      "from": "VDA",
+      "to": "AGENT",
+      "y": 510,
+      "label": "NODE_UNREACHABLE CRITICAL, loads에 파레트",
+      "variant": "return",
+      "note": "연결부: 파레트 밑 잠금을 켜지 않아 다음 order는 받음"
+    },
+    {
+      "id": "m08",
+      "from": "AGENT",
+      "to": "USER",
+      "y": 596,
+      "label": "작업 BLOCKED, 파레트를 로봇 위로 기록, 자동 재시도 없음",
+      "variant": "return"
+    },
+    {
+      "id": "m09",
+      "from": "USER",
+      "to": "VDA",
+      "y": 630,
+      "label": "확인 뒤 ~/clear_under_pallet(갈래 1·2)",
+      "variant": "emphasis"
+    }
+  ],
+  "segments": [
+    {
+      "from": 160,
+      "to": 288,
+      "label": "갈래 1 · pick 실패, 붙었거나 붙음 여부를 모름"
+    },
+    {
+      "from": 296,
+      "to": 458,
+      "label": "갈래 2 · drop 뒤 undock_robot 두 번 실패"
+    },
+    {
+      "from": 466,
+      "to": 560,
+      "label": "갈래 3 · 붙인 뒤 주행 실패"
+    }
+  ]
+}

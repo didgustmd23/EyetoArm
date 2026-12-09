@@ -1,0 +1,346 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "에이전트 시나리오 · 참여자와 통로",
+    "output": "에이전트_01_참여자와_통로.html",
+    "locale": "ko",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "auto",
+      "entries": {
+        "backend": {
+          "label": "노드"
+        },
+        "database": {
+          "label": "파일"
+        },
+        "messagebus": {
+          "label": "MQTT 브로커"
+        },
+        "frontend": {
+          "label": "화면"
+        },
+        "cloud": {
+          "label": "B Nav2"
+        },
+        "security": {
+          "label": "계획 판단(규칙)"
+        },
+        "external": {
+          "label": "LLM, 설계만"
+        }
+      }
+    }
+  },
+  "components": [
+    {
+      "id": "mgr",
+      "type": "backend",
+      "label": "분류 팔 실행 관리자",
+      "sublabel": "c_sort_goal_receiver",
+      "pos": [
+        440,
+        40
+      ],
+      "size": [
+        220,
+        60
+      ]
+    },
+    {
+      "id": "vda",
+      "type": "backend",
+      "label": "이동 로봇 연결부",
+      "sublabel": "vda_connector",
+      "pos": [
+        40,
+        580
+      ],
+      "size": [
+        180,
+        60
+      ]
+    },
+    {
+      "id": "agent",
+      "type": "backend",
+      "label": "central_agent 노드",
+      "sublabel": "등록부, 계획, 잠금, 복구",
+      "pos": [
+        440,
+        300
+      ],
+      "size": [
+        220,
+        60
+      ]
+    },
+    {
+      "id": "statefile",
+      "type": "database",
+      "label": "state.json",
+      "pos": [
+        440,
+        440
+      ],
+      "size": [
+        220,
+        50
+      ]
+    },
+    {
+      "id": "cand",
+      "type": "security",
+      "label": "규칙이 작업 후보 만듦",
+      "sublabel": "main에 있음",
+      "pos": [
+        800,
+        200
+      ],
+      "size": [
+        200,
+        60
+      ]
+    },
+    {
+      "id": "check",
+      "type": "security",
+      "label": "규칙이 LLM 답 다시 검사",
+      "sublabel": "설계만",
+      "tag": "설계만",
+      "pos": [
+        800,
+        400
+      ],
+      "size": [
+        200,
+        60
+      ]
+    },
+    {
+      "id": "llm",
+      "type": "external",
+      "label": "LLM",
+      "sublabel": "설계만, 모델 미정",
+      "tag": "설계만",
+      "pos": [
+        1080,
+        300
+      ],
+      "size": [
+        150,
+        60
+      ]
+    },
+    {
+      "id": "dash",
+      "type": "frontend",
+      "label": "대시보드",
+      "pos": [
+        880,
+        580
+      ],
+      "size": [
+        180,
+        60
+      ]
+    },
+    {
+      "id": "layoutfile",
+      "type": "database",
+      "label": "layout.yaml",
+      "sublabel": "자리, 구역, node",
+      "pos": [
+        40,
+        300
+      ],
+      "size": [
+        180,
+        60
+      ]
+    },
+    {
+      "id": "nav",
+      "type": "cloud",
+      "label": "Nav2 주행·도킹",
+      "pos": [
+        40,
+        780
+      ],
+      "size": [
+        180,
+        60
+      ]
+    },
+    {
+      "id": "broker",
+      "type": "messagebus",
+      "label": "MQTT 브로커",
+      "pos": [
+        450,
+        580
+      ],
+      "size": [
+        200,
+        60
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "A 로봇 실행",
+      "wraps": [
+        "mgr"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "A 로봇 실행",
+      "wraps": [
+        "vda"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "E 중앙 에이전트",
+      "wraps": [
+        "agent",
+        "statefile",
+        "cand",
+        "check"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "C 통신·화면",
+      "wraps": [
+        "dash"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "D 지도·좌표",
+      "wraps": [
+        "layoutfile"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "B 인식·주행",
+      "wraps": [
+        "nav"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "c01",
+      "from": "mgr",
+      "to": "agent",
+      "label": "bin_count 토픽 · zone_lock 요청"
+    },
+    {
+      "id": "c02",
+      "from": "agent",
+      "to": "mgr",
+      "label": "get_run 0.5 s마다 · set_sort_plan, recover_run · place_table 1 s마다"
+    },
+    {
+      "id": "c06",
+      "from": "vda",
+      "to": "agent",
+      "label": "zone_lock 요청"
+    },
+    {
+      "id": "c07",
+      "from": "agent",
+      "to": "broker",
+      "label": "order, instantActions · eyetoarm/agent/status",
+      "variant": "emphasis"
+    },
+    {
+      "id": "c08",
+      "from": "broker",
+      "to": "vda",
+      "label": "order, instantActions",
+      "variant": "emphasis"
+    },
+    {
+      "id": "c09",
+      "from": "vda",
+      "to": "broker",
+      "label": "state, connection"
+    },
+    {
+      "id": "c10",
+      "from": "broker",
+      "to": "agent",
+      "label": "state, connection · command"
+    },
+    {
+      "id": "c12",
+      "from": "broker",
+      "to": "dash",
+      "label": "status"
+    },
+    {
+      "id": "c13",
+      "from": "dash",
+      "to": "broker",
+      "label": "eyetoarm/agent/command"
+    },
+    {
+      "id": "c15",
+      "from": "vda",
+      "to": "nav",
+      "label": "Nav2 액션"
+    },
+    {
+      "id": "c16",
+      "from": "layoutfile",
+      "to": "agent",
+      "label": "시작할 때 읽음",
+      "variant": "dashed"
+    },
+    {
+      "id": "c17",
+      "from": "agent",
+      "to": "statefile",
+      "label": "저장, 복원"
+    },
+    {
+      "id": "c18",
+      "from": "statefile",
+      "to": "agent",
+      "label": "저장, 복원"
+    },
+    {
+      "id": "c19",
+      "from": "agent",
+      "to": "cand"
+    },
+    {
+      "id": "c20",
+      "from": "cand",
+      "to": "llm",
+      "label": "후보 둘 이상일 때만, 설계만",
+      "variant": "dashed"
+    },
+    {
+      "id": "c21",
+      "from": "llm",
+      "to": "check",
+      "label": "고른 후보, 이유 한 문장",
+      "variant": "dashed"
+    },
+    {
+      "id": "c22",
+      "from": "check",
+      "to": "agent",
+      "label": "통과한 것만 지시로",
+      "variant": "dashed"
+    }
+  ]
+}

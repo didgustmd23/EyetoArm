@@ -1,0 +1,136 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "5.3 잠김과 복구",
+    "locale": "ko",
+    "output": "매니퓰레이터_05_잠김과_복구.html",
+    "quality_profile": "showcase"
+  },
+  "participants": [
+    {
+      "id": "gui",
+      "type": "frontend",
+      "label": "C GUI"
+    },
+    {
+      "id": "tcp",
+      "type": "backend",
+      "label": "C TCP 서버"
+    },
+    {
+      "id": "mgr",
+      "type": "backend",
+      "label": "A 실행 관리자"
+    },
+    {
+      "id": "agent",
+      "type": "backend",
+      "label": "E 중앙 에이전트"
+    }
+  ],
+  "segments": [
+    {
+      "from": 150,
+      "to": 260,
+      "label": "사용자 E_STOP"
+    },
+    {
+      "from": 270,
+      "to": 310,
+      "label": "정지 확인 실패, HOME 실패, 자료 비우기 실패 · 실행 관리자: 잠금 STOP_UNCONFIRMED, HOME_FAILED, PURGE_FAILED"
+    },
+    {
+      "from": 390,
+      "to": 440,
+      "label": "PURGE_FAILED, 자동 복구 스위치 켬, 잠금당 첫 번째"
+    },
+    {
+      "from": 450,
+      "to": 530,
+      "label": "사용자 전용"
+    }
+  ],
+  "messages": [
+    {
+      "id": "estop-req",
+      "from": "gui",
+      "to": "tcp",
+      "y": 175,
+      "label": "E_STOP",
+      "variant": "default"
+    },
+    {
+      "id": "estop-call",
+      "from": "tcp",
+      "to": "mgr",
+      "y": 205,
+      "label": "e_stop",
+      "variant": "default"
+    },
+    {
+      "id": "estop-reply",
+      "from": "mgr",
+      "to": "tcp",
+      "y": 235,
+      "label": "E_STOPPED_IN_PLACE, 잠금 USER_E_STOP",
+      "variant": "return"
+    },
+    {
+      "id": "run-locked",
+      "from": "tcp",
+      "to": "gui",
+      "y": 330,
+      "label": "RUN_LOCKED",
+      "variant": "return"
+    },
+    {
+      "id": "agent-get",
+      "from": "agent",
+      "to": "mgr",
+      "y": 360,
+      "label": "get_run locked, lock_cause",
+      "variant": "default"
+    },
+    {
+      "id": "agent-recover",
+      "from": "agent",
+      "to": "mgr",
+      "y": 415,
+      "label": "recover_run initiator AGENT",
+      "variant": "default"
+    },
+    {
+      "id": "user-recover",
+      "from": "gui",
+      "to": "tcp",
+      "y": 475,
+      "label": "RECOVER user_confirmed true",
+      "variant": "default"
+    },
+    {
+      "id": "recover-call",
+      "from": "tcp",
+      "to": "mgr",
+      "y": 505,
+      "label": "recover",
+      "variant": "default"
+    },
+    {
+      "id": "recovered",
+      "from": "mgr",
+      "to": "tcp",
+      "y": 550,
+      "label": "OBJECT_RELEASED_HOME_REACHED_DATA_DISCARDED",
+      "variant": "return"
+    },
+    {
+      "id": "restart",
+      "from": "gui",
+      "to": "tcp",
+      "y": 580,
+      "label": "START",
+      "variant": "default"
+    }
+  ]
+}

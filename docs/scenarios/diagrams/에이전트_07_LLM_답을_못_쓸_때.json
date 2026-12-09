@@ -1,0 +1,102 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "5.5 LLM 답을 쓰지 못할 때 — 규칙 순위로 넘어감(설계만)",
+    "output": "에이전트_07_LLM_답을_못_쓸_때.html",
+    "locale": "ko",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "auto",
+      "entries": {
+        "emphasis": {
+          "label": "운반 지시 order"
+        },
+        "dashed": {
+          "label": "설계만: LLM 묻기·답"
+        }
+      }
+    }
+  },
+  "participants": [
+    {
+      "id": "AGENT",
+      "type": "backend",
+      "label": "E 중앙 에이전트"
+    },
+    {
+      "id": "LLM",
+      "type": "external",
+      "label": "LLM 설계만"
+    },
+    {
+      "id": "VDA",
+      "type": "backend",
+      "label": "A 이동 로봇 연결부"
+    }
+  ],
+  "messages": [
+    {
+      "id": "m01",
+      "from": "AGENT",
+      "to": "LLM",
+      "y": 384,
+      "label": "후보와 상황",
+      "variant": "dashed",
+      "note": "중앙 에이전트: 제한 시간 안에 답 없음, 값 미정"
+    },
+    {
+      "id": "m02",
+      "from": "AGENT",
+      "to": "LLM",
+      "y": 508,
+      "label": "후보와 상황",
+      "variant": "dashed"
+    },
+    {
+      "id": "m03",
+      "from": "LLM",
+      "to": "AGENT",
+      "y": 542,
+      "label": "답",
+      "variant": "dashed",
+      "note": "중앙 에이전트: 규칙 재검사에서 버림"
+    },
+    {
+      "id": "m04",
+      "from": "AGENT",
+      "to": "VDA",
+      "y": 702,
+      "label": "order",
+      "variant": "emphasis",
+      "note": "이동 로봇 연결부: 로봇은 LLM을 기다리며 서지 않음"
+    }
+  ],
+  "segments": [
+    {
+      "from": 182,
+      "to": 214,
+      "label": "갈래 앞 · 중앙 에이전트: 규칙이 작업 후보 만듦, 둘 이상"
+    },
+    {
+      "from": 262,
+      "to": 294,
+      "label": "갈래 1 · LLM 꺼 둠 · 중앙 에이전트: LLM을 부르지 않음"
+    },
+    {
+      "from": 342,
+      "to": 428,
+      "label": "갈래 2 · 제한 시간 넘김"
+    },
+    {
+      "from": 466,
+      "to": 586,
+      "label": "갈래 3 · 후보에 없는 답 또는 형식 틀림"
+    },
+    {
+      "from": 624,
+      "to": 656,
+      "label": "갈래 뒤 · 중앙 에이전트: 지금의 규칙 순위로 고름"
+    }
+  ]
+}

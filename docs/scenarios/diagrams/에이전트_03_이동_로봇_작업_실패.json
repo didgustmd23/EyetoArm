@@ -1,0 +1,108 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "5.1 이동 로봇 작업 실패 — 자동 재시도와 사용자 결정(S2, S2A, S3, S4)",
+    "output": "에이전트_03_이동_로봇_작업_실패.html",
+    "locale": "ko",
+    "quality_profile": "showcase",
+    "legend": {
+      "entries": {
+        "default": {
+          "label": "지시·요청"
+        },
+        "dashed": {
+          "label": "상태 보고·응답"
+        }
+      }
+    }
+  },
+  "participants": [
+    {
+      "id": "vda",
+      "type": "backend",
+      "label": "A 이동 로봇 연결부"
+    },
+    {
+      "id": "agent",
+      "type": "backend",
+      "label": "E 중앙 에이전트"
+    },
+    {
+      "id": "dash",
+      "type": "frontend",
+      "label": "C 대시보드"
+    }
+  ],
+  "segments": [
+    {
+      "from": 205,
+      "to": 295,
+      "label": "붙이기 전, NODE_UNREACHABLE 또는 ACTION_FAILED, 스위치 켬, 첫 실패, 로봇 정상, 실행 전체 3회 미만"
+    },
+    {
+      "from": 313,
+      "to": 493,
+      "label": "파레트를 든 채 실패"
+    },
+    {
+      "from": 511,
+      "to": 565,
+      "label": "연결 끊김 5 s — E: OFFLINE, 새 작업 없음 · 진행 작업 BLOCKED CONNECTION_LOST"
+    },
+    {
+      "from": 583,
+      "to": 763,
+      "label": "그 밖, 스위치 끔 또는 두 번째 실패"
+    }
+  ],
+  "messages": [
+    {
+      "id": "m1",
+      "from": "vda",
+      "to": "agent",
+      "y": 169,
+      "label": "state action FAILED 또는 연결 끊김",
+      "variant": "dashed"
+    },
+    {
+      "id": "m2",
+      "from": "agent",
+      "to": "vda",
+      "y": 259,
+      "label": "새 orderId로 1회 다시"
+    },
+    {
+      "id": "m3",
+      "from": "agent",
+      "to": "dash",
+      "y": 358,
+      "label": "blocked_task_ids",
+      "variant": "dashed",
+      "note": "E가 먼저: BLOCKED, 파레트는 로봇 위로 기록 · note PALLET_ON_ROBOT"
+    },
+    {
+      "id": "m4",
+      "from": "dash",
+      "to": "agent",
+      "y": 466,
+      "label": "CANCEL, RETRY는 BAD_STATE"
+    },
+    {
+      "id": "m5",
+      "from": "agent",
+      "to": "dash",
+      "y": 628,
+      "label": "사용자 결정 대기",
+      "variant": "dashed",
+      "note": "E가 먼저: BLOCKED, note SWITCH_OFF 또는 SECOND_FAILURE"
+    },
+    {
+      "id": "m6",
+      "from": "dash",
+      "to": "agent",
+      "y": 736,
+      "label": "RETRY 또는 CANCEL"
+    }
+  ]
+}

@@ -1,0 +1,172 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "2. 참여자와 통로",
+    "locale": "ko",
+    "output": "매니퓰레이터_01_참여자와_통로.html",
+    "quality_profile": "showcase"
+  },
+  "layout": {
+    "mode": "auto"
+  },
+  "components": [
+    {
+      "id": "gui",
+      "type": "frontend",
+      "label": "GUI"
+    },
+    {
+      "id": "tcp",
+      "type": "backend",
+      "label": "TCP 서버",
+      "sublabel": "tcp_server"
+    },
+    {
+      "id": "mgr",
+      "type": "backend",
+      "label": "분류 팔 실행 관리자",
+      "sublabel": "c_sort_goal_receiver"
+    },
+    {
+      "id": "exec",
+      "type": "backend",
+      "label": "실행기",
+      "sublabel": "gazebo_sort_executor"
+    },
+    {
+      "id": "feed",
+      "type": "backend",
+      "label": "공급기",
+      "sublabel": "gazebo_part_feeder"
+    },
+    {
+      "id": "pipe",
+      "type": "backend",
+      "label": "검출, 추적, 분류 송신",
+      "sublabel": "run_pipeline"
+    },
+    {
+      "id": "agent",
+      "type": "backend",
+      "label": "central_agent"
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "C 통신·화면",
+      "wraps": [
+        "gui",
+        "tcp"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "A 로봇 실행",
+      "wraps": [
+        "mgr",
+        "exec",
+        "feed"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "A 비전과 B 목표 계산, 한 프로세스",
+      "wraps": [
+        "pipe"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "E 중앙 에이전트",
+      "wraps": [
+        "agent"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "gui-tcp",
+      "from": "gui",
+      "to": "tcp",
+      "label": "TCP 1.2 START, STOP, RECOVER, E_STOP"
+    },
+    {
+      "id": "tcp-gui",
+      "from": "tcp",
+      "to": "gui",
+      "label": "TCP 1.2 START, STOP, RECOVER, E_STOP"
+    },
+    {
+      "id": "tcp-mgr-run",
+      "from": "tcp",
+      "to": "mgr",
+      "label": "start_run, stop_run, e_stop, recover"
+    },
+    {
+      "id": "tcp-mgr-get",
+      "from": "tcp",
+      "to": "mgr",
+      "label": "get_run"
+    },
+    {
+      "id": "pipe-mgr",
+      "from": "pipe",
+      "to": "mgr",
+      "label": "SortPart 액션 /sort_part"
+    },
+    {
+      "id": "pipe-exec",
+      "from": "pipe",
+      "to": "exec",
+      "label": "/a/track_states"
+    },
+    {
+      "id": "mgr-pipe",
+      "from": "mgr",
+      "to": "pipe",
+      "label": "discard_detections"
+    },
+    {
+      "id": "mgr-exec",
+      "from": "mgr",
+      "to": "exec",
+      "label": "집기, 놓기 실행"
+    },
+    {
+      "id": "mgr-feed",
+      "from": "mgr",
+      "to": "feed",
+      "label": "벨트 켜고 끄기"
+    },
+    {
+      "id": "mgr-agent-count",
+      "from": "mgr",
+      "to": "agent",
+      "label": "bin_count",
+      "fromSide": "top",
+      "toSide": "top"
+    },
+    {
+      "id": "agent-mgr",
+      "from": "agent",
+      "to": "mgr",
+      "label": "place_table, set_sort_plan, recover_run",
+      "fromSide": "bottom",
+      "toSide": "bottom"
+    },
+    {
+      "id": "mgr-agent-lock",
+      "from": "mgr",
+      "to": "agent",
+      "label": "zone_lock"
+    },
+    {
+      "id": "agent-mgr-lock",
+      "from": "agent",
+      "to": "mgr",
+      "label": "zone_lock"
+    }
+  ]
+}

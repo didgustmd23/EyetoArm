@@ -1,0 +1,109 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "5.4 일시정지·정지·재시작(S6, S7, S7A)",
+    "output": "에이전트_06_일시정지_정지_재시작.html",
+    "locale": "ko",
+    "quality_profile": "showcase",
+    "legend": {
+      "entries": {
+        "default": {
+          "label": "지시·요청"
+        },
+        "dashed": {
+          "label": "상태 보고·응답"
+        }
+      }
+    }
+  },
+  "participants": [
+    {
+      "id": "dash",
+      "type": "frontend",
+      "label": "C 대시보드"
+    },
+    {
+      "id": "agent",
+      "type": "backend",
+      "label": "E 중앙 에이전트"
+    },
+    {
+      "id": "vda",
+      "type": "backend",
+      "label": "A 이동 로봇 연결부"
+    }
+  ],
+  "segments": [
+    {
+      "from": 142,
+      "to": 304,
+      "label": "PAUSE"
+    },
+    {
+      "from": 259,
+      "to": 304,
+      "label": "선택: 일시정지 중 꽉 참 — E: 표에서 내림, RESUME 뒤 빼기"
+    },
+    {
+      "from": 322,
+      "to": 556,
+      "label": "STOP"
+    },
+    {
+      "from": 574,
+      "to": 736,
+      "label": "E 재시작 — E: state.json 복원, RUNNING이었으면 PAUSED"
+    }
+  ],
+  "messages": [
+    {
+      "id": "m1",
+      "from": "dash",
+      "to": "agent",
+      "y": 169,
+      "label": "command PAUSE",
+      "note": "그 뒤 E: 표 관련 결정만, 새 운반과 잠금 허가 없음"
+    },
+    {
+      "id": "m2",
+      "from": "dash",
+      "to": "agent",
+      "y": 349,
+      "label": "command STOP",
+      "note": "그 뒤 E: STOPPING, 대기 작업과 붙이기 전 실패 작업 취소"
+    },
+    {
+      "id": "m3",
+      "from": "agent",
+      "to": "vda",
+      "y": 439,
+      "label": "instantActions cancelOrder, 로봇마다 1회"
+    },
+    {
+      "id": "m4",
+      "from": "vda",
+      "to": "agent",
+      "y": 484,
+      "label": "state cancelOrder FINISHED",
+      "variant": "dashed",
+      "note": "그 뒤 E: CANCELED_BY_STOP, 잠금 모두 풂, OFF"
+    },
+    {
+      "id": "m5",
+      "from": "vda",
+      "to": "agent",
+      "y": 619,
+      "label": "첫 state",
+      "variant": "dashed",
+      "note": "그 뒤 E: 같은 order면 KEPT, 다르면 RESTART_MISMATCH"
+    },
+    {
+      "id": "m6",
+      "from": "dash",
+      "to": "agent",
+      "y": 709,
+      "label": "command RESUME"
+    }
+  ]
+}

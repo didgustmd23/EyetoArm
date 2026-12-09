@@ -1,0 +1,403 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "2. 전체 흐름도",
+    "output": "전체_01_흐름도.html",
+    "locale": "ko",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "auto",
+      "entries": {
+        "frontend": {
+          "label": "사용자"
+        },
+        "backend": {
+          "label": "동작"
+        },
+        "security": {
+          "label": "판단"
+        },
+        "external": {
+          "label": "설계만: LLM이 고름"
+        },
+        "cloud": {
+          "label": "실패·멈춤"
+        }
+      }
+    }
+  },
+  "lanes": [
+    {
+      "id": "lk",
+      "label": "분류 팔 잠김",
+      "variant": "exception"
+    },
+    {
+      "id": "sort",
+      "label": "① ~ ③ 분류와 꽉 참",
+      "variant": "normal"
+    },
+    {
+      "id": "plan",
+      "label": "④ 계획과 지시",
+      "variant": "normal"
+    },
+    {
+      "id": "llm",
+      "label": "설계만: LLM",
+      "variant": "normal"
+    },
+    {
+      "id": "move",
+      "label": "⑤ ~ ⑦ 운반과 채우기",
+      "variant": "normal"
+    },
+    {
+      "id": "fail",
+      "label": "운반 실패",
+      "variant": "exception"
+    },
+    {
+      "id": "bat",
+      "label": "⑧ 배터리와 대기",
+      "variant": "normal"
+    }
+  ],
+  "groups": [
+    {
+      "id": "g_llm",
+      "label": "설계만",
+      "lane": "llm",
+      "fromCol": 4,
+      "toCol": 4,
+      "variant": "dashed"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "START_RUN",
+      "lane": "sort",
+      "col": 0,
+      "type": "frontend",
+      "label": "사용자 START"
+    },
+    {
+      "id": "SORT",
+      "lane": "sort",
+      "col": 1,
+      "type": "backend",
+      "label": "① 분류 팔이 볼트를 집어",
+      "sublabel": "상자에 넣음 - A"
+    },
+    {
+      "id": "COUNT",
+      "lane": "sort",
+      "col": 2,
+      "type": "backend",
+      "label": "② 도착 확인, bin_count 발행",
+      "sublabel": "A"
+    },
+    {
+      "id": "JUDGE",
+      "lane": "sort",
+      "col": 3,
+      "type": "security",
+      "label": "③ 꽉 참?",
+      "sublabel": "E"
+    },
+    {
+      "id": "SWITCH",
+      "lane": "sort",
+      "col": 4,
+      "type": "backend",
+      "label": "찬 파레트를 표에서 내리고",
+      "sublabel": "대기 파레트를 올림, 세대 +2 - E"
+    },
+    {
+      "id": "ARM_LOCK",
+      "lane": "lk",
+      "col": 1,
+      "type": "cloud",
+      "label": "분류 팔 잠금",
+      "sublabel": "RECOVER 또는 자동 복구 - A, E"
+    },
+    {
+      "id": "CAND",
+      "lane": "plan",
+      "col": 4,
+      "type": "backend",
+      "label": "④ 규칙이 작업 후보 만듦",
+      "sublabel": "E"
+    },
+    {
+      "id": "ORDER",
+      "lane": "plan",
+      "col": 3,
+      "type": "backend",
+      "label": "order MOVE_PALLET",
+      "sublabel": "CELL to SHIP - E"
+    },
+    {
+      "id": "LOCK",
+      "lane": "plan",
+      "col": 2,
+      "type": "backend",
+      "label": "교대 구역 잠금",
+      "sublabel": "분류 팔이 한 건 마치고 넘김 - E, A"
+    },
+    {
+      "id": "LLM_PICK",
+      "lane": "llm",
+      "col": 4,
+      "type": "external",
+      "label": "LLM이 하나 고르고",
+      "sublabel": "규칙이 다시 검사 - E, 설계만",
+      "tag": "설계만"
+    },
+    {
+      "id": "PICK",
+      "lane": "move",
+      "col": 2,
+      "type": "backend",
+      "label": "⑤ 셀로 들어가 도킹, 들기",
+      "sublabel": "A, B"
+    },
+    {
+      "id": "MOVE",
+      "lane": "move",
+      "col": 3,
+      "type": "backend",
+      "label": "후진, 회전, 통로 주행",
+      "sublabel": "A, B"
+    },
+    {
+      "id": "DROP",
+      "lane": "move",
+      "col": 4,
+      "type": "backend",
+      "label": "⑥ 출하 칸에 내리고 빠져나옴",
+      "sublabel": "A, B"
+    },
+    {
+      "id": "FILL",
+      "lane": "move",
+      "col": 5,
+      "type": "backend",
+      "label": "⑦ 빈 셀에 빈 파레트 채우기",
+      "sublabel": "E, A"
+    },
+    {
+      "id": "RETRY",
+      "lane": "fail",
+      "col": 2,
+      "type": "cloud",
+      "label": "자동 재시도 1회",
+      "sublabel": "또는 사용자 결정 - E"
+    },
+    {
+      "id": "HOLD_USER",
+      "lane": "fail",
+      "col": 4,
+      "type": "cloud",
+      "label": "파레트 든 채 멈춤",
+      "sublabel": "사용자 확인 - A"
+    },
+    {
+      "id": "BAT",
+      "lane": "bat",
+      "col": 5,
+      "type": "security",
+      "label": "⑧ 배터리 30 % 아래?",
+      "sublabel": "E"
+    },
+    {
+      "id": "CHARGE",
+      "lane": "bat",
+      "col": 4,
+      "type": "backend",
+      "label": "충전소 도킹, startCharging",
+      "sublabel": "A, B"
+    },
+    {
+      "id": "IDLE",
+      "lane": "bat",
+      "col": 3,
+      "type": "backend",
+      "label": "대기, 교대 구역 안이면 PARK",
+      "sublabel": "E"
+    }
+  ],
+  "edges": [
+    {
+      "id": "e01",
+      "from": "START_RUN",
+      "to": "SORT",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "e02",
+      "from": "SORT",
+      "to": "COUNT",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "e03",
+      "from": "COUNT",
+      "to": "JUDGE",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "e04",
+      "from": "JUDGE",
+      "to": "SORT",
+      "label": "아니오",
+      "variant": "default",
+      "role": "return"
+    },
+    {
+      "id": "e05",
+      "from": "JUDGE",
+      "to": "SWITCH",
+      "label": "예",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "e06",
+      "from": "SWITCH",
+      "to": "SORT",
+      "variant": "default",
+      "role": "return"
+    },
+    {
+      "id": "e07",
+      "from": "SWITCH",
+      "to": "CAND",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "e08",
+      "from": "CAND",
+      "to": "ORDER",
+      "label": "후보 하나, 또는 LLM 답을 못 씀",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "e09",
+      "from": "CAND",
+      "to": "LLM_PICK",
+      "label": "후보 둘 이상",
+      "variant": "dashed",
+      "role": "branch"
+    },
+    {
+      "id": "e10",
+      "from": "LLM_PICK",
+      "to": "ORDER",
+      "variant": "dashed",
+      "role": "branch"
+    },
+    {
+      "id": "e11",
+      "from": "ORDER",
+      "to": "LOCK",
+      "variant": "emphasis",
+      "role": "main"
+    },
+    {
+      "id": "e12",
+      "from": "LOCK",
+      "to": "PICK",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "e13",
+      "from": "PICK",
+      "to": "MOVE",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "e14",
+      "from": "MOVE",
+      "to": "DROP",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "e15",
+      "from": "DROP",
+      "to": "FILL",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "e16",
+      "from": "FILL",
+      "to": "BAT",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "e17",
+      "from": "BAT",
+      "to": "CHARGE",
+      "label": "예",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "e18",
+      "from": "BAT",
+      "to": "IDLE",
+      "label": "아니오",
+      "variant": "default",
+      "role": "branch"
+    },
+    {
+      "id": "e19",
+      "from": "CHARGE",
+      "to": "IDLE",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "e20",
+      "from": "IDLE",
+      "to": "JUDGE",
+      "variant": "default",
+      "role": "return"
+    },
+    {
+      "id": "e21",
+      "from": "PICK",
+      "to": "RETRY",
+      "label": "붙이기 전 실패",
+      "variant": "security",
+      "role": "error"
+    },
+    {
+      "id": "e22",
+      "from": "DROP",
+      "to": "HOLD_USER",
+      "label": "붙인 뒤 실패, 구역 밖",
+      "variant": "security",
+      "role": "error"
+    },
+    {
+      "id": "e23",
+      "from": "SORT",
+      "to": "ARM_LOCK",
+      "label": "잠김",
+      "variant": "security",
+      "role": "error"
+    }
+  ]
+}

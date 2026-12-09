@@ -1,0 +1,100 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "5.3 배터리 낮음과 충전(S5)",
+    "output": "에이전트_05_배터리와_충전.html",
+    "locale": "ko",
+    "quality_profile": "showcase",
+    "legend": {
+      "entries": {
+        "default": {
+          "label": "지시·요청"
+        },
+        "dashed": {
+          "label": "상태 보고·응답"
+        }
+      }
+    }
+  },
+  "participants": [
+    {
+      "id": "vda",
+      "type": "backend",
+      "label": "A 이동 로봇 연결부"
+    },
+    {
+      "id": "agent",
+      "type": "backend",
+      "label": "E 중앙 에이전트"
+    }
+  ],
+  "segments": [
+    {
+      "from": 205,
+      "to": 250,
+      "label": "파레트를 들고 있음 — E: 그 운반을 끝낸 뒤 충전"
+    },
+    {
+      "from": 268,
+      "to": 331,
+      "label": "파레트 없음"
+    },
+    {
+      "from": 349,
+      "to": 385,
+      "label": "E 메모: 충전 중에는 운반을 맡기지 않음"
+    },
+    {
+      "from": 403,
+      "to": 511,
+      "label": "선택: 꽉 참 빼기 P1이 기다리고 잔량 30 % 위, 운반 뒤 예상 잔량 15 % 위"
+    }
+  ],
+  "messages": [
+    {
+      "id": "m1",
+      "from": "vda",
+      "to": "agent",
+      "y": 169,
+      "label": "state batteryState 30 % 아래",
+      "variant": "dashed"
+    },
+    {
+      "id": "m2",
+      "from": "agent",
+      "to": "vda",
+      "y": 304,
+      "label": "order CHARGER_1 startCharging · 15 % 아래면 P2, 아니면 P4"
+    },
+    {
+      "id": "m3",
+      "from": "agent",
+      "to": "vda",
+      "y": 439,
+      "label": "instantActions stopCharging"
+    },
+    {
+      "id": "m4",
+      "from": "agent",
+      "to": "vda",
+      "y": 484,
+      "label": "order MOVE_PALLET"
+    },
+    {
+      "id": "m5",
+      "from": "vda",
+      "to": "agent",
+      "y": 556,
+      "label": "state batteryState 60 % 위",
+      "variant": "dashed"
+    },
+    {
+      "id": "m6",
+      "from": "agent",
+      "to": "vda",
+      "y": 601,
+      "label": "instantActions stopCharging"
+    }
+  ]
+}
