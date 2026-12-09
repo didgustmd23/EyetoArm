@@ -37,3 +37,29 @@ zone_lock:
   zones:
     HZ_CELL_1: [CELL_1]
     HZ_CELL_2: [CELL_2]
+# route_graph: 길 그래프 주행 표(#640). 연결부가 drive_mode graph일 때만 읽고, direct(기본)면 쓰지 않는다.
+# 그래프 node 좌표는 노드 매개변수 route_layout_file(D 후보 candidate_layout.yaml)에서 읽는다. 이 표는 그 node를 잇는 연결만 준다.
+# 연결은 D 후보 candidate_graph.yaml edge를 옮긴 것이다(시험이 그 파일을 직접 읽어 대조).
+# aisle_edges: 양방향 통로(navigate_to_pose). D 통로 줄
+#   TP_CELL_1 ─ AISLE_R_E ─ AISLE_R_F ─ TP_SHIP_2 ─ TP_SHIP_1 ─ AISLE_B_L ─ AISLE_L_F ─ AISLE_L_E ─ TP_CELL_2.
+#   충전소·대기소 갈래 AISLE_B_L ─ PRE_CHARGER_1·PRE_PARK(0.15 m)도 여기 둔다. D 후보는 나올 때 후진이지만,
+#   연결부 직선 줄은 회전 지점(TP_*)에서만 시작할 수 있어 AISLE_B_L에서 줄을 만들 수 없다 → 양방향 navigate +
+#   두 접근점 회전 허용(turn_allowed_nodes, 빈 로봇만 가는 자리). 강의실 판 표와 같은 방식이다.
+# straight_lanes: 출하 줄 TP_SHIP_k → PRE_SHIP_k → SHIP_k(D: 들어갈 때 전진, 나올 때 후진, 칸마다 따로).
+#   셀 줄 [TP_CELL_k, PRE_CELL_k, CELL_k]는 코드가 layout에서 만든다(가장 가까운 TP_ = TP_CELL_k).
+route_graph:
+  aisle_edges:
+    - [TP_CELL_1, AISLE_R_E]
+    - [AISLE_R_E, AISLE_R_F]
+    - [AISLE_R_F, TP_SHIP_2]
+    - [TP_SHIP_2, TP_SHIP_1]
+    - [TP_SHIP_1, AISLE_B_L]
+    - [AISLE_B_L, AISLE_L_F]
+    - [AISLE_L_F, AISLE_L_E]
+    - [AISLE_L_E, TP_CELL_2]
+    - [AISLE_B_L, PRE_CHARGER_1]
+    - [AISLE_B_L, PRE_PARK]
+  straight_lanes:
+    - [TP_SHIP_1, PRE_SHIP_1, SHIP_1]
+    - [TP_SHIP_2, PRE_SHIP_2, SHIP_2]
+  turn_allowed_nodes: [PRE_CHARGER_1, PRE_PARK]
