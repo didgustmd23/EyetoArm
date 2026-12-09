@@ -1,4 +1,4 @@
-"""Day7 GUI checks: execute->ACK metric binding, mock responsiveness, DPI 150/200 %, keyboard and non-color status.
+"""GUI behavior and accessibility checks: execute->ACK metric binding, mock responsiveness, DPI 150/200 %, keyboard and non-color status.
 
 Offscreen only. No socket is opened (StatusLink.start is replaced), no C server, robot or camera is used.
 The heartbeat numbers are a local MOCK sample, not a production SLA or the A 100-run measurement.
@@ -38,7 +38,7 @@ def target():
     return protocol.MoveTarget((100.0, 200.0), 30.0, "manual", 1, 1, "PC_RECEIVE", "cal", created_monotonic_ms=now)
 
 
-class Day7Window(unittest.TestCase):
+class GuiAccessibilityWindow(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
@@ -216,8 +216,13 @@ window.show()
 clipped, checked = [], 0
 for size in json.loads(sys.argv[1]):
     window.resize(*size)
-    for page in range(3):
+    for page in range(window.pages.count()):   # every page, incl. 물류 관제 and 평가·기록
         window._show_page(page, animate=False)
+        for _ in range(5):
+            app.processEvents()
+        # Same refresh the window's 250 ms timer does (_update_status -> _fit_line on _fit_labels): run it now so the
+        # measurement sees the post-resize elision instead of racing the timer.
+        window._update_status()
         for _ in range(5):
             app.processEvents()
         for card in window._page_cards[page]:
@@ -243,6 +248,7 @@ for size in json.loads(sys.argv[1]):
 link.state = "disconnected"          # force problem states so the non-color check is not vacuous
 window._update_status()
 chips = [[chip._caption, chip._level, chip._text, chip.accessibleDescription()] for chip in window.findChildren(StatusChip)]
+assert len(window._page_cards) == window.pages.count(), (len(window._page_cards), window.pages.count())
 print(json.dumps({"dpr": window.devicePixelRatio(), "size": window.size().toTuple(), "clipped": clipped,
                   "checked": checked, "chips": chips}))
 window.close()
@@ -255,7 +261,7 @@ app.processEvents()
 SIZES = [[1180, 760], [1280, 800]]   # minimum window and the planned 1280x800 check, in logical pixels
 
 
-class Day7Scale(unittest.TestCase):
+class GuiAccessibilityScale(unittest.TestCase):
     def run_child(self, scale):
         env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_SCALE_FACTOR": str(scale),
                "PYTHONPATH": str(GUI_SRC), "PYTHONIOENCODING": "utf-8"}

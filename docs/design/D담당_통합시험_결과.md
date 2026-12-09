@@ -115,8 +115,8 @@
 | F1 | `test_d_relay_gui` RelayCli 1(subTest 3) | `TypeError: fake() got an unexpected keyword argument 'agent_status'` | `abfb775`에서 `MainWindow.__init__`에 `agent_status` 추가, 시험 대역이 따라가지 않음 | 시험 갱신 누락 |
 | F2 | `test_d_endpoint_gui` 2 | 같은 TypeError | F1과 같음 | 시험 갱신 누락 |
 | F3 | `test_d_page_motion` 1 | Ctrl+3 제목 기대 「평가·기록」, 실제 「물류 관제」 | 물류 관제 화면 추가로 순서가 바뀐 것으로 보임(미확인) | 시험 기대값 |
-| F4 | `test_d_day7_gui` 1(150·200 %) | 「미전송 · TCP 1.2 필요」 필요 폭 116 px, 실제 112 px | `window.py` 문구. offscreen 글꼴 차이 가능성 | 화면 결함 후보 |
-| F5 | `test_d_day7_wsl` 1 | `ValueError: not a drive-letter path` | Windows 전제 시험에 Linux skip 조건 없음 | 시험 조건 누락 |
+| F4 | `test_d_gui_accessibility`(당시 이름 `test_d_day7_gui`) 1(150·200 %) | 「미전송 · TCP 1.2 필요」 필요 폭 116 px, 실제 112 px | `window.py` 문구. offscreen 글꼴 차이 가능성 | 화면 결함 후보 |
+| F5 | `test_d_wsl_status_link`(당시 이름 `test_d_day7_wsl`) 1 | `ValueError: not a drive-letter path` | Windows 전제 시험에 Linux skip 조건 없음 | 시험 조건 누락 |
 
 공용 포트 47090/47092/47093 사용·충돌 0건(시험 소켓은 모두 127.0.0.1 임시 포트).
 

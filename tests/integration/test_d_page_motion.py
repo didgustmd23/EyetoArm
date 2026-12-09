@@ -51,7 +51,7 @@ class PageMotionTest(unittest.TestCase):
         window = self.window
         self._press(3)
         self.assertEqual(window.pages.currentIndex(), 2)                 # 화면은 모션을 기다리지 않고 즉시 바뀐다
-        self.assertEqual(window.title.text(), "평가·기록")
+        self.assertEqual(window.title.text(), "물류 관제")                   # abfb775부터 3번째 화면
         self.assertTrue(window.page_zoom.isVisible())                    # 떠나는 화면의 그림이 겹쳐 있다
         self.assertTrue(window.key_hint.isVisible())
         self.assertIn("Ctrl+3", window.key_hint.text())

@@ -15,8 +15,9 @@ scripts/d_map_warehouse.py(slam_toolbox 매핑)의 경로·주행·판정은 그
     python3 scripts/d_map_odom_grid.py build --rec <작업 폴더>/odom1/rec.npz --out <작업 폴더>/odom1/map --max-range 3
     python3 scripts/d_map_warehouse.py check --map <작업 폴더>/odom1/map.yaml
 
-라이다 높이를 바꾼 로봇(12/4 A 가안 0.06 m)으로 기록하려면 A 모델은 그대로 두고 저장소 밖 사본 model.sdf 를 줌:
-    python3 scripts/d_map_odom_grid.py record --log-dir <작업 폴더>/odom06_1 --robot-sdf <사본>/amr_lowdeck/model.sdf
+저장소 모델(amr_sdf.py SENSOR_FRAMES, 12/4 A 결정 0.06 m)과 다른 라이다 높이(예: 예전 0.04 m 판)로 기록하려면
+A 모델은 그대로 두고 저장소 밖 사본 model.sdf 를 줌:
+    python3 scripts/d_map_odom_grid.py record --log-dir <작업 폴더>/odom04_1 --robot-sdf <사본>/amr_lowdeck/model.sdf
   사본의 lidar 센서 pose z 를 읽어 rec.npz 의 lidar_z 로 남기고, amr_spawn.launch.py 를 감싼 launch(작업 폴더에 씀)로
   그 사본을 생성하며 base_link → lidar_link 고정 TF 도 그 높이로 냄. 띄운 뒤 Gazebo 스캔 메시지의 world_pose z 를 읽어
   scan_pose.log 와 rec.npz(scan_world_z)에 남김(사본이 실제로 쓰였는지 확인).
@@ -40,7 +41,7 @@ import d_map_warehouse as dm  # noqa: E402
 from amr_sdf import SENSOR_FRAMES  # noqa: E402
 
 ROOT = dm.ROOT
-LIDAR = {f: (x, y, z) for f, x, y, z in SENSOR_FRAMES}["lidar_link"]   # base_link → lidar_link (12/3 bfa1217 뒤 (0.19, 0, 0.04))
+LIDAR = {f: (x, y, z) for f, x, y, z in SENSOR_FRAMES}["lidar_link"]   # base_link → lidar_link. amr_sdf.py 값을 그대로 씀(12/4 뒤 (0.19, 0, 0.06))
 ROBOT_MODEL = "amr_lowdeck"
 # karto(slam_toolbox) 와 같은 칸 판정: 지나간 수 ≥ MIN_PASS 이고 맞은 비율 > OCC_RATIO 면 점유, 아니면 빈 칸
 MIN_PASS, OCC_RATIO = 2, 0.1   # config/logistics/slam_toolbox_mapping.yaml min_pass_through·occupancy_threshold

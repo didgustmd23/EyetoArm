@@ -355,7 +355,7 @@ class DemoAndLegacy(unittest.TestCase):
         probe = ("import json, sys; import eyetoarm.gui.window as w\n"
                  "from PySide6.QtCore import QSettings\n"
                  "w.settings = lambda: QSettings(sys.argv[1], QSettings.Format.IniFormat)\n"
-                 "def fake(link, view, demo=False, store=None):\n"
+                 "def fake(link, view, demo=False, store=None, agent_status=None):\n"
                  "    print(json.dumps([type(link).__name__, link.host, link.port, type(view).__name__,\n"
                  "                      getattr(view, 'host', None), getattr(view, 'port', None)])); raise SystemExit(0)\n"
                  "w.MainWindow = fake; w.main(json.loads(sys.argv[2]))\n")
@@ -377,7 +377,7 @@ class DemoAndLegacy(unittest.TestCase):
         probe = ("import json, sys; import eyetoarm.gui.window as w\n"
                  "from PySide6.QtCore import QSettings\n"
                  "w.settings = lambda: QSettings(sys.argv[1], QSettings.Format.IniFormat)\n"
-                 "def fake(link, view, demo=False, store=None):\n"
+                 "def fake(link, view, demo=False, store=None, agent_status=None):\n"
                  "    print(json.dumps([type(link).__name__, getattr(link, 'version', None), demo])); raise SystemExit(0)\n"
                  "w.MainWindow = fake; w.main(json.loads(sys.argv[2]))\n")
         with tempfile.TemporaryDirectory() as folder:
