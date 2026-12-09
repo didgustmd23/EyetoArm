@@ -79,16 +79,29 @@ class InletMonitor:
             raise RuntimeError("Cannot subscribe to Gazebo pose/info")
 
     def on_poses(self, message):
+        """자세 메시지를 받은 시각은 부품이 없어도 남긴다(#656).
+
+        시작 부품이 없는 월드(창고 월드 등)에서는 부품 없는 메시지만 오므로, 이 시각을 남기지 않으면
+        `clear()`가 「메시지를 못 받음」과 구분하지 못해 첫 부품을 영영 만들지 않는다.
+        부품 위치와 그 시각(stamp_ns)은 부품이 실린 메시지에서만 바꾼다(위치가 온 메시지의 시각, #515).
+        """
         positions = {p.name: (p.position.x, p.position.y, p.position.z)
                      for p in message.pose if p.name.startswith(("part_", "feed_test_"))}
-        if positions:
-            stamp = message.header.stamp
-            with self.lock:
+        stamp = message.header.stamp
+
+        with self.lock:
+            self.received = time.monotonic()
+
+            if positions:
                 self.parts.update(positions)
-                self.received = time.monotonic()
                 self.stamp_ns = stamp.sec * 1_000_000_000 + stamp.nsec
 
     def clear(self, previous):
+        """투입구가 비어 다음 부품을 만들어도 되는지.
+
+        자세 메시지를 한 번도 못 받았거나 2 s 넘게 끊겼으면 False. 메시지는 오는데 아는 부품이 하나도 없으면
+        투입구가 빈 것으로 보고 True(#656). 직전에 만든 부품이 아직 안 보이면 False.
+        """
         with self.lock:
             if self.received is None or time.monotonic() - self.received > 2:
                 return False
