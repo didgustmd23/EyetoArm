@@ -7,49 +7,102 @@
     "output": "매니퓰레이터_01_참여자와_통로.html",
     "quality_profile": "showcase"
   },
-  "layout": {
-    "mode": "auto"
-  },
   "components": [
     {
       "id": "gui",
       "type": "frontend",
-      "label": "GUI"
+      "label": "GUI",
+      "pos": [
+        1180,
+        60
+      ],
+      "size": [
+        160,
+        64
+      ]
     },
     {
       "id": "tcp",
       "type": "backend",
       "label": "TCP 서버",
-      "sublabel": "tcp_server"
+      "sublabel": "tcp_server",
+      "pos": [
+        680,
+        60
+      ],
+      "size": [
+        240,
+        64
+      ]
     },
     {
       "id": "mgr",
       "type": "backend",
       "label": "분류 팔 실행 관리자",
-      "sublabel": "c_sort_goal_receiver"
+      "sublabel": "c_sort_goal_receiver",
+      "pos": [
+        440,
+        320
+      ],
+      "size": [
+        360,
+        64
+      ]
     },
     {
       "id": "exec",
       "type": "backend",
       "label": "실행기",
-      "sublabel": "gazebo_sort_executor"
+      "sublabel": "gazebo_sort_executor",
+      "pos": [
+        40,
+        320
+      ],
+      "size": [
+        240,
+        64
+      ]
     },
     {
       "id": "feed",
       "type": "backend",
       "label": "공급기",
-      "sublabel": "gazebo_part_feeder"
+      "sublabel": "gazebo_part_feeder",
+      "pos": [
+        920,
+        320
+      ],
+      "size": [
+        240,
+        64
+      ]
     },
     {
       "id": "pipe",
       "type": "backend",
       "label": "검출, 추적, 분류 송신",
-      "sublabel": "run_pipeline"
+      "sublabel": "run_pipeline",
+      "pos": [
+        40,
+        60
+      ],
+      "size": [
+        240,
+        64
+      ]
     },
     {
       "id": "agent",
       "type": "backend",
-      "label": "central_agent"
+      "label": "central_agent",
+      "pos": [
+        440,
+        580
+      ],
+      "size": [
+        360,
+        64
+      ]
     }
   ],
   "boundaries": [
@@ -90,62 +143,80 @@
       "id": "gui-tcp",
       "from": "gui",
       "to": "tcp",
-      "label": "TCP 1.2 START, STOP, RECOVER, E_STOP"
+      "label": "TCP 1.2 START, STOP, RECOVER, E_STOP",
+      "fromSide": "left",
+      "toSide": "right"
     },
     {
       "id": "tcp-gui",
       "from": "tcp",
       "to": "gui",
-      "label": "TCP 1.2 START, STOP, RECOVER, E_STOP"
+      "label": "TCP 1.2 START, STOP, RECOVER, E_STOP",
+      "fromSide": "right",
+      "toSide": "left"
     },
     {
       "id": "tcp-mgr-run",
       "from": "tcp",
       "to": "mgr",
-      "label": "start_run, stop_run, e_stop, recover"
+      "label": "start_run, stop_run, e_stop, recover",
+      "fromSide": "bottom",
+      "toSide": "top"
     },
     {
       "id": "tcp-mgr-get",
       "from": "tcp",
       "to": "mgr",
-      "label": "get_run"
+      "label": "get_run",
+      "fromSide": "bottom",
+      "toSide": "top"
     },
     {
       "id": "pipe-mgr",
       "from": "pipe",
       "to": "mgr",
-      "label": "SortPart 액션 /sort_part"
+      "label": "SortPart 액션 /sort_part",
+      "fromSide": "right",
+      "toSide": "left"
     },
     {
       "id": "pipe-exec",
       "from": "pipe",
       "to": "exec",
-      "label": "/a/track_states"
+      "label": "/a/track_states",
+      "fromSide": "bottom",
+      "toSide": "top"
     },
     {
       "id": "mgr-pipe",
       "from": "mgr",
       "to": "pipe",
-      "label": "discard_detections"
+      "label": "discard_detections",
+      "fromSide": "top",
+      "toSide": "right"
     },
     {
       "id": "mgr-exec",
       "from": "mgr",
       "to": "exec",
-      "label": "집기, 놓기 실행"
+      "label": "집기, 놓기 실행",
+      "fromSide": "left",
+      "toSide": "right"
     },
     {
       "id": "mgr-feed",
       "from": "mgr",
       "to": "feed",
-      "label": "벨트 켜고 끄기"
+      "label": "벨트 켜고 끄기",
+      "fromSide": "right",
+      "toSide": "left"
     },
     {
       "id": "mgr-agent-count",
       "from": "mgr",
       "to": "agent",
       "label": "bin_count",
-      "fromSide": "top",
+      "fromSide": "bottom",
       "toSide": "top"
     },
     {
@@ -153,20 +224,24 @@
       "from": "agent",
       "to": "mgr",
       "label": "place_table, set_sort_plan, recover_run",
-      "fromSide": "bottom",
-      "toSide": "bottom"
+      "fromSide": "right",
+      "toSide": "right"
     },
     {
       "id": "mgr-agent-lock",
       "from": "mgr",
       "to": "agent",
-      "label": "zone_lock"
+      "label": "zone_lock",
+      "fromSide": "left",
+      "toSide": "left"
     },
     {
       "id": "agent-mgr-lock",
       "from": "agent",
       "to": "mgr",
-      "label": "zone_lock"
+      "label": "zone_lock",
+      "fromSide": "top",
+      "toSide": "bottom"
     }
   ]
 }

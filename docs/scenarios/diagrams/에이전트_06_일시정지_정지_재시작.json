@@ -11,7 +11,7 @@
         "default": {
           "label": "지시·요청"
         },
-        "dashed": {
+        "return": {
           "label": "상태 보고·응답"
         }
       }
@@ -86,7 +86,7 @@
       "to": "agent",
       "y": 484,
       "label": "state cancelOrder FINISHED",
-      "variant": "dashed",
+      "variant": "return",
       "note": "그 뒤 E: CANCELED_BY_STOP, 잠금 모두 풂, OFF"
     },
     {
@@ -95,7 +95,7 @@
       "to": "agent",
       "y": 619,
       "label": "첫 state",
-      "variant": "dashed",
+      "variant": "return",
       "note": "그 뒤 E: 같은 order면 KEPT, 다르면 RESTART_MISMATCH"
     },
     {

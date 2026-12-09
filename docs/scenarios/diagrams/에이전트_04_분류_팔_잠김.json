@@ -11,7 +11,7 @@
         "default": {
           "label": "지시·요청"
         },
-        "dashed": {
+        "return": {
           "label": "상태 보고·응답"
         }
       }
@@ -68,7 +68,7 @@
       "to": "agent",
       "y": 169,
       "label": "get_run locked, lock_cause, lock_id",
-      "variant": "dashed"
+      "variant": "return"
     },
     {
       "id": "m2",
@@ -83,7 +83,7 @@
       "to": "agent",
       "y": 331,
       "label": "잠금 풀림",
-      "variant": "dashed"
+      "variant": "return"
     },
     {
       "id": "m4",
@@ -91,7 +91,7 @@
       "to": "agent",
       "y": 412,
       "label": "실패",
-      "variant": "dashed"
+      "variant": "return"
     },
     {
       "id": "m5",
@@ -99,7 +99,7 @@
       "to": "dash",
       "y": 466,
       "label": "arm_lock_waiting_user, 다시 하지 않음",
-      "variant": "dashed"
+      "variant": "return"
     },
     {
       "id": "m6",
@@ -107,7 +107,7 @@
       "to": "dash",
       "y": 565,
       "label": "arm_lock_waiting_user, arm_lock_cause",
-      "variant": "dashed"
+      "variant": "return"
     },
     {
       "id": "m7",

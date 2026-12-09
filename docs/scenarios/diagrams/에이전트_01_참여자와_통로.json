@@ -301,8 +301,7 @@
       "id": "c16",
       "from": "layoutfile",
       "to": "agent",
-      "label": "시작할 때 읽음",
-      "variant": "dashed"
+      "label": "시작할 때 읽음"
     },
     {
       "id": "c17",
@@ -341,6 +340,12 @@
       "to": "agent",
       "label": "통과한 것만 지시로",
       "variant": "dashed"
+    },
+    {
+      "id": "c23",
+      "from": "cand",
+      "to": "agent",
+      "label": "지금 main: 규칙 순위로 바로 지시"
     }
   ]
 }

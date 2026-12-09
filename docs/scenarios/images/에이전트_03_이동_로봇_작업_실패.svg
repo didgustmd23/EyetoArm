@@ -344,10 +344,10 @@ svg[data-theme="light"] { --bg: #f4f5f7; --grid: #e9edf2; --canvas-dot: #e2e7ec;
 
         <!-- Messages -->
         <g data-edge-from="vda" data-edge-to="agent" data-edge-label="state action FAILED 또는 연결 끊김" data-edge-key="0" data-edge-id="m1">
-          <path data-composition-edge-from="vda" data-composition-edge-to="agent" data-composition-edge-id="m1" data-composition-points="143,169;324,169" d="M 143 169 L 324 169" class="a-dashed" data-animate="edge" style="--step:0" stroke-width="1.4" marker-end="url(#arrowhead-dashed)"/>
+          <path data-composition-edge-from="vda" data-composition-edge-to="agent" data-composition-edge-id="m1" data-composition-points="143,169;324,169" d="M 143 169 L 324 169" class="a-default" data-animate="edge" style="--step:0" stroke-width="1.4" stroke-dasharray="3,5" marker-end="url(#arrowhead)"/>
         <g data-detail="context">
           <rect x="115.30000000000001" y="149" width="236.39999999999998" height="18" rx="3" class="c-mask"/>
-          <text x="233.5" y="159" class="t-edge-dashed" font-size="11" text-anchor="middle">state action FAILED 또는 연결 끊김</text>
+          <text x="233.5" y="159" class="t-muted" font-size="11" text-anchor="middle">state action FAILED 또는 연결 끊김</text>
         </g>
         </g>
 
@@ -360,10 +360,10 @@ svg[data-theme="light"] { --bg: #f4f5f7; --grid: #e9edf2; --canvas-dot: #e2e7ec;
         </g>
 
         <g data-edge-from="agent" data-edge-to="dash" data-edge-label="blocked_task_ids" data-edge-key="2" data-edge-id="m3">
-          <path data-composition-edge-from="agent" data-composition-edge-to="dash" data-composition-edge-id="m3" data-composition-points="338,358;519,358" d="M 338 358 L 519 358" class="a-dashed" data-animate="edge" style="--step:2" stroke-width="1.4" marker-end="url(#arrowhead-dashed)"/>
+          <path data-composition-edge-from="agent" data-composition-edge-to="dash" data-composition-edge-id="m3" data-composition-points="338,358;519,358" d="M 338 358 L 519 358" class="a-default" data-animate="edge" style="--step:2" stroke-width="1.4" stroke-dasharray="3,5" marker-end="url(#arrowhead)"/>
         <g data-detail="context">
           <rect x="369.7" y="338" width="117.6" height="18" rx="3" class="c-mask"/>
-          <text x="428.5" y="348" class="t-edge-dashed" font-size="11" text-anchor="middle">blocked_task_ids</text>
+          <text x="428.5" y="348" class="t-muted" font-size="11" text-anchor="middle">blocked_task_ids</text>
         </g>
         <text data-detail="context" x="350" y="376" class="t-muted" font-size="7"><tspan x="350" dy="0">E가 먼저: BLOCKED, 파레트는 로봇 위로</tspan><tspan x="350" dy="11">기록 · note PALLET_ON_ROBOT</tspan></text>
         </g>
@@ -377,10 +377,10 @@ svg[data-theme="light"] { --bg: #f4f5f7; --grid: #e9edf2; --canvas-dot: #e2e7ec;
         </g>
 
         <g data-edge-from="agent" data-edge-to="dash" data-edge-label="사용자 결정 대기" data-edge-key="4" data-edge-id="m5">
-          <path data-composition-edge-from="agent" data-composition-edge-to="dash" data-composition-edge-id="m5" data-composition-points="338,628;519,628" d="M 338 628 L 519 628" class="a-dashed" data-animate="edge" style="--step:4" stroke-width="1.4" marker-end="url(#arrowhead-dashed)"/>
+          <path data-composition-edge-from="agent" data-composition-edge-to="dash" data-composition-edge-id="m5" data-composition-points="338,628;519,628" d="M 338 628 L 519 628" class="a-default" data-animate="edge" style="--step:4" stroke-width="1.4" stroke-dasharray="3,5" marker-end="url(#arrowhead)"/>
         <g data-detail="context">
           <rect x="369.7" y="608" width="117.6" height="18" rx="3" class="c-mask"/>
-          <text x="428.5" y="618" class="t-edge-dashed" font-size="11" text-anchor="middle">사용자 결정 대기</text>
+          <text x="428.5" y="618" class="t-muted" font-size="11" text-anchor="middle">사용자 결정 대기</text>
         </g>
         <text data-detail="context" x="350" y="646" class="t-muted" font-size="7"><tspan x="350" dy="0">E가 먼저: BLOCKED, note SWITCH_OFF 또는</tspan><tspan x="350" dy="11">SECOND_FAILURE</tspan></text>
         </g>
@@ -448,8 +448,8 @@ svg[data-theme="light"] { --bg: #f4f5f7; --grid: #e9edf2; --canvas-dot: #e2e7ec;
         <!-- Legend -->
         <g data-legend="">
           <text x="40" y="787" class="t-primary" font-size="12" font-weight="650">범례</text>
-          <g data-legend-semantic-kind="dashed" data-legend-x="40" data-legend-baseline="807" data-legend-width="130">
-            <path d="M 40 804 L 74 804" class="a-dashed" stroke-width="1.4" marker-end="url(#arrowhead-dashed)"/>
+          <g data-legend-semantic-kind="return" data-legend-x="40" data-legend-baseline="807" data-legend-width="130">
+            <path d="M 40 804 L 74 804" class="a-default" stroke-width="1.4" stroke-dasharray="3,5" marker-end="url(#arrowhead)"/>
             <text x="83" y="807" class="t-muted" font-size="10" font-weight="500">상태 보고·응답</text>
           </g>
           <g data-legend-semantic-kind="default" data-legend-x="192" data-legend-baseline="807" data-legend-width="99">

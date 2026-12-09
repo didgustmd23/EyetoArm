@@ -11,7 +11,7 @@
         "default": {
           "label": "지시·요청"
         },
-        "dashed": {
+        "return": {
           "label": "상태 보고·응답"
         }
       }
@@ -63,7 +63,7 @@
       "to": "agent",
       "y": 169,
       "label": "state action FAILED 또는 연결 끊김",
-      "variant": "dashed"
+      "variant": "return"
     },
     {
       "id": "m2",
@@ -78,7 +78,7 @@
       "to": "dash",
       "y": 358,
       "label": "blocked_task_ids",
-      "variant": "dashed",
+      "variant": "return",
       "note": "E가 먼저: BLOCKED, 파레트는 로봇 위로 기록 · note PALLET_ON_ROBOT"
     },
     {
@@ -94,7 +94,7 @@
       "to": "dash",
       "y": 628,
       "label": "사용자 결정 대기",
-      "variant": "dashed",
+      "variant": "return",
       "note": "E가 먼저: BLOCKED, note SWITCH_OFF 또는 SECOND_FAILURE"
     },
     {

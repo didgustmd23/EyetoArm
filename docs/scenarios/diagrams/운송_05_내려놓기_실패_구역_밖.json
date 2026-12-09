@@ -16,11 +16,7 @@
           "label": "응답·보고"
         }
       }
-    },
-    "viewBox": [
-      1080,
-      611
-    ]
+    }
   },
   "participants": [
     {
@@ -90,9 +86,9 @@
       "from": "VDA",
       "to": "AGENT",
       "y": 408,
-      "label": "바닥면이 구역 밖·경계에 걸침 또는 위치 모름: drop FAILED, DROP_OUTSIDE_ZONE FATAL",
+      "label": "drop FAILED, DROP_OUTSIDE_ZONE FATAL",
       "variant": "return",
-      "note": "연결부가 내리기 전 추정 위치 검사"
+      "note": "연결부: 내리기 전 추정 위치로 검사. 바닥면이 구역 밖·경계에 걸치거나 위치를 모르면 실패"
     },
     {
       "id": "m07",

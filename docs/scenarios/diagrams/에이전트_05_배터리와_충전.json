@@ -11,7 +11,7 @@
         "default": {
           "label": "지시·요청"
         },
-        "dashed": {
+        "return": {
           "label": "상태 보고·응답"
         }
       }
@@ -58,7 +58,7 @@
       "to": "agent",
       "y": 169,
       "label": "state batteryState 30 % 아래",
-      "variant": "dashed"
+      "variant": "return"
     },
     {
       "id": "m2",
@@ -87,7 +87,7 @@
       "to": "agent",
       "y": 556,
       "label": "state batteryState 60 % 위",
-      "variant": "dashed"
+      "variant": "return"
     },
     {
       "id": "m6",

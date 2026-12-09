@@ -398,7 +398,7 @@ svg[data-node-ui][data-preset="editorial"] :is([data-graph-role="structural-fram
         </g>
         <g data-graph-role="automatic-crossover" style="--step:10">
           <path data-graph-role="automatic-crossover-underlay" d="M 388 138 L 388 286" fill="none" stroke="#ffffff" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="layout" data-edge-to="vda" data-edge-label="시작할 때 읽음" data-edge-key="10" data-edge-id="c11" data-composition-points="388,138;388,286" data-composition-crossover="halo" data-composition-independent="true" d="M 388 138 L 388 286" class="a-dashed" data-animate="edge" style="--step:10" stroke-width="1.5" marker-end="url(#arrowhead-dashed)"/>
+          <path data-edge-from="layout" data-edge-to="vda" data-edge-label="graph일 때 시작하며 읽음" data-edge-key="10" data-edge-id="c11" data-composition-points="388,138;388,286" data-composition-crossover="halo" data-composition-independent="true" d="M 388 138 L 388 286" class="a-default" data-animate="edge" style="--step:10" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:11">
           <path data-graph-role="automatic-crossover-underlay" d="M 321 554 L 321 570 Q 321 578 329 578 L 457 578 Q 465 578 465 586 L 465 672" fill="none" stroke="#ffffff" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
@@ -566,9 +566,9 @@ svg[data-node-ui][data-preset="editorial"] :is([data-graph-role="structural-fram
           <rect x="219.8" y="296" width="72.4" height="14" rx="3" class="c-mask"/>
           <text x="256" y="306" class="t-edge-default" font-size="10" font-weight="500" textLength="68.4" lengthAdjust="spacingAndGlyphs" text-anchor="middle">battery_state</text>
         </g>
-        <g data-detail="context" data-edge-from="layout" data-edge-to="vda" data-edge-label="시작할 때 읽음" data-edge-key="10" data-edge-id="c11">
-          <rect x="304.79999999999995" y="205" width="77.2" height="14" rx="3" class="c-mask"/>
-          <text x="343.4" y="215" class="t-edge-dashed" font-size="9.3" font-weight="500" text-anchor="middle">시작할 때 읽음</text>
+        <g data-detail="context" data-edge-from="layout" data-edge-to="vda" data-edge-label="graph일 때 시작하며 읽음" data-edge-key="10" data-edge-id="c11">
+          <rect x="256.79999999999995" y="205" width="125.19999999999999" height="14" rx="3" class="c-mask"/>
+          <text x="319.4" y="215" class="t-edge-default" font-size="8.9" font-weight="500" text-anchor="middle">graph일 때 시작하며 읽음</text>
         </g>
         <g data-detail="context" data-edge-from="agent" data-edge-to="broker" data-edge-label="eyetoarm/agent/status" data-edge-key="11" data-edge-id="c12">
           <rect x="471" y="618" width="110.8" height="14" rx="3" class="c-mask"/>

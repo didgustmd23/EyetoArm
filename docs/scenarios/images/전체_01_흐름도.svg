@@ -383,10 +383,10 @@ svg[data-node-ui][data-preset="editorial"] :is([data-graph-role="structural-fram
         <path data-edge-from="JUDGE" data-edge-to="SWITCH" data-edge-label="예" data-edge-key="4" data-edge-id="e05" data-composition-routing="workflow-v2-auto" data-edge-role="main" data-composition-points="674,246;754,246" d="M 674 246 L 754 246" class="a-default" data-animate="edge" style="--step:4" stroke-width="1.4" marker-end="url(#arrowhead)"/>
         <path data-edge-from="SWITCH" data-edge-to="SORT" data-edge-key="5" data-edge-id="e06" data-composition-routing="workflow-v2-auto" data-edge-role="return" data-composition-points="812,272;812,288;248,288;248,272" d="M 812 272 L 812 280 Q 812 288 804 288 L 256 288 Q 248 288 248 280 L 248 272" class="a-default" data-animate="edge" style="--step:5" stroke-width="1.4" marker-end="url(#arrowhead)"/>
         <path data-edge-from="SWITCH" data-edge-to="CAND" data-edge-key="6" data-edge-id="e07" data-composition-routing="workflow-v2-auto" data-edge-role="main" data-composition-points="836,272;836,346" d="M 836 272 L 836 346" class="a-default" data-animate="edge" style="--step:6" stroke-width="1.4" marker-end="url(#arrowhead)"/>
-        <path data-edge-from="CAND" data-edge-to="ORDER" data-edge-label="후보 하나, 또는 LLM 답을 못 씀" data-edge-key="7" data-edge-id="e08" data-composition-routing="workflow-v2-auto" data-edge-role="main" data-composition-points="812,346;812,330;628,330;628,346" d="M 812 346 L 812 338 Q 812 330 804 330 L 636 330 Q 628 330 628 338 L 628 346" class="a-default" data-animate="edge" style="--step:7" stroke-width="1.4" marker-end="url(#arrowhead)"/>
-        <path data-edge-from="CAND" data-edge-to="LLM_PICK" data-edge-label="후보 둘 이상" data-edge-key="8" data-edge-id="e09" data-composition-routing="workflow-v2-auto" data-edge-role="branch" data-composition-points="836,398;836,471" d="M 836 398 L 836 471" class="a-dashed" data-animate="edge" style="--step:8" stroke-width="1.4" marker-end="url(#arrowhead-dashed)"/>
-        <path data-edge-from="LLM_PICK" data-edge-to="ORDER" data-edge-key="9" data-edge-id="e10" data-composition-routing="workflow-v2-auto" data-edge-role="branch" data-composition-points="768,505;628,505;628,398" d="M 768 505 L 636 505 Q 628 505 628 497 L 628 398" class="a-dashed" data-animate="edge" style="--step:9" stroke-width="1.4" marker-end="url(#arrowhead-dashed)"/>
-        <path data-edge-from="ORDER" data-edge-to="LOCK" data-edge-key="10" data-edge-id="e11" data-composition-routing="workflow-v2-auto" data-edge-role="main" data-composition-points="572,372;532,372" d="M 572 372 L 532 372" class="a-emphasis" data-animate="edge" style="--step:10" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="CAND" data-edge-to="ORDER" data-edge-label="지금 main: 규칙 순위로 바로" data-edge-key="7" data-edge-id="e08" data-composition-routing="workflow-v2-auto" data-edge-role="main" data-composition-points="812,346;812,330;628,330;628,346" d="M 812 346 L 812 338 Q 812 330 804 330 L 636 330 Q 628 330 628 338 L 628 346" class="a-default" data-animate="edge" style="--step:7" stroke-width="1.4" marker-end="url(#arrowhead)"/>
+        <path data-edge-from="CAND" data-edge-to="LLM_PICK" data-edge-label="설계만: 후보 둘 이상" data-edge-key="8" data-edge-id="e09" data-composition-routing="workflow-v2-auto" data-edge-role="branch" data-composition-points="836,398;836,471" d="M 836 398 L 836 471" class="a-dashed" data-animate="edge" style="--step:8" stroke-width="1.4" marker-end="url(#arrowhead-dashed)"/>
+        <path data-edge-from="LLM_PICK" data-edge-to="ORDER" data-edge-label="답을 못 쓰면 규칙 순위" data-edge-key="9" data-edge-id="e10" data-composition-routing="workflow-v2-auto" data-edge-role="branch" data-composition-points="768,505;628,505;628,398" d="M 768 505 L 636 505 Q 628 505 628 497 L 628 398" class="a-dashed" data-animate="edge" style="--step:9" stroke-width="1.4" marker-end="url(#arrowhead-dashed)"/>
+        <path data-edge-from="ORDER" data-edge-to="LOCK" data-edge-key="10" data-edge-id="e11" data-composition-routing="workflow-v2-auto" data-edge-role="main" data-composition-points="566,372;532,372" d="M 566 372 L 532 372" class="a-emphasis" data-animate="edge" style="--step:10" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         <path data-edge-from="LOCK" data-edge-to="PICK" data-edge-key="11" data-edge-id="e12" data-composition-routing="workflow-v2-auto" data-edge-role="main" data-composition-points="446,398;446,606" d="M 446 398 L 446 606" class="a-default" data-animate="edge" style="--step:11" stroke-width="1.4" marker-end="url(#arrowhead)"/>
         <path data-edge-from="PICK" data-edge-to="MOVE" data-edge-key="12" data-edge-id="e13" data-composition-routing="workflow-v2-auto" data-edge-role="main" data-composition-points="526,632;558,632" d="M 526 632 L 558 632" class="a-default" data-animate="edge" style="--step:12" stroke-width="1.4" marker-end="url(#arrowhead)"/>
         <path data-edge-from="MOVE" data-edge-to="DROP" data-edge-key="13" data-edge-id="e14" data-composition-routing="workflow-v2-auto" data-edge-role="main" data-composition-points="698,632;746,632" d="M 698 632 L 746 632" class="a-default" data-animate="edge" style="--step:12" stroke-width="1.4" marker-end="url(#arrowhead)"/>
@@ -481,25 +481,25 @@ svg[data-node-ui][data-preset="editorial"] :is([data-graph-role="structural-fram
           <text data-detail="context" x="446" y="384" class="t-muted" font-size="8" text-anchor="middle">분류 팔이 한 건 마치고 넘김 - E, A</text>
         </g>
 
-        <g id="node-ORDER" data-node-id="ORDER" data-node-label="order MOVE_PALLET" tabindex="0" role="button" aria-label="order MOVE_PALLET 포커스, CELL to SHIP - E, ④ 계획과 지시" aria-pressed="false" data-node-kind="backend" data-node-sublabel="CELL to SHIP - E" data-node-context="④ 계획과 지시">
-          <title>order MOVE_PALLET · CELL to SHIP - E · ④ 계획과 지시</title>
-          <rect x="572" y="346" width="112" height="52" rx="8" class="c-mask"/>
-          <rect x="572" y="346" width="112" height="52" rx="8" class="c-backend" data-animate="node" style="--step:7" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(578 352) scale(0.6875)">
+        <g id="node-ORDER" data-node-id="ORDER" data-node-label="④ order MOVE_PALLET" tabindex="0" role="button" aria-label="④ order MOVE_PALLET 포커스, CELL to SHIP - E, ④ 계획과 지시" aria-pressed="false" data-node-kind="backend" data-node-sublabel="CELL to SHIP - E" data-node-context="④ 계획과 지시">
+          <title>④ order MOVE_PALLET · CELL to SHIP - E · ④ 계획과 지시</title>
+          <rect x="566" y="346" width="124" height="52" rx="8" class="c-mask"/>
+          <rect x="566" y="346" width="124" height="52" rx="8" class="c-backend" data-animate="node" style="--step:7" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(572 352) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="628" y="377.2" class="t-primary" font-size="10.1" font-weight="600" text-anchor="middle">order MOVE_PALLET</text>
+          <text data-node-label="" data-detail-anchor="" x="628" y="377.2" class="t-primary" font-size="10.1" font-weight="600" text-anchor="middle">④ order MOVE_PALLET</text>
           <text data-detail="context" x="628" y="391.9" class="t-muted" font-size="8" text-anchor="middle">CELL to SHIP - E</text>
         </g>
 
-        <g id="node-CAND" data-node-id="CAND" data-node-label="④ 규칙이 작업 후보 만듦" tabindex="0" role="button" aria-label="④ 규칙이 작업 후보 만듦 포커스, E, ④ 계획과 지시" aria-pressed="false" data-node-kind="backend" data-node-sublabel="E" data-node-context="④ 계획과 지시">
-          <title>④ 규칙이 작업 후보 만듦 · E · ④ 계획과 지시</title>
-          <rect x="760" y="346" width="152" height="52" rx="8" class="c-mask"/>
-          <rect x="760" y="346" width="152" height="52" rx="8" class="c-backend" data-animate="node" style="--step:8" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(766 352) scale(0.6875)">
+        <g id="node-CAND" data-node-id="CAND" data-node-label="규칙이 작업 후보 만듦" tabindex="0" role="button" aria-label="규칙이 작업 후보 만듦 포커스, E, ④ 계획과 지시" aria-pressed="false" data-node-kind="backend" data-node-sublabel="E" data-node-context="④ 계획과 지시">
+          <title>규칙이 작업 후보 만듦 · E · ④ 계획과 지시</title>
+          <rect x="766" y="346" width="140" height="52" rx="8" class="c-mask"/>
+          <rect x="766" y="346" width="140" height="52" rx="8" class="c-backend" data-animate="node" style="--step:8" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(772 352) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="836" y="377.5" class="t-primary" font-size="10.4" font-weight="600" text-anchor="middle">④ 규칙이 작업 후보 만듦</text>
+          <text data-node-label="" data-detail-anchor="" x="836" y="377.5" class="t-primary" font-size="10.4" font-weight="600" text-anchor="middle">규칙이 작업 후보 만듦</text>
           <text data-detail="context" x="836" y="392.3" class="t-muted" font-size="8" text-anchor="middle">E</text>
         </g>
 
@@ -630,15 +630,18 @@ svg[data-node-ui][data-preset="editorial"] :is([data-graph-role="structural-fram
         </g>
 
 
-        <g data-detail="context" data-edge-from="CAND" data-edge-to="ORDER" data-edge-label="후보 하나, 또는 LLM 답을 못 씀" data-edge-key="7" data-edge-id="e08">
-          <rect x="643" y="310" width="154" height="14" rx="3" class="c-mask"/>
-          <text x="720" y="320" class="t-muted" font-size="8" text-anchor="middle">후보 하나, 또는 LLM 답을 못 씀</text>
+        <g data-detail="context" data-edge-from="CAND" data-edge-to="ORDER" data-edge-label="지금 main: 규칙 순위로 바로" data-edge-key="7" data-edge-id="e08">
+          <rect x="650.2" y="310" width="139.6" height="14" rx="3" class="c-mask"/>
+          <text x="720" y="320" class="t-muted" font-size="8" text-anchor="middle">지금 main: 규칙 순위로 바로</text>
         </g>
-        <g data-detail="context" data-edge-from="CAND" data-edge-to="LLM_PICK" data-edge-label="후보 둘 이상" data-edge-key="8" data-edge-id="e09">
-          <rect x="802.2" y="424.5" width="67.6" height="14" rx="3" class="c-mask"/>
-          <text x="836" y="434.5" class="t-edge-dashed" font-size="8" text-anchor="middle">후보 둘 이상</text>
+        <g data-detail="context" data-edge-from="CAND" data-edge-to="LLM_PICK" data-edge-label="설계만: 후보 둘 이상" data-edge-key="8" data-edge-id="e09">
+          <rect x="783" y="424.5" width="106" height="14" rx="3" class="c-mask"/>
+          <text x="836" y="434.5" class="t-edge-dashed" font-size="8" text-anchor="middle">설계만: 후보 둘 이상</text>
         </g>
-
+        <g data-detail="context" data-edge-from="LLM_PICK" data-edge-to="ORDER" data-edge-label="답을 못 쓰면 규칙 순위" data-edge-key="9" data-edge-id="e10">
+          <rect x="640.2" y="485" width="115.6" height="14" rx="3" class="c-mask"/>
+          <text x="698" y="495" class="t-edge-dashed" font-size="8" text-anchor="middle">답을 못 쓰면 규칙 순위</text>
+        </g>
 
 
 

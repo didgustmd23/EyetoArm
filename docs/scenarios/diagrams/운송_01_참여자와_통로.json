@@ -278,8 +278,7 @@
       "id": "c11",
       "from": "layout",
       "to": "vda",
-      "label": "시작할 때 읽음",
-      "variant": "dashed"
+      "label": "graph일 때 시작하며 읽음"
     },
     {
       "id": "c12",

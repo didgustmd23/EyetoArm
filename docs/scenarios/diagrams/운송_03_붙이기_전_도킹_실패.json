@@ -69,7 +69,7 @@
       "id": "m04",
       "from": "AGENT",
       "to": "VDA",
-      "y": 306,
+      "y": 326,
       "label": "새 orderId로 같은 운반 1회 다시",
       "variant": "emphasis"
     },
@@ -77,7 +77,7 @@
       "id": "m05",
       "from": "AGENT",
       "to": "USER",
-      "y": 374,
+      "y": 394,
       "label": "작업 BLOCKED, 화면에 사용자 결정 대기",
       "variant": "return"
     },
@@ -85,20 +85,20 @@
       "id": "m06",
       "from": "USER",
       "to": "AGENT",
-      "y": 408,
+      "y": 428,
       "label": "RETRY 또는 CANCEL",
       "variant": "default"
     }
   ],
   "segments": [
     {
-      "from": 262,
-      "to": 322,
+      "from": 276,
+      "to": 342,
       "label": "갈래 1 · 자동 복구 스위치 켬, 첫 실패, 실행 전체 상한 3 미만"
     },
     {
-      "from": 330,
-      "to": 424,
+      "from": 350,
+      "to": 444,
       "label": "갈래 2 · 스위치 끔 또는 두 번째 실패"
     }
   ]

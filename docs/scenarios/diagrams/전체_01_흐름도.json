@@ -127,7 +127,7 @@
       "lane": "plan",
       "col": 4,
       "type": "backend",
-      "label": "④ 규칙이 작업 후보 만듦",
+      "label": "규칙이 작업 후보 만듦",
       "sublabel": "E"
     },
     {
@@ -135,7 +135,7 @@
       "lane": "plan",
       "col": 3,
       "type": "backend",
-      "label": "order MOVE_PALLET",
+      "label": "④ order MOVE_PALLET",
       "sublabel": "CELL to SHIP - E"
     },
     {
@@ -284,7 +284,7 @@
       "id": "e08",
       "from": "CAND",
       "to": "ORDER",
-      "label": "후보 하나, 또는 LLM 답을 못 씀",
+      "label": "지금 main: 규칙 순위로 바로",
       "variant": "default",
       "role": "main"
     },
@@ -292,7 +292,7 @@
       "id": "e09",
       "from": "CAND",
       "to": "LLM_PICK",
-      "label": "후보 둘 이상",
+      "label": "설계만: 후보 둘 이상",
       "variant": "dashed",
       "role": "branch"
     },
@@ -301,7 +301,8 @@
       "from": "LLM_PICK",
       "to": "ORDER",
       "variant": "dashed",
-      "role": "branch"
+      "role": "branch",
+      "label": "답을 못 쓰면 규칙 순위"
     },
     {
       "id": "e11",

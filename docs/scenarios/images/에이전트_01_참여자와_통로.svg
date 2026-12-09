@@ -400,7 +400,7 @@ svg[data-node-ui][data-preset="editorial"] :is([data-graph-role="structural-fram
         </g>
         <g data-graph-role="automatic-crossover" style="--step:10">
           <path data-graph-role="automatic-crossover-underlay" d="M 220 323 L 440 323" fill="none" stroke="#ffffff" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="layoutfile" data-edge-to="agent" data-edge-label="시작할 때 읽음" data-edge-key="10" data-edge-id="c16" data-composition-points="220,323;440,323" data-composition-crossover="halo" data-composition-independent="true" d="M 220 323 L 440 323" class="a-dashed" data-animate="edge" style="--step:10" stroke-width="1.5" marker-end="url(#arrowhead-dashed)"/>
+          <path data-edge-from="layoutfile" data-edge-to="agent" data-edge-label="시작할 때 읽음" data-edge-key="10" data-edge-id="c16" data-composition-points="220,323;440,323" data-composition-crossover="halo" data-composition-independent="true" d="M 220 323 L 440 323" class="a-default" data-animate="edge" style="--step:10" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:11">
           <path data-graph-role="automatic-crossover-underlay" d="M 557 360 L 557 440" fill="none" stroke="#ffffff" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
@@ -411,8 +411,8 @@ svg[data-node-ui][data-preset="editorial"] :is([data-graph-role="structural-fram
           <path data-edge-from="statefile" data-edge-to="agent" data-edge-label="저장, 복원" data-edge-key="12" data-edge-id="c18" data-composition-points="571,440;571,360" data-composition-crossover="halo" data-composition-independent="true" d="M 571 440 L 571 360" class="a-default" data-animate="edge" style="--step:12" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:13">
-          <path data-graph-role="automatic-crossover-underlay" d="M 644 300 L 644 252 Q 644 244 652 244 L 800 244" fill="none" stroke="#ffffff" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="agent" data-edge-to="cand" data-edge-key="13" data-edge-id="c19" data-composition-points="644,300;644,244;800,244" data-composition-crossover="halo" data-composition-independent="true" d="M 644 300 L 644 252 Q 644 244 652 244 L 800 244" class="a-default" data-animate="edge" style="--step:12" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 571 300 L 571 231 Q 571 223 579 223 L 800 223" fill="none" stroke="#ffffff" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="agent" data-edge-to="cand" data-edge-key="13" data-edge-id="c19" data-composition-points="571,300;571,223;800,223" data-composition-crossover="halo" data-composition-independent="true" d="M 571 300 L 571 231 Q 571 223 579 223 L 800 223" class="a-default" data-animate="edge" style="--step:12" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:14">
           <path data-graph-role="automatic-crossover-underlay" d="M 1000 244 L 1088 244 Q 1096 244 1096 252 L 1096 300" fill="none" stroke="#ffffff" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
@@ -425,6 +425,10 @@ svg[data-node-ui][data-preset="editorial"] :is([data-graph-role="structural-fram
         <g data-graph-role="automatic-crossover" style="--step:16">
           <path data-graph-role="automatic-crossover-underlay" d="M 816 400 L 816 352 Q 816 344 808 344 L 660 344" fill="none" stroke="#ffffff" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
           <path data-edge-from="check" data-edge-to="agent" data-edge-label="통과한 것만 지시로" data-edge-key="16" data-edge-id="c22" data-composition-points="816,400;816,344;660,344" data-composition-crossover="halo" data-composition-independent="true" d="M 816 400 L 816 352 Q 816 344 808 344 L 660 344" class="a-dashed" data-animate="edge" style="--step:12" stroke-width="1.5" marker-end="url(#arrowhead-dashed)"/>
+        </g>
+        <g data-graph-role="automatic-crossover" style="--step:17">
+          <path data-graph-role="automatic-crossover-underlay" d="M 816 260 L 816 308 Q 816 316 808 316 L 660 316" fill="none" stroke="#ffffff" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="cand" data-edge-to="agent" data-edge-label="지금 main: 규칙 순위로 바로 지시" data-edge-key="17" data-edge-id="c23" data-composition-points="816,260;816,316;660,316" data-composition-crossover="halo" data-composition-independent="true" d="M 816 260 L 816 308 Q 816 316 808 316 L 660 316" class="a-default" data-animate="edge" style="--step:12" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
 
         <!-- Components -->
@@ -601,7 +605,7 @@ svg[data-node-ui][data-preset="editorial"] :is([data-graph-role="structural-fram
         </g>
         <g data-detail="context" data-edge-from="layoutfile" data-edge-to="agent" data-edge-label="시작할 때 읽음" data-edge-key="10" data-edge-id="c16">
           <rect x="291.4" y="303" width="77.2" height="14" rx="3" class="c-mask"/>
-          <text x="330" y="313" class="t-edge-dashed" font-size="9.3" font-weight="500" text-anchor="middle">시작할 때 읽음</text>
+          <text x="330" y="313" class="t-edge-default" font-size="9.3" font-weight="500" text-anchor="middle">시작할 때 읽음</text>
         </g>
         <g data-detail="context" data-edge-from="agent" data-edge-to="statefile" data-edge-label="저장, 복원" data-edge-key="11" data-edge-id="c17">
           <rect x="493" y="393" width="58" height="14" rx="3" class="c-mask"/>
@@ -623,6 +627,10 @@ svg[data-node-ui][data-preset="editorial"] :is([data-graph-role="structural-fram
         <g data-detail="context" data-edge-from="check" data-edge-to="agent" data-edge-label="통과한 것만 지시로" data-edge-key="16" data-edge-id="c22">
           <rect x="689.8" y="324" width="96.39999999999999" height="14" rx="3" class="c-mask"/>
           <text x="738" y="334" class="t-edge-dashed" font-size="9.2" font-weight="500" text-anchor="middle">통과한 것만 지시로</text>
+        </g>
+        <g data-detail="context" data-edge-from="cand" data-edge-to="agent" data-edge-label="지금 main: 규칙 순위로 바로 지시" data-edge-key="17" data-edge-id="c23">
+          <rect x="646.4000000000001" y="281" width="163.6" height="14" rx="3" class="c-mask"/>
+          <text x="728.2" y="291" class="t-edge-default" font-size="8.8" font-weight="500" text-anchor="middle">지금 main: 규칙 순위로 바로 지시</text>
         </g>
 
         <!-- Boundary labels (foreground masks keep routes out of titles) -->
