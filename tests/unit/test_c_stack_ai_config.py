@@ -124,8 +124,9 @@ def test_check_rejects_missing_file_and_logs_existing():
         mod._check_ai_config(_context(ai_config="config/vision/no_such_ai.json"))
 
     acts = mod._check_ai_config(_context(ai_config=_S1_09_REL))
-    assert len(acts) == 1
+    assert len(acts) == 2   # AI 설정 한 줄 + 고른 A 인식 Python 한 줄(#657)
     assert str(_ROOT / _S1_09_REL) in "".join(t.text for t in acts[0].msg)
+    assert "A 인식 Python" in "".join(t.text for t in acts[1].msg)
 
 
 def test_start_a_false_skips_check():
@@ -137,3 +138,58 @@ def test_start_a_false_skips_check():
     assert mod._live_pipeline_actions(_context(start_a="false", start_b="false", auto_sort="false",
                                                ai_config="config/vision/no_such_ai.json"),
                                       _ROOT, mod.LIVE_CONFIG, Path("/tmp/a.jsonl"), "stamp") == []
+
+
+def _python(root, venv):
+    """root/<venv>/bin/python에 실행할 수 있는 빈 파일을 만들어 경로를 돌려준다."""
+    path = root / venv / "bin" / "python"
+    path.parent.mkdir(parents=True)
+    path.write_text("#!/bin/sh\n", encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
+def test_a_python_default_is_empty_auto():
+    """a_python 기본값은 빈 값(= .venv → .venv-a 순서로 찾음)이다(#657)."""
+    args = {e.name: e for e in _entities(_module()) if isinstance(e, DeclareLaunchArgument)}
+
+    assert [t.text for t in args["a_python"].default_value] == [""]
+
+
+@pytest.mark.parametrize("venv", [".venv", ".venv-a"])
+def test_default_a_python_goes_to_a_command(tmp_path, venv):
+    """a_python을 비우면 저장소(여기서는 임시 폴더)의 .venv, 없으면 .venv-a가 A 명령의 두 Python 자리에 들어간다."""
+    mod = _module()
+    python = _python(tmp_path, venv)
+
+    cmd = _a_command_at(mod, _context(a_python=""), tmp_path)
+
+    assert cmd[0] == str(python) and cmd[cmd.index("--") + 1] == str(python)
+
+
+def _a_command_at(mod, ctx, root):
+    """root를 저장소 맨 위로 삼아 만든 A 실행 명령."""
+    acts = mod._live_pipeline_actions(ctx, root, mod.LIVE_CONFIG, Path("/tmp/a.jsonl"), "stamp")
+    proc = [a for a in acts if isinstance(a, ExecuteProcess)]
+    assert len(proc) == 1
+    return [t.text if hasattr(t, "text") else str(t) for part in proc[0].cmd for t in part]
+
+
+def test_no_a_python_stops_a_command(tmp_path):
+    """.venv·.venv-a 둘 다 없으면 A 명령을 만들지 않고 멈춘다(조용히 A만 빠지지 않음)."""
+    mod = _module()
+
+    with pytest.raises(FileNotFoundError, match="start_a:=false"):
+        mod._live_pipeline_actions(_context(a_python=""), tmp_path, mod.LIVE_CONFIG, Path("/tmp/a.jsonl"), "stamp")
+
+
+def test_check_stops_on_missing_given_a_python(tmp_path):
+    """시작 전 확인 단계는 준 a_python이 없으면 멈추고, start_a:=false면 검사하지 않는다."""
+    mod = _module()
+    missing = str(tmp_path / "no_such" / "python")
+
+    with pytest.raises(FileNotFoundError, match="no_such"):
+        mod._check_ai_config(_context(a_python=missing))
+
+    assert mod._check_ai_config(_context(start_a="false", start_b="false", auto_sort="false",
+                                         a_python=missing)) == []
