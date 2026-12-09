@@ -9,7 +9,8 @@
   /b/bin_observations          std_msgs/String, JSON:
     {"stamp_ns":…, "observations":[{stamp_ns, frame_id, camera, color, part_class, slot_id, generation,
       center_m[3], top_z_m, yaw_rad, confidence, found, bin_id, u, v, area_px, plane_z_m}]}
-    - center_m: 색 영역 중심 픽셀을 world 평면 z = plane_z_m(상자 바닥 높이)에 내린 점(m). world = base_link.
+    - center_m: 상자 가운데 xy(m, world = base_link)와 바닥 높이 z. --layout이면 상자 모양 맞춤(B-25, 아래),
+      layout에 없는 자리면 색 영역 중심 픽셀을 평면 z = plane_z_m에 내린 점.
     - top_z_m·yaw_rad: 아직 재지 않음 → null(D §7.3 「모르면 NaN」, D §7.1 7번: 자리 표 기준 높이를 씀).
     - 못 찾으면 found=false, center_m=null.
 
@@ -22,6 +23,10 @@
   D config/logistics/layout.yaml의 slots[].bins[] = (slot_id, 종류)별 상자 기준 가운데. 셀에 같은 색 상자가 둘이라
   (slot_id, 종류)마다 그 색 영역 중 기준에서 R_MATCH_M(0.10 m, D §7.2) 안의 가장 가까운 것을 고름.
   평면 높이 = 기준 가운데 z − 상자 높이 반(BIN_HALF_H_M) = 상자 바닥(파레트 윗면 0.100 m, A #542).
+  상자 모양 맞춤(B-25): 비스듬한 카메라에는 상자 벽·윗테두리까지 색으로 보여 영역 중심을 바닥에 내리면 카메라
+  반대쪽(−x)으로 5~6 cm 밀리고, 먼 상자는 앞 상자에 아래가 가려 10 cm 넘게 밀려 못 찾았음(A 영상). 그래서 상자
+  (0.12 × 0.16 × 0.08 외곽, 기준 yaw)를 지금 추정 자리에 두고 카메라에 보일 모양(8 꼭짓점 볼록 껍질 − 더 가까운
+  다른 기준 상자 껍질)을 그려 그 중심을 구한 뒤, 영상 영역 중심과 같아질 때까지 추정을 옮김(predict_centroid, fit_center).
   - 표(E PlaceTable)가 있으면 그 항목의 slot_id로, 없으면 layout의 모든 (자리, 종류)를 냄
   - 기준이 카메라 화면 밖이면 found=false, in_view=false (강의실 월드 너트 상자 (0.55, 4.87)는 overview_cam 밖)
   - layout에 없는 slot_id(옛 이름 등)는 예전처럼 그 색의 가장 큰 영역
@@ -74,16 +79,82 @@ MIN_AREA_PX = 200
 R_MATCH_M = 0.10         # 기준 가운데에서 이 거리 안만 같은 상자로 봄 (D §7.2 r_match)
 BIN_HALF_H_M = 0.04      # 상자 높이 0.08의 반 (D layout.yaml bin_size_m)
 PART_COLOR = {"BOLT_A": "blue", "BOLT_B": "green", "NUT": "orange"}   # 계획 §2.8.3
+BIN_SIZE_M = (0.16, 0.12, 0.08)   # 상자 외곽 긴 변·짧은 변·높이(sort_bin/meshes/bin.stl 경계, D layout bin_size_m)
+BIN_YAW_RAD = np.pi / 2           # 기준 yaw가 없을 때(볼트 상자는 긴 변이 y축)
+FIT_ITER, FIT_TOL_M = 8, 0.0005
+T_C_W = np.linalg.inv(T_W_C)
+
+
+def _ref(ref):
+    """refs 값 → (x, y, z 가운데, yaw). 예전 3-튜플이면 yaw = BIN_YAW_RAD."""
+    return (*ref[:3], ref[3] if len(ref) > 3 else BIN_YAW_RAD)
+
+
+def bin_hull_px(cx, cy, floor_z, yaw):
+    """상자 외곽 8 꼭짓점을 영상에 투영한 볼록 껍질(int32 픽셀). 카메라 뒤면 None."""
+    c, s_ = np.cos(yaw), np.sin(yaw)
+    hl, hw, h = BIN_SIZE_M[0] / 2, BIN_SIZE_M[1] / 2, BIN_SIZE_M[2]
+    pts = [(cx + c * dx - s_ * dy, cy + s_ * dx + c * dy, floor_z + dz)
+           for dx in (-hl, hl) for dy in (-hw, hw) for dz in (0.0, h)]
+    if ((np.c_[pts, np.ones(8)] @ T_C_W[2]) <= 0).any():
+        return None
+    return cv2.convexHull(w_to_image(pts, PROFILE.K, PROFILE.dist, T_W_C).astype(np.float32)).round().astype(np.int32)
+
+
+def _cam_dist(x, y):
+    return float(np.hypot(x - T_W_C[0, 3], y - T_W_C[1, 3]))
+
+
+def predict_centroid(center_xy, floor_z, yaw, occluders=()):
+    """상자가 center_xy에 있을 때 보일 색 영역 중심 (u, v). occluders = [(x, y, 바닥 z, yaw)] 중 카메라에 더 가까운
+    상자 껍질은 가림으로 뺌. 다 가려지거나 화면 밖이면 None."""
+    hull = bin_hull_px(*center_xy, floor_z, yaw)
+    if hull is None:
+        return None
+    x0, y0, w, h = cv2.boundingRect(hull)   # 상자 껍질 칸만 그림(전체 영상이면 한 장 200 ms)
+    off = np.array([x0, y0], np.int32)
+    mask = np.zeros((h, w), np.uint8)
+    cv2.fillConvexPoly(mask, hull - off, 255)
+    me = _cam_dist(*center_xy)
+    for ox, oy, oz, oyaw in occluders:
+        if _cam_dist(ox, oy) < me and (oh := bin_hull_px(ox, oy, oz, oyaw)) is not None:
+            cv2.fillConvexPoly(mask, oh - off, 0)
+    mask[:max(0, -y0)], mask[:, :max(0, -x0)] = 0, 0              # 화면 밖은 안 보임
+    mask[max(0, PROFILE.height - y0):], mask[:, max(0, PROFILE.width - x0):] = 0, 0
+    m = cv2.moments(mask, binaryImage=True)
+    return None if m["m00"] < MIN_AREA_PX else (x0 + m["m10"] / m["m00"], y0 + m["m01"] / m["m00"])
+
+
+def fit_center(uv, floor_z, yaw, occluders=()):
+    """영상 색 영역 중심 uv에 맞는 상자 가운데 xy(B-25). 시작은 uv를 상자 높이 가운데 평면에 내린 점이고,
+    예측 영역 중심과 uv의 차를 같은 평면에서 xy 차로 바꿔 옮기기를 되풀이. 맞출 수 없으면 None."""
+    zm = floor_z + BIN_SIZE_M[2] / 2
+
+    def to_w(p):
+        return pixels_to_w([list(p)], PROFILE.K, PROFILE.dist, T_W_C, zm)[0]
+
+    target = to_w(uv)
+    xy = np.array(target, float)
+    for _ in range(FIT_ITER):
+        pred = predict_centroid(xy, floor_z, yaw, occluders)
+        if pred is None:
+            return None
+        step = target - to_w(pred)
+        xy = xy + step
+        if np.hypot(*step) < FIT_TOL_M:
+            break
+    return float(xy[0]), float(xy[1])
 
 
 def load_refs(path):
-    """layout.yaml → {(slot_id, part_class): (x, y, z)} 상자 기준 가운데(world)."""
+    """layout.yaml → {(slot_id, part_class): (x, y, z, yaw)} 상자 기준 가운데(world)·방향."""
     import yaml
     d = yaml.safe_load(Path(path).read_text())
     refs = {}
     for slot in d.get("slots", []):
         for b in slot.get("bins", []) or []:
-            refs[(slot["slot_id"], b["part_class"])] = tuple(float(v) for v in b["ref_center_m"])
+            refs[(slot["slot_id"], b["part_class"])] = (*(float(v) for v in b["ref_center_m"]),
+                                                       float(b.get("ref_yaw_rad", BIN_YAW_RAD)))
     return refs
 
 
@@ -109,7 +180,7 @@ def find_blobs(bgr: np.ndarray, color: str):
 
 def in_view(point):
     """world 점이 카메라 앞·화면 안인지."""
-    pc = np.linalg.inv(T_W_C) @ np.array([*point, 1.0])
+    pc = T_C_W @ np.array([*point, 1.0])
     if pc[2] <= 0:
         return False
     u, v = w_to_image([point], PROFILE.K, PROFILE.dist, T_W_C)[0]
@@ -140,7 +211,7 @@ def observe(bgr, table, stamp_ns=0, plane_z=PLANE_Z_M, refs=None):
     for part_class, color, bin_id, generation, slot_id in rows:
         ref = refs.get((slot_id, part_class))
         z = plane_z if ref is None else round(ref[2] - BIN_HALF_H_M, 4)
-        visible = True if ref is None else in_view(ref)
+        visible = True if ref is None else in_view(ref[:3])
         hit, center = None, None
         if color in COLOR_HSV and visible:
             if ref is None:
@@ -149,9 +220,17 @@ def observe(bgr, table, stamp_ns=0, plane_z=PLANE_Z_M, refs=None):
                     x, y = pixels_to_w([[hit[0], hit[1]]], PROFILE.K, PROFILE.dist, T_W_C, z)[0]
                     center = [round(float(x), 4), round(float(y), 4), z]
             else:
-                best = None
+                best, yaw = None, _ref(ref)[3]
+                occ = [(r[0], r[1], r[2] - BIN_HALF_H_M, r[3]) for k, r in ((k, _ref(v)) for k, v in refs.items())
+                       if k != (slot_id, part_class)]
                 for b in find_blobs(bgr, color):
-                    x, y = pixels_to_w([[b[0], b[1]]], PROFILE.K, PROFILE.dist, T_W_C, z)[0]
+                    rx, ry = pixels_to_w([list(b[:2])], PROFILE.K, PROFILE.dist, T_W_C, z + BIN_HALF_H_M)[0]
+                    if np.hypot(rx - ref[0], ry - ref[1]) > 2 * R_MATCH_M:   # 다른 상자 영역은 맞추지 않음(빠르게)
+                        continue
+                    xy = fit_center(b[:2], z, yaw, occ)
+                    if xy is None:
+                        continue
+                    x, y = xy
                     d = float(np.hypot(x - ref[0], y - ref[1]))
                     if d <= R_MATCH_M and (best is None or d < best[0]):
                         best = (d, b, [round(float(x), 4), round(float(y), 4), z])

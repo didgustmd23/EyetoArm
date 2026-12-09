@@ -49,7 +49,7 @@ WORLD = ROOT / "simulation" / "worlds" / "sort_classroom.sdf"
 RAIL_MAP = ((0.420, -4.82), (0.420, 4.177))   # 벨트 프레임 레일 안쪽 면(강의실 월드 frame.stl, z 0.04 단면)
 CELL_SLOTS = ("CELL_1", "CELL_2")
 
-LIDAR_Z_M = 0.04
+LIDAR_Z_M = 0.06             # 라이다 평면(B-19 A 확정 0.06 m, main 반영 PR #362). 12/8까지 0.04
 LIDAR_X_M = 0.19             # base_link → lidar_link (A amr_lowdeck/model.sdf 75행)
 MAX_RANGE_M = 2.5            # 이보다 먼 점은 안 봄(가안: 준비 자세 0.65 m + 레일을 비스듬히 보는 거리)
 GATE_M = 0.20                # 예측 레일에서 이 안의 점만(가안: AMCL 옆 오차 실측 126 mm + 여유)
