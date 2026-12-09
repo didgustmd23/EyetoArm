@@ -37,6 +37,7 @@
 | 0.2 (ED-05) | 2026-12-09 | ED-05(창고 판 `SHIP_2` 접근점이 `SHIP_1` 파레트와 겹치는지 확인, D 요청 5건) 추가. §9 E-20 회신의 D 질문을 요청 항목으로 옮김 |
 | 0.2 (통합 실행 명령) | 2026-12-09 | [E 통합 실행 명령](E담당_통합_실행_명령.md) 0.1 추가(A 요청 E-12 1번 E 쪽 답). §9 E-20 4번에 링크 |
 | 0.2 (통합 실행 요청) | 2026-12-09 | 통합 실행 명령 정리에서 나온 확인을 요청으로 올림: EA-11(A 요청 10→11건, C 실행 관리자 `--logistics`·`--zone-lock-enabled`, 연결부 창고 판 명령·`serialNumber`, E 시뮬 시간, 분류 시작 순서), EB-02(B 요청 1→2건, 관측 노드 명령), EC-08(C 요청 7→8건, 화면에서 두 START) |
+| 0.2 (담당자 A 회신 EA-11) | 2026-12-09 | 담당자 A가 EA-11에 회신(A 결정 2026-12-09): 1번 풀림(PR #382, C 실행 관리자 `logistics`·`zone_lock` 인자, 통합 실행 파일이 켜서 넘김), 2번 통합 실행 파일이 창고 판 연결부를 띄움(`serial_number` `amr_1`·`manufacturer` `eyetoarm`, 파레트 `pallet_p1`·`pallet_p2`), 3번 동의, 4번은 12/10 각각 누름(E 먼저)에 동의하고 한 번에 시작은 A 제안으로 미결(E `START` 없이 분류 팔만 시작하면 구역 요청이 `AGENT_OFF`로 거절돼 팔이 안 움직이고 화면에 사유 없음). Gazebo에서 강의실 판·창고 판 E 설정 사본 모두 수락 확인, 창고 판은 교대 구역 `HZ_CELL_1` 잠금 허가까지. E 설정 폴더 기본값은 PR #385로 창고 판. A 인식 Python은 PR #383. 볼트가 놓이지 않는 B-25로 E 운반 order는 미확인 |
 
 **표기:** 계획 §3 규칙 2에 따라 글자 A~E는 사람(담당자)을 가리킵니다. 「C 실행 관리자」·「`get_run`」처럼 1~3주차 부품 이름에 붙은 글자는 이름의 일부이며, 4~5주차에 그 부품을 고치는 쪽은 그 기능의 담당자입니다(예: C 실행 관리자 → 로봇 실행 기능 → 담당자 A). 요청 ID는 `E` + 받는 담당자 글자 + 번호입니다.
 
@@ -424,6 +425,26 @@
 - **제안 기한:** 12/10 통합 시작 전.
 - **미회신 영향:** 1번이 안 되면 통합에서 분류 팔이 E 표 없이 고정 좌표로 놓습니다(E 상자 교체가 분류에 반영되지 않음). E는 위 4번 제안대로 진행합니다.
 - **근거:** 2026-12-09 `main` 기준. `scripts/c_stack.launch.py`(두 인자 없음), `robot_ws/src/robot_server_package/robot_server_package/sort_manager.py` 1196~1198·1293~1304행, A 요청 E-11·E-12, [E 통합 실행 명령](E담당_통합_실행_명령.md) §3·§4.
+
+**담당자 A 회신 (2026-12-09)**
+
+- **판정:** 1번 풀림(PR #382로 `main` 반영), 2번 확인(따로 띄울 필요 없음), 3번 동의, 4번은 12/10 각각 누름에 동의하고 그 뒤 한 번에 시작은 A 제안(A 결정 2026-12-09). 아래는 `main`(2026-12-09, PR #382·#383·#385 병합 뒤)의 파일을 A가 읽어 확인한 것입니다.
+- **구체안:**
+
+  | # | E가 물은 것 | A 답 |
+  |---|---|---|
+  | 1 | C 실행 관리자 `--logistics`·`--zone-lock-enabled` | **풀림.** PR #382로 `scripts/c_stack.launch.py`에 `logistics`·`zone_lock`·`place_layout` 인자가 생겼고(기본 꺼짐), 켜면 C 실행 관리자에 `--logistics`·`--zone-lock-enabled`를 넘깁니다. 통합 실행 파일 `scripts/integration_stack.launch.py`는 `cell`·`agent`를 함께 켜면(둘 다 기본 켬) 이 값을 켜서 넘깁니다(`zone_lock` 기본 `true`). 이때 B 놓는 점 계산도 놓을 상자 표를 쓰고(`--place-table`), B 색 상자 관측기(`scripts/b_color_bin_observer.py`)도 같이 뜹니다. 띄우는 명령은 README 「통합 실행(분류 셀 + 이동 로봇 + 중앙 에이전트)」 절입니다. 12/10에는 A가 띄웁니다 |
+  | 2 | 연결부 창고 판 실행 명령, `serialNumber`·`manufacturer` | **따로 띄울 필요 없음.** 통합 실행 파일이 `eyetoarm_amr.launch.py`를 창고 판 설정으로 띄웁니다. 연결부 설정은 `vda_connector_warehouse.yaml` 그대로, 노드 설정은 `amr_nodes_warehouse.yaml`의 실행용 사본입니다(사본은 MQTT 포트·교대 구역 잠금·파레트 이름·도킹 방식·길 그래프 경로만 바꿈). `amr_nodes_warehouse.yaml`의 `manufacturer: eyetoarm`·`serial_number: amr_1`은 사본에서도 그대로이고, E 창고 판 `config_warehouse/agent.yaml`의 `serials: [amr_1]`·`manufacturer: eyetoarm`과 같습니다. 파레트 이름은 `pallet_p1`·`pallet_p2`로 맞췄습니다(PR #382, E `config_warehouse/slots.yaml`의 `load_id`와 같음) |
+  | 3 | E 시뮬 시간 | **동의.** 통합 실행 파일이 E `agent_node`를 `use_sim_time: True`, `restore` 기본 `false`(인자 `agent_restore`)로 띄웁니다. E는 Gazebo 월드 생성 서비스(`/world/<world_name>/create`)가 뜬 것을 확인한 뒤에 띄우므로 `/clock` 순서는 따로 맞출 필요 없습니다 |
+  | 4 | 분류 시작 순서 | **12/10은 동의, 그 뒤는 A 제안.** 12/10 통합에서는 E 제안대로 E `START` 먼저, 분류 팔 `START`(`/c_sort_goal_receiver/start_run`) 다음으로 각각 누릅니다. README 「통합 실행」 절의 시작 명령도 이 순서입니다. A 확인(2026-12-09, Gazebo, 통합 실행 파일): 이 순서로 둘 다 수락됐고 놓을 상자 표가 분류 팔에 도착했습니다. 처음 확인 때 E 설정은 강의실 판 `config` 사본이었습니다. A 확인(2026-12-09, Gazebo, 격리 실행, 시뮬 속도 실시간의 약 0.36배로 공식 측정 아님): 창고 판 `config_warehouse` 사본(포트만 바꿈)으로도 E가 창고 배치(`sort_warehouse_racks_v1`, 파레트 P1·P2, 보관 자리 없음)로 떴고, `amr_1` `ONLINE`, E `START` 수락 뒤 분류 팔 `START` 수락, 놓을 상자 표 도착, 교대 구역 `HZ_CELL_1` 잠금 허가까지 확인했습니다. 볼트 목표는 모두 `INVALID_TARGET`이었습니다(B-25). A 확인(2026-12-09, Gazebo, 통합 실행 파일, 대시보드): 분류 팔 `START`만 누르고 E `START`를 누르지 않으면 분류 실행은 시작되지만, 분류 팔의 교대 구역 요청이 `AGENT_OFF`로 거절되어 팔이 움직이지 않았고 화면에는 그 사유가 나오지 않았습니다. E `START`를 누른 뒤에는 구역이 허가됐습니다. **A 제안:** 운영자가 시작을 한 번만 눌러도 E와 분류 팔이 함께 시작되게 합니다(A 요청 E-11의 (나) E `START`가 `start_run`을 부름, 또는 화면의 시작 하나가 둘을 차례로 보냄). 어느 쪽으로 할지는 E·화면 담당이 정해 주십시오. 12/10 통합 뒤에 정해도 됩니다 |
+
+  - **E 설정 폴더:** 통합 실행 파일의 `agent_config_dir` 기본값이 PR #385로 창고 판 `robot_ws/src/central_agent/config_warehouse`로 바뀌었습니다. 인자를 따로 줄 필요 없습니다. 강의실 판으로 띄우려면 `agent_config_dir:=robot_ws/src/central_agent/config`와 그에 맞는 월드를 줍니다.
+  - **알려진 한계:** 지금은 볼트가 놓이지 않습니다. B 색 상자 관측 가운데가 밀려 놓는 점이 `INVALID_TARGET`으로 거부됩니다([A 협업 요청](A담당_협업_요청_초안.md) B-25). 그래서 상자가 차지 않아 E의 운반 order까지는 이 실행 파일로 아직 확인하지 못했습니다.
+  - **A 인식 Python:** PR #383으로 A 인식용 Python을 저장소 `.venv` → `.venv-a` 순서로 찾고, 둘 다 없으면 시작 전에 멈춥니다.
+- **근거:** `main` 2026-12-09(PR #385 병합 `c9b0092`). `scripts/c_stack.launch.py` 45~48·122행(A 인식 Python 고르기, PR #383), 156~164행(`--place-table`), 186~189행(`--logistics`·`--zone-lock-enabled`), 251~257행(`logistics`·`zone_lock`·`place_layout` 인자). `scripts/a_python_select.py` 5~7·16행(`.venv` → `.venv-a`, 없으면 멈춤). `scripts/integration_stack.launch.py` 21행(강의실 판 띄우기), 64·122행(`agent_config_dir` 기본 `config_warehouse`), 104행(`zone_lock`), 109행(`pallets`), 117~118행(창고 판 설정), 124행(`agent_restore`), 221~235행(C에 `logistics`·`zone_lock` 넘김, B 관측기), 245~249행(E `use_sim_time`·`restore`), 266~268·279~280행(노드 설정 사본, 연결부 실행), 294행 `_after_world`(월드 생성 서비스 확인 뒤 E·이동 로봇). `scripts/integration_setup.py` 100~125행(`amr_params_copy`). `robot_ws/src/eyetoarm_amr/config/amr_nodes_warehouse.yaml` 22~23행·51행. `robot_ws/src/central_agent/config_warehouse/agent.yaml` 26·36행, `slots.yaml` 37~38행. README 「통합 실행(분류 셀 + 이동 로봇 + 중앙 에이전트)」.
+- **영향 담당:** A(통합 실행 파일·분류 팔·연결부, 12/10 실행), E(시작 순서, 한 번에 시작하는 방법), 화면 담당(한 번에 시작하는 방법), B(B-25 관측 가운데).
+- **결정 시점:** 1~3번 확정(2026-12-09). 4번은 12/10 각각 누름까지 확정, 한 번에 시작하는 방법은 E·화면 담당이 정함(12/10 통합 뒤도 됨). E 설정 폴더 기본값은 PR #385로 창고 판이 됨(2026-12-09).
+- **미결 영향:** 창고 판 `config_warehouse` 사본으로는 분류 시작·놓을 상자 표·교대 구역 잠금까지 확인했고(격리 실행, 공식 측정 아님), 볼트 놓기와 E 운반 order는 아직 확인하지 못했습니다. B-25가 풀리기 전에는 통합 실행에서 볼트가 놓이지 않아 상자 개수가 늘지 않습니다. 시작을 한 번에 하는 방법은 미결입니다.
 
 ## 4. 담당자 B(인식·주행)에게 요청 (2건)
 
