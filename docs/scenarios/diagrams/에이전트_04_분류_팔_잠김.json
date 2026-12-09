@@ -1,0 +1,127 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "5.2 분류 팔 잠김 — 자동 복구 1회와 사용자 승인(S8, S9)",
+    "output": "에이전트_04_분류_팔_잠김.html",
+    "locale": "ko",
+    "quality_profile": "showcase",
+    "legend": {
+      "entries": {
+        "default": {
+          "label": "지시·요청"
+        },
+        "return": {
+          "label": "상태 보고·응답"
+        }
+      }
+    }
+  },
+  "participants": [
+    {
+      "id": "mgr",
+      "type": "backend",
+      "label": "A 분류 팔 실행 관리자"
+    },
+    {
+      "id": "agent",
+      "type": "backend",
+      "label": "E 중앙 에이전트"
+    },
+    {
+      "id": "dash",
+      "type": "frontend",
+      "label": "C 대시보드"
+    },
+    {
+      "id": "tcp",
+      "type": "backend",
+      "label": "C TCP 서버"
+    }
+  ],
+  "segments": [
+    {
+      "from": 205,
+      "to": 493,
+      "label": "자동 허용 원인, 스위치 켬, 잠금당 첫 번째, 교대 구역에 로봇 없음"
+    },
+    {
+      "from": 295,
+      "to": 349,
+      "label": "recover_run 결과: 성공"
+    },
+    {
+      "from": 367,
+      "to": 493,
+      "label": "recover_run 결과: RECOVERY_FAILED"
+    },
+    {
+      "from": 520,
+      "to": 700,
+      "label": "사용자 전용 원인 또는 스위치 끔"
+    }
+  ],
+  "messages": [
+    {
+      "id": "m1",
+      "from": "mgr",
+      "to": "agent",
+      "y": 169,
+      "label": "get_run locked, lock_cause, lock_id",
+      "variant": "return"
+    },
+    {
+      "id": "m2",
+      "from": "agent",
+      "to": "mgr",
+      "y": 250,
+      "label": "recover_run lock_id, initiator AGENT"
+    },
+    {
+      "id": "m3",
+      "from": "mgr",
+      "to": "agent",
+      "y": 331,
+      "label": "잠금 풀림",
+      "variant": "return"
+    },
+    {
+      "id": "m4",
+      "from": "mgr",
+      "to": "agent",
+      "y": 412,
+      "label": "실패",
+      "variant": "return"
+    },
+    {
+      "id": "m5",
+      "from": "agent",
+      "to": "dash",
+      "y": 466,
+      "label": "arm_lock_waiting_user, 다시 하지 않음",
+      "variant": "return"
+    },
+    {
+      "id": "m6",
+      "from": "agent",
+      "to": "dash",
+      "y": 565,
+      "label": "arm_lock_waiting_user, arm_lock_cause",
+      "variant": "return"
+    },
+    {
+      "id": "m7",
+      "from": "dash",
+      "to": "tcp",
+      "y": 619,
+      "label": "RECOVER user_confirmed true"
+    },
+    {
+      "id": "m8",
+      "from": "tcp",
+      "to": "mgr",
+      "y": 673,
+      "label": "recover"
+    }
+  ]
+}

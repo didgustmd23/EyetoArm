@@ -1,0 +1,107 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "5.1 집기 전 실패 — 추적 불일치·종류 불일치(설계: 다시 인식 불일치·규격 변경)",
+    "locale": "ko",
+    "output": "매니퓰레이터_03_집기_전_실패.html",
+    "quality_profile": "showcase"
+  },
+  "participants": [
+    {
+      "id": "pipe",
+      "type": "backend",
+      "label": "A B 검출과 분류 송신"
+    },
+    {
+      "id": "mgr",
+      "type": "backend",
+      "label": "A 실행 관리자"
+    },
+    {
+      "id": "exec",
+      "type": "backend",
+      "label": "A 실행기"
+    },
+    {
+      "id": "gui",
+      "type": "frontend",
+      "label": "C GUI"
+    }
+  ],
+  "segments": [
+    {
+      "from": 230,
+      "to": 310,
+      "label": "추적을 잃음, 튐, 못 찾음, 오래됨"
+    },
+    {
+      "from": 320,
+      "to": 400,
+      "label": "추적 종류와 목표 종류가 다름"
+    },
+    {
+      "from": 410,
+      "to": 480,
+      "label": "설계만, 미채택 - 정지 뒤 다시 인식 · 실행 관리자: REDETECT_MISMATCH 또는 SPEC_CHANGED → ISOLATE_STOP, 벨트 정지 유지"
+    }
+  ],
+  "messages": [
+    {
+      "id": "goal",
+      "from": "pipe",
+      "to": "mgr",
+      "y": 170,
+      "label": "SortPart goal PICK_PLACE",
+      "variant": "default"
+    },
+    {
+      "id": "run",
+      "from": "mgr",
+      "to": "exec",
+      "y": 200,
+      "label": "실행",
+      "variant": "default"
+    },
+    {
+      "id": "track-fail",
+      "from": "exec",
+      "to": "mgr",
+      "y": 255,
+      "label": "TRACK_LOST, TRACK_JUMP, TRACK_NOT_FOUND, TRACK_STALE",
+      "variant": "return"
+    },
+    {
+      "id": "track-result",
+      "from": "mgr",
+      "to": "pipe",
+      "y": 285,
+      "label": "result FAILED, 팔은 움직이지 않음",
+      "variant": "return"
+    },
+    {
+      "id": "class-fail",
+      "from": "exec",
+      "to": "mgr",
+      "y": 345,
+      "label": "TRACK_CLASS_MISMATCH",
+      "variant": "return"
+    },
+    {
+      "id": "class-result",
+      "from": "mgr",
+      "to": "pipe",
+      "y": 375,
+      "label": "result FAILED",
+      "variant": "return"
+    },
+    {
+      "id": "isolate-start",
+      "from": "gui",
+      "to": "mgr",
+      "y": 455,
+      "label": "사용자가 격리한 뒤 START",
+      "variant": "default"
+    }
+  ]
+}

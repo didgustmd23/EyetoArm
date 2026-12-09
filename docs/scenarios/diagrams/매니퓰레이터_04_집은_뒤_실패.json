@@ -1,0 +1,97 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "5.2 집은 뒤 실패 — 못 집음·손에 남음(설계: 붙음 미확인)",
+    "locale": "ko",
+    "output": "매니퓰레이터_04_집은_뒤_실패.html",
+    "quality_profile": "showcase"
+  },
+  "participants": [
+    {
+      "id": "mgr",
+      "type": "backend",
+      "label": "A 실행 관리자"
+    },
+    {
+      "id": "exec",
+      "type": "backend",
+      "label": "A 실행기"
+    },
+    {
+      "id": "tcp",
+      "type": "backend",
+      "label": "C TCP 서버"
+    },
+    {
+      "id": "gui",
+      "type": "frontend",
+      "label": "C GUI"
+    }
+  ],
+  "segments": [
+    {
+      "from": 150,
+      "to": 190,
+      "label": "분기 전 · 실행기: 집기"
+    },
+    {
+      "from": 200,
+      "to": 250,
+      "label": "손가락 사이에 부품 없음"
+    },
+    {
+      "from": 260,
+      "to": 420,
+      "label": "놓은 뒤 손에 남음"
+    },
+    {
+      "from": 430,
+      "to": 480,
+      "label": "쥔 채 HOME에 옴 · 실행 관리자: 잠금 HOLDING_AT_HOME, 벨트 끔"
+    }
+  ],
+  "messages": [
+    {
+      "id": "missed",
+      "from": "exec",
+      "to": "mgr",
+      "y": 225,
+      "label": "MISSED, result FAILED",
+      "variant": "return"
+    },
+    {
+      "id": "stuck",
+      "from": "exec",
+      "to": "mgr",
+      "y": 280,
+      "label": "PART_STUCK_IN_GRIPPER",
+      "variant": "return",
+      "note": "실행 관리자: 잠금 GRIPPER_JAMMED, 벨트 끔"
+    },
+    {
+      "id": "locked",
+      "from": "tcp",
+      "to": "gui",
+      "y": 330,
+      "label": "RUN_LOCKED",
+      "variant": "return"
+    },
+    {
+      "id": "recover-req",
+      "from": "gui",
+      "to": "tcp",
+      "y": 360,
+      "label": "RECOVER user_confirmed true",
+      "variant": "default"
+    },
+    {
+      "id": "recover-call",
+      "from": "tcp",
+      "to": "mgr",
+      "y": 390,
+      "label": "recover",
+      "variant": "default"
+    }
+  ]
+}

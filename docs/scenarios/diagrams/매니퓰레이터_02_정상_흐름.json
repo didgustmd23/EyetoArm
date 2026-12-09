@@ -1,0 +1,144 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "3. 정상 흐름",
+    "locale": "ko",
+    "output": "매니퓰레이터_02_정상_흐름.html",
+    "quality_profile": "showcase"
+  },
+  "participants": [
+    {
+      "id": "gui",
+      "type": "frontend",
+      "label": "C GUI"
+    },
+    {
+      "id": "tcp",
+      "type": "backend",
+      "label": "C TCP 서버"
+    },
+    {
+      "id": "mgr",
+      "type": "backend",
+      "label": "A 실행 관리자"
+    },
+    {
+      "id": "pipe",
+      "type": "backend",
+      "label": "A B 검출과 분류 송신"
+    },
+    {
+      "id": "exec",
+      "type": "backend",
+      "label": "A 실행기"
+    },
+    {
+      "id": "agent",
+      "type": "backend",
+      "label": "E 중앙 에이전트"
+    }
+  ],
+  "messages": [
+    {
+      "id": "m01",
+      "from": "gui",
+      "to": "tcp",
+      "y": 170,
+      "label": "1 START",
+      "variant": "default"
+    },
+    {
+      "id": "m02",
+      "from": "tcp",
+      "to": "mgr",
+      "y": 200,
+      "label": "2 start_run",
+      "variant": "default"
+    },
+    {
+      "id": "m03",
+      "from": "mgr",
+      "to": "tcp",
+      "y": 230,
+      "label": "3 RUN_STARTED, 벨트와 공급 시작",
+      "variant": "return"
+    },
+    {
+      "id": "m04",
+      "from": "tcp",
+      "to": "gui",
+      "y": 260,
+      "label": "4 RUN_STATUS run_state RUNNING",
+      "variant": "return"
+    },
+    {
+      "id": "m05",
+      "from": "pipe",
+      "to": "mgr",
+      "y": 290,
+      "label": "5 get_run, sort_job_id와 run_epoch",
+      "variant": "default"
+    },
+    {
+      "id": "m06",
+      "from": "pipe",
+      "to": "exec",
+      "y": 320,
+      "label": "6 /a/track_states 움직이는 볼트 추적",
+      "variant": "default"
+    },
+    {
+      "id": "m07",
+      "from": "pipe",
+      "to": "mgr",
+      "y": 350,
+      "label": "7 SortPart goal PICK_PLACE · part_class BOLT_A, observed_position_mm",
+      "variant": "default",
+      "note": "8 실행 관리자: 목표 검사, 실행 번호, 시각, 중복, 표 세대, 구역 잠금"
+    },
+    {
+      "id": "m09",
+      "from": "mgr",
+      "to": "exec",
+      "y": 420,
+      "label": "9 집기 시점 위치 예측 뒤 실행",
+      "variant": "default"
+    },
+    {
+      "id": "m10",
+      "from": "exec",
+      "to": "pipe",
+      "y": 450,
+      "label": "10 feedback PLANNING, EXECUTING",
+      "variant": "return",
+      "note": "11 실행기: 움직이는 벨트에서 집기"
+    },
+    {
+      "id": "m12",
+      "from": "exec",
+      "to": "pipe",
+      "y": 510,
+      "label": "12 feedback PLACING",
+      "variant": "return",
+      "note": "13 실행기: 놓기 직전 표 세대 비교, 상자에 놓기 · 14 실행기: 도착 확인 bin_arrival"
+    },
+    {
+      "id": "m15",
+      "from": "mgr",
+      "to": "agent",
+      "y": 590,
+      "label": "15 bin_count BOLT_A count +1, seq +1",
+      "variant": "default"
+    },
+    {
+      "id": "m16",
+      "from": "mgr",
+      "to": "pipe",
+      "y": 620,
+      "label": "16 result SUCCEEDED, arrived_stamp_ns",
+      "variant": "return",
+      "note": "17 실행기: HOME, 다음 부품"
+    }
+  ]
+}

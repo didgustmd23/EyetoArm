@@ -1,0 +1,135 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "운송 실패 갈래 · 교대 구역 잠금 실패, 위치를 잃음",
+    "output": "운송_06_잠금_실패_위치_잃음.html",
+    "locale": "ko",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "auto",
+      "entries": {
+        "default": {
+          "label": "요청·지시"
+        },
+        "return": {
+          "label": "응답·보고"
+        }
+      }
+    }
+  },
+  "participants": [
+    {
+      "id": "AGENT",
+      "type": "backend",
+      "label": "E 중앙 에이전트"
+    },
+    {
+      "id": "VDA",
+      "type": "backend",
+      "label": "A 이동 로봇 연결부"
+    },
+    {
+      "id": "NAV",
+      "type": "cloud",
+      "label": "B Nav2 주행"
+    },
+    {
+      "id": "USER",
+      "type": "external",
+      "label": "사용자"
+    }
+  ],
+  "messages": [
+    {
+      "id": "m01",
+      "from": "VDA",
+      "to": "AGENT",
+      "y": 204,
+      "label": "ZoneLock ACQUIRE",
+      "variant": "security"
+    },
+    {
+      "id": "m02",
+      "from": "AGENT",
+      "to": "VDA",
+      "y": 238,
+      "label": "UNKNOWN_ZONE, AGENT_OFF, 응답 없음 또는 기다림 상한",
+      "variant": "return"
+    },
+    {
+      "id": "m03",
+      "from": "VDA",
+      "to": "AGENT",
+      "y": 272,
+      "label": "NODE_UNREACHABLE, 들어가지 않음",
+      "variant": "return"
+    },
+    {
+      "id": "m04",
+      "from": "VDA",
+      "to": "AGENT",
+      "y": 340,
+      "label": "ZoneLock ACQUIRE 갱신",
+      "variant": "security"
+    },
+    {
+      "id": "m05",
+      "from": "AGENT",
+      "to": "VDA",
+      "y": 374,
+      "label": "거절 또는 LEASE_MISMATCH",
+      "variant": "return"
+    },
+    {
+      "id": "m06",
+      "from": "VDA",
+      "to": "AGENT",
+      "y": 408,
+      "label": "ZONE_LOCK_RENEW_FAILED WARNING, 동작은 계속",
+      "variant": "return"
+    },
+    {
+      "id": "m07",
+      "from": "VDA",
+      "to": "NAV",
+      "y": 476,
+      "label": "가장 가까운 통로 node로 navigate_to_pose",
+      "variant": "default",
+      "note": "셀 줄 위면 움직이지 않고 실패"
+    },
+    {
+      "id": "m08",
+      "from": "VDA",
+      "to": "AGENT",
+      "y": 534,
+      "label": "NODE_UNREACHABLE 출발 위치 모름",
+      "variant": "return"
+    },
+    {
+      "id": "m09",
+      "from": "AGENT",
+      "to": "USER",
+      "y": 582,
+      "label": "붙이기 전이면 자동 재시도 후보, 아니면 사용자 결정",
+      "variant": "return"
+    }
+  ],
+  "segments": [
+    {
+      "from": 160,
+      "to": 288,
+      "label": "갈래 1 · 잠금을 못 얻음"
+    },
+    {
+      "from": 296,
+      "to": 424,
+      "label": "갈래 2 · 구역 안에서 임대 갱신 실패"
+    },
+    {
+      "from": 432,
+      "to": 550,
+      "label": "갈래 3 · 출발 위치를 모름"
+    }
+  ]
+}

@@ -1,0 +1,105 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "운송 실패 갈래 · 파레트 밑 도킹 실패(붙이기 전)",
+    "output": "운송_03_붙이기_전_도킹_실패.html",
+    "locale": "ko",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "auto",
+      "entries": {
+        "default": {
+          "label": "요청·지시"
+        },
+        "return": {
+          "label": "응답·보고"
+        }
+      }
+    }
+  },
+  "participants": [
+    {
+      "id": "AGENT",
+      "type": "backend",
+      "label": "E 중앙 에이전트"
+    },
+    {
+      "id": "VDA",
+      "type": "backend",
+      "label": "A 이동 로봇 연결부"
+    },
+    {
+      "id": "DOCK",
+      "type": "cloud",
+      "label": "B Nav2 도킹"
+    },
+    {
+      "id": "USER",
+      "type": "external",
+      "label": "사용자"
+    }
+  ],
+  "messages": [
+    {
+      "id": "m01",
+      "from": "VDA",
+      "to": "DOCK",
+      "y": 170,
+      "label": "dock_robot CELL_1",
+      "variant": "default"
+    },
+    {
+      "id": "m02",
+      "from": "DOCK",
+      "to": "VDA",
+      "y": 204,
+      "label": "실패 또는 시간 초과",
+      "variant": "return"
+    },
+    {
+      "id": "m03",
+      "from": "VDA",
+      "to": "AGENT",
+      "y": 238,
+      "label": "state pick FAILED, ACTION_FAILED, 설명에 붙이기 전",
+      "variant": "return"
+    },
+    {
+      "id": "m04",
+      "from": "AGENT",
+      "to": "VDA",
+      "y": 326,
+      "label": "새 orderId로 같은 운반 1회 다시",
+      "variant": "emphasis"
+    },
+    {
+      "id": "m05",
+      "from": "AGENT",
+      "to": "USER",
+      "y": 394,
+      "label": "작업 BLOCKED, 화면에 사용자 결정 대기",
+      "variant": "return"
+    },
+    {
+      "id": "m06",
+      "from": "USER",
+      "to": "AGENT",
+      "y": 428,
+      "label": "RETRY 또는 CANCEL",
+      "variant": "default"
+    }
+  ],
+  "segments": [
+    {
+      "from": 276,
+      "to": 342,
+      "label": "갈래 1 · 자동 복구 스위치 켬, 첫 실패, 실행 전체 상한 3 미만"
+    },
+    {
+      "from": 350,
+      "to": 444,
+      "label": "갈래 2 · 스위치 끔 또는 두 번째 실패"
+    }
+  ]
+}

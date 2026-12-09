@@ -1,0 +1,189 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "3. 정상 흐름 — 파레트 P1 교체(S1)",
+    "output": "에이전트_02_정상_흐름.html",
+    "locale": "ko",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "auto",
+      "entries": {
+        "default": {
+          "label": "요청·알림"
+        },
+        "emphasis": {
+          "label": "운반 지시 order"
+        },
+        "security": {
+          "label": "교대 구역 잠금"
+        },
+        "return": {
+          "label": "응답·상태 보고"
+        },
+        "dashed": {
+          "label": "설계만: LLM 묻기·답, 고른 이유 표시"
+        }
+      }
+    }
+  },
+  "participants": [
+    {
+      "id": "MGR",
+      "type": "backend",
+      "label": "A 분류 팔 실행 관리자"
+    },
+    {
+      "id": "AGENT",
+      "type": "backend",
+      "label": "E 중앙 에이전트"
+    },
+    {
+      "id": "VDA",
+      "type": "backend",
+      "label": "A 이동 로봇 연결부"
+    },
+    {
+      "id": "DASH",
+      "type": "frontend",
+      "label": "C 대시보드"
+    },
+    {
+      "id": "LLM",
+      "type": "external",
+      "label": "LLM 설계만"
+    }
+  ],
+  "messages": [
+    {
+      "id": "m01",
+      "from": "MGR",
+      "to": "AGENT",
+      "y": 180,
+      "label": "1 bin_count BOLT_A count, seq",
+      "variant": "default",
+      "note": "중앙 에이전트: 2 등록부 갱신, count 이상이면 FULL · 3 P1 DEACTIVATE, P2 ACTIVATE, 볼트 A, B 세대 각 +2"
+    },
+    {
+      "id": "m02",
+      "from": "AGENT",
+      "to": "MGR",
+      "y": 282,
+      "label": "4 place_table 새 세대, P2 상자",
+      "variant": "default",
+      "note": "중앙 에이전트: 5 규칙이 지금 할 수 있는 작업 후보 만듦"
+    },
+    {
+      "id": "m03",
+      "from": "AGENT",
+      "to": "LLM",
+      "y": 392,
+      "label": "6 상자 개수, 배터리, 로봇 위치, 최근 실패 기록, 후보",
+      "variant": "dashed"
+    },
+    {
+      "id": "m04",
+      "from": "LLM",
+      "to": "AGENT",
+      "y": 426,
+      "label": "7 고른 후보, 이유 한 문장",
+      "variant": "dashed",
+      "note": "중앙 에이전트: 8 규칙이 다시 검사, 후보에 있고 형식이 맞으면 씀"
+    },
+    {
+      "id": "m05",
+      "from": "AGENT",
+      "to": "VDA",
+      "y": 594,
+      "label": "10 order MOVE_PALLET CELL_1 to SHIP_2",
+      "variant": "emphasis"
+    },
+    {
+      "id": "m06",
+      "from": "VDA",
+      "to": "AGENT",
+      "y": 628,
+      "label": "11 zone_lock ACQUIRE HZ_CELL_1",
+      "variant": "security"
+    },
+    {
+      "id": "m07",
+      "from": "AGENT",
+      "to": "VDA",
+      "y": 662,
+      "label": "12 GRANTED",
+      "variant": "return"
+    },
+    {
+      "id": "m08",
+      "from": "VDA",
+      "to": "AGENT",
+      "y": 696,
+      "label": "13 state loads P1, 셀 1이 빔",
+      "variant": "return",
+      "note": "중앙 에이전트: 14 FILL CELL_1 작업 만들기"
+    },
+    {
+      "id": "m09",
+      "from": "VDA",
+      "to": "AGENT",
+      "y": 754,
+      "label": "15 zone_lock RELEASE HZ_CELL_1",
+      "variant": "security"
+    },
+    {
+      "id": "m10",
+      "from": "VDA",
+      "to": "AGENT",
+      "y": 788,
+      "label": "16 state 마지막 node, action 모두 FINISHED",
+      "variant": "return",
+      "note": "중앙 에이전트: 17 작업 SUCCEEDED, P1 AT_DRAIN"
+    },
+    {
+      "id": "m11",
+      "from": "AGENT",
+      "to": "VDA",
+      "y": 854,
+      "label": "18 order MOVE_PALLET 빈 파레트 자리 to CELL_1",
+      "variant": "emphasis"
+    },
+    {
+      "id": "m12",
+      "from": "VDA",
+      "to": "AGENT",
+      "y": 888,
+      "label": "19 state FINISHED",
+      "variant": "return",
+      "note": "중앙 에이전트: 20 새 파레트 STAGED"
+    },
+    {
+      "id": "m13",
+      "from": "AGENT",
+      "to": "DASH",
+      "y": 946,
+      "label": "21 eyetoarm/agent/status 전체 스냅샷",
+      "variant": "default"
+    },
+    {
+      "id": "m14",
+      "from": "AGENT",
+      "to": "DASH",
+      "y": 980,
+      "label": "22 고른 이유 한 문장, 설계만, 필드 미정",
+      "variant": "dashed"
+    }
+  ],
+  "segments": [
+    {
+      "from": 350,
+      "to": 478,
+      "label": "갈래 1 · 후보가 둘 이상, 설계만"
+    },
+    {
+      "from": 516,
+      "to": 548,
+      "label": "갈래 2 · 후보가 하나 · 중앙 에이전트: 9 LLM을 부르지 않고 그 후보"
+    }
+  ]
+}

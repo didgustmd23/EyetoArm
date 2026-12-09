@@ -1,0 +1,115 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "운송 실패 갈래 · 셀 내려놓기 도킹 실패, 출하 칸 바닥 구역 밖",
+    "output": "운송_05_내려놓기_실패_구역_밖.html",
+    "locale": "ko",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "auto",
+      "entries": {
+        "default": {
+          "label": "요청·지시"
+        },
+        "return": {
+          "label": "응답·보고"
+        }
+      }
+    }
+  },
+  "participants": [
+    {
+      "id": "AGENT",
+      "type": "backend",
+      "label": "E 중앙 에이전트"
+    },
+    {
+      "id": "VDA",
+      "type": "backend",
+      "label": "A 이동 로봇 연결부"
+    },
+    {
+      "id": "DOCK",
+      "type": "cloud",
+      "label": "B Nav2 도킹"
+    },
+    {
+      "id": "USER",
+      "type": "external",
+      "label": "사용자"
+    }
+  ],
+  "messages": [
+    {
+      "id": "m01",
+      "from": "VDA",
+      "to": "DOCK",
+      "y": 204,
+      "label": "dock_robot place_dock 자리 자세",
+      "variant": "default"
+    },
+    {
+      "id": "m02",
+      "from": "DOCK",
+      "to": "VDA",
+      "y": 238,
+      "label": "실패",
+      "variant": "return"
+    },
+    {
+      "id": "m03",
+      "from": "VDA",
+      "to": "DOCK",
+      "y": 272,
+      "label": "undock_robot 한 번 물러남, dock_robot 한 번 더",
+      "variant": "default"
+    },
+    {
+      "id": "m04",
+      "from": "DOCK",
+      "to": "VDA",
+      "y": 306,
+      "label": "또 실패",
+      "variant": "return"
+    },
+    {
+      "id": "m05",
+      "from": "VDA",
+      "to": "AGENT",
+      "y": 340,
+      "label": "drop FAILED, PLACE_DOCK_FAILED FATAL",
+      "variant": "return"
+    },
+    {
+      "id": "m06",
+      "from": "VDA",
+      "to": "AGENT",
+      "y": 408,
+      "label": "drop FAILED, DROP_OUTSIDE_ZONE FATAL",
+      "variant": "return",
+      "note": "연결부: 내리기 전 추정 위치로 검사. 바닥면이 구역 밖·경계에 걸치거나 위치를 모르면 실패"
+    },
+    {
+      "id": "m07",
+      "from": "USER",
+      "to": "VDA",
+      "y": 480,
+      "label": "현장 정리 뒤 ~/clear_under_pallet",
+      "variant": "emphasis",
+      "note": "그전까지 연결부: 파레트를 든 채 멈춤, 새 order 거부"
+    }
+  ],
+  "segments": [
+    {
+      "from": 160,
+      "to": 356,
+      "label": "갈래 1 · 셀 자리에 내려놓기"
+    },
+    {
+      "from": 364,
+      "to": 448,
+      "label": "갈래 2 · 출하 칸, 설정에 구역 값이 있을 때"
+    }
+  ]
+}

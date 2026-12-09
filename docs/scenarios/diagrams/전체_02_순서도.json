@@ -1,0 +1,259 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "3. 전체 순서도(묶음 단위)",
+    "output": "전체_02_순서도.html",
+    "locale": "ko",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "auto",
+      "entries": {
+        "default": {
+          "label": "요청·지시"
+        },
+        "emphasis": {
+          "label": "운반 지시 order"
+        },
+        "security": {
+          "label": "교대 구역 잠금"
+        },
+        "return": {
+          "label": "응답·상태 보고"
+        }
+      }
+    }
+  },
+  "participants": [
+    {
+      "id": "USER",
+      "type": "external",
+      "label": "사용자"
+    },
+    {
+      "id": "C_SIDE",
+      "type": "frontend",
+      "label": "C 화면과 TCP 서버"
+    },
+    {
+      "id": "ARM",
+      "type": "backend",
+      "label": "A 분류 팔 실행"
+    },
+    {
+      "id": "AB_VIS",
+      "type": "backend",
+      "label": "A B 검출과 목표"
+    },
+    {
+      "id": "E_SIDE",
+      "type": "backend",
+      "label": "E 중앙 에이전트"
+    },
+    {
+      "id": "AMR",
+      "type": "backend",
+      "label": "A 이동 로봇 연결부"
+    },
+    {
+      "id": "NAV",
+      "type": "cloud",
+      "label": "B Nav2 주행·도킹"
+    }
+  ],
+  "messages": [
+    {
+      "id": "m01",
+      "from": "USER",
+      "to": "C_SIDE",
+      "y": 180,
+      "label": "1 START",
+      "variant": "default"
+    },
+    {
+      "id": "m02",
+      "from": "C_SIDE",
+      "to": "ARM",
+      "y": 214,
+      "label": "2 start_run",
+      "variant": "default"
+    },
+    {
+      "id": "m03",
+      "from": "AB_VIS",
+      "to": "ARM",
+      "y": 292,
+      "label": "3 SortPart PICK_PLACE",
+      "variant": "default",
+      "note": "A 분류 팔 실행: 4 집기, 놓기, 도착 확인"
+    },
+    {
+      "id": "m04",
+      "from": "ARM",
+      "to": "E_SIDE",
+      "y": 350,
+      "label": "5 bin_count",
+      "variant": "default"
+    },
+    {
+      "id": "m05",
+      "from": "E_SIDE",
+      "to": "ARM",
+      "y": 446,
+      "label": "7 place_table 새 세대",
+      "variant": "default"
+    },
+    {
+      "id": "m06",
+      "from": "E_SIDE",
+      "to": "AMR",
+      "y": 558,
+      "label": "9 order MOVE_PALLET CELL to SHIP",
+      "variant": "emphasis"
+    },
+    {
+      "id": "m07",
+      "from": "AMR",
+      "to": "E_SIDE",
+      "y": 592,
+      "label": "10 zone_lock ACQUIRE",
+      "variant": "security"
+    },
+    {
+      "id": "m08",
+      "from": "E_SIDE",
+      "to": "ARM",
+      "y": 626,
+      "label": "11 넘김 요청",
+      "variant": "security"
+    },
+    {
+      "id": "m09",
+      "from": "ARM",
+      "to": "E_SIDE",
+      "y": 660,
+      "label": "12 한 건 마치고 HOME 뒤 RELEASE",
+      "variant": "security"
+    },
+    {
+      "id": "m10",
+      "from": "E_SIDE",
+      "to": "AMR",
+      "y": 694,
+      "label": "13 GRANTED",
+      "variant": "return"
+    },
+    {
+      "id": "m11",
+      "from": "AMR",
+      "to": "NAV",
+      "y": 728,
+      "label": "14 셀로 주행, 도킹",
+      "variant": "default",
+      "note": "이동 로봇 연결부: 15 들기"
+    },
+    {
+      "id": "m12",
+      "from": "AMR",
+      "to": "NAV",
+      "y": 786,
+      "label": "16 후진, 회전, 출하 칸으로",
+      "variant": "default"
+    },
+    {
+      "id": "m13",
+      "from": "AMR",
+      "to": "E_SIDE",
+      "y": 820,
+      "label": "17 zone_lock RELEASE",
+      "variant": "security",
+      "note": "이동 로봇 연결부: 18 내리기"
+    },
+    {
+      "id": "m14",
+      "from": "AMR",
+      "to": "E_SIDE",
+      "y": 878,
+      "label": "19 state 끝",
+      "variant": "return"
+    },
+    {
+      "id": "m15",
+      "from": "E_SIDE",
+      "to": "AMR",
+      "y": 912,
+      "label": "20 order 빈 파레트를 셀로",
+      "variant": "emphasis"
+    },
+    {
+      "id": "m16",
+      "from": "AMR",
+      "to": "E_SIDE",
+      "y": 946,
+      "label": "21 state 끝",
+      "variant": "return"
+    },
+    {
+      "id": "m17",
+      "from": "E_SIDE",
+      "to": "AMR",
+      "y": 1024,
+      "label": "22 order CHARGER_1 startCharging",
+      "variant": "emphasis"
+    },
+    {
+      "id": "m18",
+      "from": "AMR",
+      "to": "NAV",
+      "y": 1058,
+      "label": "23 충전소 도킹",
+      "variant": "default"
+    },
+    {
+      "id": "m19",
+      "from": "AMR",
+      "to": "E_SIDE",
+      "y": 1092,
+      "label": "24 state charging",
+      "variant": "return"
+    },
+    {
+      "id": "m20",
+      "from": "E_SIDE",
+      "to": "AMR",
+      "y": 1126,
+      "label": "25 회복하면 instantActions stopCharging",
+      "variant": "default"
+    },
+    {
+      "id": "m21",
+      "from": "E_SIDE",
+      "to": "C_SIDE",
+      "y": 1182,
+      "label": "26 eyetoarm/agent/status",
+      "variant": "return"
+    }
+  ],
+  "segments": [
+    {
+      "from": 250,
+      "to": 370,
+      "label": "반복 · 볼트마다"
+    },
+    {
+      "from": 382,
+      "to": 414,
+      "label": "중앙 에이전트: 6 FULL, 놓을 곳을 대기 파레트로"
+    },
+    {
+      "from": 480,
+      "to": 512,
+      "label": "중앙 에이전트: 8 작업 후보, 둘 이상이면 LLM이 고르고 규칙이 다시 검사, 설계만"
+    },
+    {
+      "from": 982,
+      "to": 1146,
+      "label": "선택 · 배터리 낮음"
+    }
+  ]
+}

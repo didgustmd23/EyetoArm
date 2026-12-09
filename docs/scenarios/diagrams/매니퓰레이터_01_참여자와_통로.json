@@ -1,0 +1,247 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "2. 참여자와 통로",
+    "locale": "ko",
+    "output": "매니퓰레이터_01_참여자와_통로.html",
+    "quality_profile": "showcase"
+  },
+  "components": [
+    {
+      "id": "gui",
+      "type": "frontend",
+      "label": "GUI",
+      "pos": [
+        1180,
+        60
+      ],
+      "size": [
+        160,
+        64
+      ]
+    },
+    {
+      "id": "tcp",
+      "type": "backend",
+      "label": "TCP 서버",
+      "sublabel": "tcp_server",
+      "pos": [
+        680,
+        60
+      ],
+      "size": [
+        240,
+        64
+      ]
+    },
+    {
+      "id": "mgr",
+      "type": "backend",
+      "label": "분류 팔 실행 관리자",
+      "sublabel": "c_sort_goal_receiver",
+      "pos": [
+        440,
+        320
+      ],
+      "size": [
+        360,
+        64
+      ]
+    },
+    {
+      "id": "exec",
+      "type": "backend",
+      "label": "실행기",
+      "sublabel": "gazebo_sort_executor",
+      "pos": [
+        40,
+        320
+      ],
+      "size": [
+        240,
+        64
+      ]
+    },
+    {
+      "id": "feed",
+      "type": "backend",
+      "label": "공급기",
+      "sublabel": "gazebo_part_feeder",
+      "pos": [
+        920,
+        320
+      ],
+      "size": [
+        240,
+        64
+      ]
+    },
+    {
+      "id": "pipe",
+      "type": "backend",
+      "label": "검출, 추적, 분류 송신",
+      "sublabel": "run_pipeline",
+      "pos": [
+        40,
+        60
+      ],
+      "size": [
+        240,
+        64
+      ]
+    },
+    {
+      "id": "agent",
+      "type": "backend",
+      "label": "central_agent",
+      "pos": [
+        440,
+        580
+      ],
+      "size": [
+        360,
+        64
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "C 통신·화면",
+      "wraps": [
+        "gui",
+        "tcp"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "A 로봇 실행",
+      "wraps": [
+        "mgr",
+        "exec",
+        "feed"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "A 비전과 B 목표 계산, 한 프로세스",
+      "wraps": [
+        "pipe"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "E 중앙 에이전트",
+      "wraps": [
+        "agent"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "gui-tcp",
+      "from": "gui",
+      "to": "tcp",
+      "label": "TCP 1.2 START, STOP, RECOVER, E_STOP",
+      "fromSide": "left",
+      "toSide": "right"
+    },
+    {
+      "id": "tcp-gui",
+      "from": "tcp",
+      "to": "gui",
+      "label": "TCP 1.2 START, STOP, RECOVER, E_STOP",
+      "fromSide": "right",
+      "toSide": "left"
+    },
+    {
+      "id": "tcp-mgr-run",
+      "from": "tcp",
+      "to": "mgr",
+      "label": "start_run, stop_run, e_stop, recover",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "tcp-mgr-get",
+      "from": "tcp",
+      "to": "mgr",
+      "label": "get_run",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "pipe-mgr",
+      "from": "pipe",
+      "to": "mgr",
+      "label": "SortPart 액션 /sort_part",
+      "fromSide": "right",
+      "toSide": "left"
+    },
+    {
+      "id": "pipe-exec",
+      "from": "pipe",
+      "to": "exec",
+      "label": "/a/track_states",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "mgr-pipe",
+      "from": "mgr",
+      "to": "pipe",
+      "label": "discard_detections",
+      "fromSide": "top",
+      "toSide": "right"
+    },
+    {
+      "id": "mgr-exec",
+      "from": "mgr",
+      "to": "exec",
+      "label": "집기, 놓기 실행",
+      "fromSide": "left",
+      "toSide": "right"
+    },
+    {
+      "id": "mgr-feed",
+      "from": "mgr",
+      "to": "feed",
+      "label": "벨트 켜고 끄기",
+      "fromSide": "right",
+      "toSide": "left"
+    },
+    {
+      "id": "mgr-agent-count",
+      "from": "mgr",
+      "to": "agent",
+      "label": "bin_count",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "agent-mgr",
+      "from": "agent",
+      "to": "mgr",
+      "label": "place_table, set_sort_plan, recover_run",
+      "fromSide": "right",
+      "toSide": "right"
+    },
+    {
+      "id": "mgr-agent-lock",
+      "from": "mgr",
+      "to": "agent",
+      "label": "zone_lock",
+      "fromSide": "left",
+      "toSide": "left"
+    },
+    {
+      "id": "agent-mgr-lock",
+      "from": "agent",
+      "to": "mgr",
+      "label": "zone_lock",
+      "fromSide": "top",
+      "toSide": "bottom"
+    }
+  ]
+}
