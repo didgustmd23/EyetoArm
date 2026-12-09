@@ -1,6 +1,8 @@
 # 창고 판(9 × 9 m 랙 창고, 지도 sort_warehouse_racks_v1) eyetoarm_amr 노드 매개변수 — 미리 준비한 사본(#623, A 결정 2026-12-09).
 # 담당자 D 후보(evaluation/logistics/map_coords/warehouse_slam_v1/nav2/candidate_layout.yaml, status CANDIDATE) 값을 따른다.
-# 강의실 판 amr_nodes.yaml과 다른 값은 map_id·charger_x·charger_y 셋뿐이다(나머지는 그대로 복사, 시험이 확인).
+# 강의실 판 amr_nodes.yaml과 다른 값은 map_id·charger_x·charger_y와 길 그래프 주행 drive_mode·route_layout_file(#640)이다
+# (나머지는 그대로 복사, 시험이 확인).
+# 저장소 최상위(EyetoArm/)에서 띄워야 한다: route_layout_file이 저장소 기준 상대 경로라 다른 폴더에서 띄우면 파일을 못 찾는다.
 # 기본 launch는 여전히 강의실 판이다. 창고 판으로 띄우려면 짝 파일과 함께 넘긴다:
 #   ros2 launch eyetoarm_amr eyetoarm_amr.launch.py \
 #     params_file:=<share>/config/amr_nodes_warehouse.yaml connector_config:=<share>/config/vda_connector_warehouse.yaml
@@ -26,6 +28,11 @@
     # eyetoarm_amr.launch.py로 띄우면 launch 인자 precise_arrival_bt(기본 = 패키지에 설치한 B BT, 켬)가 이 값보다 앞선다(#620).
     # 대상 node는 vda_connector.yaml precise_arrival.nodes. 파일이 없거나 상대 경로면 연결부가 시작하지 않음
     precise_arrival_bt: ''
+    # 길 그래프 주행(#640, PR #366 코드가 읽음). 통로 연결 표는 vda_connector_warehouse.yaml route_graph.
+    # route_layout_file은 그래프 node 좌표를 읽을 D 후보 layout. 저장소 최상위 기준 상대 경로라
+    # 반드시 저장소 최상위(EyetoArm/)에서 ros2 launch 해야 한다. 다른 폴더에서 띄우면 파일을 못 찾아 연결부가 시작하지 않는다.
+    drive_mode: graph
+    route_layout_file: evaluation/logistics/map_coords/warehouse_slam_v1/nav2/candidate_layout.yaml
 /**/battery:
   ros__parameters:
     initial_percent: 100.0

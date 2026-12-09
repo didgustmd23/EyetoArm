@@ -13,6 +13,8 @@ A 로봇 실행 상세설계 §6.2 「길 그래프 따라 달리기」(A 결정
   | 줄 밖 자리 → 접근점(충전소) | 직선 후진 `backup`(자리 → 접근점은 뒤로 직진, §6.2) |
   | 그 밖(통로 node 사이, 회전 허용 접근점) | `navigate_to_pose`(목표 방향 = 다음 edge 방향, 마지막이면 order node 방향) |
   접근점 → 자리(도킹)는 그래프로 달리지 않는다(지금처럼 action의 도킹이 한다).
+  칸까지 들어가 내려놓는 자리(설정 직선 줄에서 접근점 바로 다음 자리, 출하 칸): 길 찾기 도착은 그대로 접근점이고,
+  `drop` 차례에 연결부가 접근점 → 자리 직선 전진, 내린 뒤 자리 → 접근점 직선 후진을 부른다(`drive_in_slots`).
   펼친 단계 가운데 마지막 `navigate_to_pose`에는 `arrival` 표시를 한다(#608, 연결부가 정밀 도착 BT 대상인지 고름).
 - 직선 줄: 회전 지점에서 시작해 한 직선 위에 놓인 node 사슬. 셀 줄([TP_CELL_n, PRE_CELL_n, CELL_n])은 layout에서 만들고,
   출하 줄([TP_SHIP, PRE_SHIP_1, SHIP_1, PRE_SHIP_2, SHIP_2])처럼 그 밖의 줄은 A 설정(`route_graph.straight_lanes`)으로 준다.
@@ -98,6 +100,8 @@ class RouteGraph:
     approach_of_slot: dict[str, str] = field(default_factory=dict)      # 자리(VDA nodeId) → 접근점 node
     lanes: list[list[str]] = field(default_factory=list)                # 직선 줄: [회전 지점, 바깥쪽으로 node...]
     turn_allowed: set[str] = field(default_factory=set)                 # 회전해도 되는 node(회전 지점·통로 + 설정)
+    # 칸까지 들어가 내려놓는 자리 → 그 앞 접근점(설정 직선 줄에서 접근점 바로 다음 자리). 셀 줄은 넣지 않음(도킹)
+    drive_in_slots: dict[str, str] = field(default_factory=dict)
 
     # ── 만들기 ───────────────────────────────────────────────────────
     def add_node(self, node: GraphNode) -> None:
@@ -251,7 +255,8 @@ def graph_from_layout(layout: dict, aisle_edges: list, straight_lanes: list = ()
     - 접근점: `approach_points[]`.
     - 회전 지점·통로: `aisle_nodes[]`(`TP_`로 시작하면 회전 지점, 나머지 통로).
     - 셀 줄: 셀 자리마다 [그 접근점에서 가장 가까운 `TP_`, 접근점, 자리].
-    - straight_lanes: 그 밖의 직선 줄 [[회전 지점, node, ...], ...](바깥쪽 순서, A 설정).
+    - straight_lanes: 그 밖의 직선 줄 [[회전 지점, node, ...], ...](바깥쪽 순서, A 설정). 이 줄에서 접근점 바로 다음
+      자리는 칸까지 들어가 내려놓는 자리(drive_in_slots)가 된다.
     - 줄에 들지 않은 자리: 자리 → 접근점 직선 후진.
     - aisle_edges: [[a, b], ...] 양방향 navigate_to_pose edge(layout 109~110행 주석을 옮긴 표).
     - turn_allowed: 회전 지점·통로 말고도 회전해도 되는 node(A 설정).
@@ -310,10 +315,11 @@ def graph_from_layout(layout: dict, aisle_edges: list, straight_lanes: list = ()
         a = graph.nodes[approach]
         turn = min(turns, key=lambda n: math.hypot(n.x - a.x, n.y - a.y)).node_id
         lanes.append([turn, approach, slot])
-    lanes += [list(map(str, lane)) for lane in straight_lanes or []]
+    lanes = [(lane, False) for lane in lanes]
+    lanes += [(list(map(str, lane)), True) for lane in straight_lanes or []]
     in_lane = set()
-    for lane in lanes:
-        _add_lane(graph, lane)
+    for lane, drive_in in lanes:
+        _add_lane(graph, lane, drive_in)
         in_lane.update(lane[1:])
 
     # 6) 줄 밖 자리 → 접근점
@@ -331,9 +337,12 @@ def graph_from_layout(layout: dict, aisle_edges: list, straight_lanes: list = ()
     return graph
 
 
-def _add_lane(graph: RouteGraph, lane: list[str]) -> None:
+def _add_lane(graph: RouteGraph, lane: list[str], drive_in: bool = False) -> None:
     """직선 줄 하나의 edge: 나가기(각 node → 회전 지점 후진), 들어가기(회전 지점 → 첫 접근점 회전·전진, 접근점 → 다음
-    접근점 전진). 첫 node는 회전 지점, 모두 한 직선 위(LANE_TOLERANCE_M)여야 한다."""
+    접근점 전진). 첫 node는 회전 지점, 모두 한 직선 위(LANE_TOLERANCE_M)여야 한다.
+
+    drive_in이면 접근점 바로 다음 자리를 칸까지 들어가 내려놓는 자리로 적는다(drive_in_slots, 길 찾기 edge는 아님).
+    """
     if len(lane) < 2 or any(name not in graph.nodes for name in lane):
         raise RouteGraphError(f'직선 줄에 없는 node 또는 node가 둘 미만: {lane}')
     turn = lane[0]
@@ -359,6 +368,12 @@ def _add_lane(graph: RouteGraph, lane: list[str]) -> None:
         graph.add_edge(GraphEdge(turn, approaches[0], SPIN_DRIVE, straight=True))
         for near, far in zip(approaches, approaches[1:]):
             graph.add_edge(GraphEdge(near, far, DRIVE, straight=True))
+
+    # 칸까지 들어가 내려놓는 자리: 접근점 바로 다음 자리
+    if drive_in:
+        for near, far in zip(lane[1:], lane[2:]):
+            if graph.nodes[near].kind == APPROACH and graph.nodes[far].kind == SLOT:
+                graph.drive_in_slots[far] = near
     graph.lanes.append(list(lane))
 
 

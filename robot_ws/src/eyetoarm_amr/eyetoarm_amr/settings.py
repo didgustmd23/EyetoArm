@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 import yaml
 
 from eyetoarm_amr.docking import DEFAULT_PLACE_DOCK_TYPE, PlacePose
+from eyetoarm_amr.drop_zone import DropZone, parse_drop_zone
 from eyetoarm_amr.order_runner import NavTarget
 
 # EX-02 회신: pick = 붙이기 + 올림, drop = 내림 + 떼기, startCharging/stopCharging.
@@ -35,6 +36,7 @@ class ConnectorSettings:
     aisle_edges: list[tuple[str, str]] = field(default_factory=list)   # 길 그래프 통로 edge(#582, D graph.yaml 오면 지움)
     straight_lanes: list[list[str]] = field(default_factory=list)      # 직선 줄 [회전 지점, node...](#582 r1)
     turn_allowed_nodes: list[str] = field(default_factory=list)        # 회전해도 되는 접근점(#582 r1)
+    drop_zone: DropZone | None = None   # 칸까지 들어가 내릴 때 파레트가 있어야 할 바닥 구역(없으면 검사 안 함)
 
 
 @dataclass(frozen=True)
@@ -121,9 +123,13 @@ def parse_settings(data: dict | None, default_map_id: str) -> ConnectorSettings:
     turn_allowed = _names_lists([route.get('turn_allowed_nodes', []) or []], 'route_graph.turn_allowed_nodes',
                                 min_len=0)[0]
 
+    # 8) 내려놓을 바닥 구역(칸까지 들어가 내릴 때 검사, 없으면 검사 안 함)
+    drop_zone = parse_drop_zone(data.get('drop_zone'))
+
     return ConnectorSettings(table, action_map, dock_ids=dict(dock_ids), zone_of_node=zone_of_node,
                              place_docks=place_docks, place_dock_type=place_dock_type, precise_nodes=precise_nodes,
-                             aisle_edges=aisle_edges, straight_lanes=straight_lanes, turn_allowed_nodes=turn_allowed)
+                             aisle_edges=aisle_edges, straight_lanes=straight_lanes, turn_allowed_nodes=turn_allowed,
+                             drop_zone=drop_zone)
 
 
 def parse_precise_nodes(section: dict, node_table: dict[str, NavTarget]) -> tuple[str, ...]:
