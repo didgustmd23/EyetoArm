@@ -12,5 +12,8 @@
     "max_resend": 2,
     "target_validity_ms": 5000,
     "two_stage_results": false
+  },
+  "map": {
+    "yaml_path": "evaluation/logistics/map_coords/warehouse_slam_v1/map/sort_warehouse_racks_v1.yaml"
   }
 }

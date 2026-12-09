@@ -53,6 +53,7 @@ import io
 import json
 import sys
 import time
+from pathlib import Path
 
 if not __package__:
     from pathlib import Path
@@ -69,6 +70,7 @@ from eyetoarm.gui import motion, theme
 from eyetoarm.gui.client import ACK_METRIC_BOUNDARY
 from eyetoarm.gui.gz_view_relay import DEFAULT_PORT as VIEW_PORT
 from eyetoarm.gui.logistics import SCENES, LogisticsDisplay, load_example
+from eyetoarm.gui.map_view import StaticMap
 from eyetoarm.gui.relay_view import DEFAULT_PORT as RELAY_PORT
 from eyetoarm.gui.widgets import (
     Card, DisplayStage, KeyHint, NavRail, PageZoom, RingProgress, StageStrip, StatusChip, ThemeWipe, TrafficTable, label, pill,
@@ -586,21 +588,14 @@ class MainWindow(QMainWindow):
 
         content = QGridLayout()
         content.setSpacing(10)
-        map_card = Card("창고 지도", "모의 경로" if local_demo else "표시 영역")
+        map_card = Card("창고 지도", "모의 경로" if local_demo else "후보 지도")
         if local_demo:
             from eyetoarm.gui.route_demo import RouteDemo
             map_card.body.addWidget(RouteDemo(), 1)
         else:
-            map_placeholder = QFrame()
-            map_placeholder.setObjectName("Card")
-            map_placeholder.setMinimumHeight(300)
-            map_layout = QVBoxLayout(map_placeholder)
-            map_layout.addStretch(1)
-            map_message = label("지도 데이터가 연결되면 이 영역에 로봇 위치와 경로를 표시합니다.", "Caption", wrap=True)
-            map_message.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            map_layout.addWidget(map_message)
-            map_layout.addStretch(1)
-            map_card.body.addWidget(map_placeholder, 1)
+            map_path = _configured_map_path()
+            map_card.body.addWidget(StaticMap(map_path), 1)
+            map_card.body.addWidget(label("정적 후보 지도 · 로봇 위치·경로 미표시 · A/B 좌표 확인 전", "Caption", wrap=True))
 
         tasks_card = Card("작업 목록", data_tag)
         self.logistics_tasks = label("작업 정보 연결 후 목록을 표시합니다.", "Caption", wrap=True)
@@ -1945,6 +1940,19 @@ class MainWindow(QMainWindow):
         if self.display is not None:
             self.display.set_connected(False)
         super().closeEvent(event)
+
+
+def _configured_map_path() -> Path:
+    """client.json의 저장소 루트 기준 지도 YAML 경로를 읽는다."""
+    config_path = Path(__file__).resolve().parents[3] / "config" / "gui" / "client.json"
+    try:
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        relative = config.get("map", {}).get("yaml_path", "")
+        if isinstance(relative, str) and relative.strip():
+            return (Path(__file__).resolve().parents[4] / relative).resolve()
+    except (OSError, ValueError, AttributeError):
+        pass
+    return Path("__missing_map_yaml__")
 
 
 def settings() -> QSettings:
