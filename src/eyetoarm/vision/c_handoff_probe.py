@@ -19,6 +19,8 @@ PACKET_HEADER = struct.Struct(">4sI")
 DEFAULT_INGRESS_HOST = "127.0.0.1"
 DEFAULT_INGRESS_PORT = 47093
 CONSUMER_RESTART_LIMIT = 1
+SUMMARY_INTERVAL_S = 1.0     # 장마다 줄을 끈 기본 상태에서 요약 한 줄을 찍는 주기(초)
+SUMMARY_REASON_MAX = 40      # 요약 줄에 넣는 마지막 무효 사유 글자 수 상한(한 줄 200자 안쪽)
 
 
 class _DisplayFrameForwarder:
@@ -120,8 +122,17 @@ class _DisplayFrameForwarder:
 class HandoffProbe:
     """Drain A-to-C handoff data on a worker thread and print concise summaries."""
 
-    def __init__(self, *, display_host: str | None = None, display_port: int | None = None) -> None:
+    def __init__(self, *, display_host: str | None = None, display_port: int | None = None,
+                 frame_log: bool = False, clock: Any = time.monotonic) -> None:
+        """`frame_log`가 참이면 예전처럼 장마다 RESULT·FRAME 줄을 찍고, 거짓(기본)이면 약 1초에 요약 한 줄만 찍는다.
+
+        `frame_log`는 `start()` 전에만 바꾼다. `clock`은 요약 주기용 단조 시계(시험에서 가짜 시계를 넣음).
+        """
         self.wakeup = threading.Event()
+        self.frame_log = frame_log
+        self._clock = clock
+        self._summary_started_at: float | None = None
+        self._reset_summary()
         self._stop = threading.Event()
         self._handoff: Any = None
         self._thread: threading.Thread | None = None
@@ -200,11 +211,70 @@ class HandoffProbe:
             ]))
         return " ".join(parts)
 
+    def _reset_summary(self) -> None:
+        """요약 구간의 세는 값을 비운다(마지막 msg_seq·후보 수는 구간 안 값만 보인다)."""
+        self._sum_results = 0
+        self._sum_valid = 0
+        self._sum_invalid = 0
+        self._sum_last_invalid: Any = None
+        self._sum_frames = 0
+        self._sum_forwarded = 0
+        self._sum_last_seq: Any = None
+        self._sum_candidates: Any = None
+
+    def _maybe_print_summary(self, *, force: bool = False) -> None:
+        """장마다 줄을 끈 상태에서 구간이 `SUMMARY_INTERVAL_S` 이상 지났으면 요약 한 줄을 찍고 구간을 새로 연다.
+
+        처리한 결과·영상이 없으면 찍지 않는다. `force`는 소비 루프가 끝날 때 남은 구간을 내보낼 때 쓴다.
+        """
+        if self.frame_log:
+            return
+
+        now = self._clock()
+
+        if self._summary_started_at is None:
+            self._summary_started_at = now
+            return
+
+        elapsed = now - self._summary_started_at
+
+        if elapsed < SUMMARY_INTERVAL_S and not force:
+            return
+
+        if self._sum_results or self._sum_frames:
+            reason = self._sum_last_invalid
+            reason = None if reason is None else str(getattr(reason, "value", reason))[:SUMMARY_REASON_MAX]
+            print(f"[C handoff] summary dt={elapsed:.1f}s results={self._sum_results}"
+                  f" valid={self._sum_valid} invalid={self._sum_invalid} last_invalid={reason}"
+                  f" frames={self._sum_frames} forwarded={self._sum_forwarded}"
+                  f" last_msg_seq={self._sum_last_seq} candidates={self._sum_candidates}", flush=True)
+
+        self._summary_started_at = now
+        self._reset_summary()
+
+    def _count_result(self, msg: Any) -> None:
+        """요약용으로 RESULT 하나를 센다(유효·무효, 마지막 무효 사유, 후보 수, msg_seq)."""
+        obs = msg.observation
+        self._sum_results += 1
+        self._sum_last_seq = msg.msg_seq
+        self._sum_candidates = getattr(obs, "candidate_count", None)
+
+        if getattr(obs, "valid", None):
+            self._sum_valid += 1
+        else:
+            self._sum_invalid += 1
+            self._sum_last_invalid = getattr(obs, "reason", None)
+
     def _log_control(self, msg: Any) -> None:
         kind = getattr(msg.msg_kind, "value", str(msg.msg_kind))
         common = (f"kind={kind} msg_seq={msg.msg_seq} run_id={msg.run_id} source_id={msg.source_id} "
                   f"core_generation={msg.core_generation}")
         if kind == "RESULT":
+            # 기본은 장마다 찍지 않고 요약에만 센다(#660). frame_log면 예전 줄 그대로
+            if not self.frame_log:
+                self._count_result(msg)
+                return
+
             obs = msg.observation
             print("[C handoff] " + common +
                   f" image_seq={msg.image_seq} capture_generation={msg.capture_generation}"
@@ -230,6 +300,7 @@ class HandoffProbe:
         while not self._stop.is_set():
             try:
                 self._consume_loop()
+                self._maybe_print_summary(force=True)
                 return
             except Exception as exc:
                 reason = f"{type(exc).__name__}: {exc}"
@@ -260,13 +331,22 @@ class HandoffProbe:
                     if self._handoff.is_current(view.msg_seq):
                         frame = view.frame.image
                         forwarded = self._forwarder.offer(view)
-                        print("[C handoff] FRAME"
-                              f" msg_seq={view.msg_seq} generation={view.generation} job_seq={view.job_seq}"
-                              f" shape={getattr(frame, 'shape', None)} dtype={getattr(frame, 'dtype', None)}"
-                              f" display=({self._display_summary(view.display)})"
-                              f" detect_forward_queued={forwarded}", flush=True)
+
+                        # 기본은 장마다 찍지 않고 요약에만 센다(#660). frame_log면 예전 줄 그대로
+                        if self.frame_log:
+                            print("[C handoff] FRAME"
+                                  f" msg_seq={view.msg_seq} generation={view.generation} job_seq={view.job_seq}"
+                                  f" shape={getattr(frame, 'shape', None)} dtype={getattr(frame, 'dtype', None)}"
+                                  f" display=({self._display_summary(view.display)})"
+                                  f" detect_forward_queued={forwarded}", flush=True)
+                        else:
+                            self._sum_frames += 1
+                            self._sum_forwarded += int(bool(forwarded))
+                            self._sum_last_seq = view.msg_seq
                     else:
                         print(f"[C handoff] FRAME_STALE msg_seq={view.msg_seq} dropped", flush=True)
+                self._maybe_print_summary()
+
                 if controls_empty and all_empty:
                     break
             if self._stop.is_set():
