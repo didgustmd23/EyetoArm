@@ -5,7 +5,7 @@
   check   [Gazebo 없음] candidate_graph/layout 를 graph_tools 로 검사 + 자리·회전 지점을 월드 SDF 와 대조
           + 월드 충돌·겉모양을 높이 여러 개로 자른 격자에서 edge·회전 node 여유(빈/든, b_layout_clearance 규칙) 표
           + 랙 하부(under-rack 차단 상자) 안을 지나는 node·edge 가 없는지. 결과 outputs/warehouse_slam_v1/nav2/static/
-  world   [Gazebo 없음] 시험용 월드 사본(Sensors 시스템 추가, 월드 안 amr1 include 제거 — 로봇은 amr_spawn 이 생성)
+  world   [Gazebo 없음] 시험용 월드 사본(Sensors 시스템은 원본에 없을 때만 추가·있으면 유지·중복이면 거부, 월드 안 amr1 include 제거 — 로봇은 amr_spawn 이 생성)
   params  [Gazebo 없음] B config/nav2/amr_nav2_params.yaml 사본 + **전역 costmap 에만** KeepoutFilter + 필터 서버 설정
           (B-17·A 확정 2026-12-07: 파레트 자리 포함 keepout 은 전역 지도에만. 지역 costmap 은 B 원본 그대로, 마스크 복제 안 함)
   gate    [ROS 필요]    시험 전 관문: 지도 lidar_z·map_id, Gazebo 스캔 z, TF base_link→lidar_link z, Nav2·필터 lifecycle active,
@@ -342,17 +342,36 @@ def cmd_check(a):
 
 
 # ---------------------------------------------------------------- world / params / goals
-def cmd_world(a):
-    s = WORLD.read_text()
+def sensors_counts(s):
+    """(world 바로 아래 Sensors plugin 수, world 안 전체 Sensors plugin 수). XML 로 셈(주석·따옴표·공백 무관)."""
+    def is_sensors(p):
+        return p.get("filename") == "gz-sim-sensors-system" or p.get("name") == "gz::sim::systems::Sensors"
+    w = ET.fromstring(s.encode()).find("world")
+    return sum(map(is_sensors, w.findall("plugin"))), sum(map(is_sensors, w.iter("plugin")))
+
+
+def make_test_world(s, src_label):
+    """원본 월드 텍스트 → 시험 사본 텍스트. Sensors 시스템은 원본에 없을 때만 넣고, 있으면 원본 것을 글자 그대로 둠
+    (origin/main 197a2c9 월드는 overview_cam 때문에 이미 가짐. 둘이면 Gazebo 가 'Scene already exists' 뒤 멈춤, 2026-12-09 R2).
+    world 바로 아래 하나 말고 다른 모양(중복·다른 곳)은 사본을 만들지 않고 멈춤. 월드 안 amr1 include 는 지움."""
     anchor = '<plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>\n'
     sensors = ('    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">'
                '<render_engine>ogre2</render_engine></plugin>\n')   # record/make_world.py 와 같음(Imu 없음)
     amr = re.compile(r"\s*<include><uri>model://amr_lowdeck</uri>.*?</include>")
     if s.count(anchor) != 1 or len(amr.findall(s)) != 1:
         raise SystemExit("월드 모양이 예상과 다름(SceneBroadcaster 1개·amr1 include 1개)")
-    s = s.replace(anchor, anchor + sensors, 1)
+    direct, total = sensors_counts(s)
+    if direct != total or direct > 1:
+        raise SystemExit(f"원본 Sensors plugin 이 world 바로 아래 {direct}개·전체 {total}개. world 바로 아래 0개 또는 1개만 받음: 원본을 고칠 것")
+    if direct == 0:
+        s = s.replace(anchor, anchor + sensors, 1)
+    note = "Sensors 추가" if direct == 0 else "Sensors 원본 것 유지"
     s = amr.sub("\n    <!-- nav2 시험: amr1 은 amr_spawn.launch.py start_world:=false 로 생성 -->", s, 1)
-    s = s.replace("<!--", f"<!-- 시험 사본(wh_nav2_v1.py world): 원본 {WORLD.relative_to(ROOT)} md5 {md5(WORLD)}. Sensors 추가, amr1 제거 -->\n<!--", 1)
+    return s.replace("<!--", f"<!-- 시험 사본(wh_nav2_v1.py world): 원본 {src_label}. {note}, amr1 제거 -->\n<!--", 1)
+
+
+def cmd_world(a):
+    s = make_test_world(WORLD.read_text(), f"{WORLD.relative_to(ROOT)} md5 {md5(WORLD)}")
     out = Path(a.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(s)

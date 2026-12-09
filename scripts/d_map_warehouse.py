@@ -440,15 +440,17 @@ def run(args):
 
 # ---------- §5.4 「지도 = 월드」 ----------
 def _lidar_z():
-    """라이다 평면 높이(m) = scripts/amr_sdf.py SENSOR_FRAMES lidar_link z (12/3 bfa1217: 0.08 → 0.04)."""
+    """저장소 로봇 라이다 평면 높이(m) = scripts/amr_sdf.py SENSOR_FRAMES lidar_link z(12/3 0.08 → 0.04, 12/4 A 결정 → 0.06).
+    값을 고정하지 않고 그대로 읽음. 그 높이의 표가 FACES_BY_Z 에 없으면 아래 MODEL_FACES 가 None 이 됨."""
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from amr_sdf import SENSOR_FRAMES
     return {f: z for f, x, y, z in SENSOR_FRAMES}["lidar_link"]
 
 
 LIDAR_Z = _lidar_z()
-FACES_Z = 0.04   # 아래 FACES 를 잰 높이. LIDAR_Z 와 다르면 check 가 경고(시험 test_faces_match_world_slice 가 다시 잼)
+FACES_Z = 0.04   # 아래 FACES(0.04 m 표)를 잰 높이. 로봇 높이(LIDAR_Z)와는 따로임: 로봇 높이의 표는 MODEL_FACES
 # 월드 파일 값(라이다 높이 FACES_Z 에서 자른 겉모양, scripts/b_layout_clearance.py 의 Slicer 로 읽은 값).
+# 0.04 m 로 만든 지도(머리 lidar_z=0.04)를 판정할 때 씀. 시험 test_faces_match_world_slice 가 높이마다 다시 잼.
 # 면: (축, 월드 값, 빈 쪽 부호, 면을 따라 읽는 범위). 빈 쪽 부호 −1 = 면의 −쪽에서 라이다가 봄.
 FACES = {
     # 앞벽 안쪽 면(강의실 y_c 4.95). 벨트(y −4.82~4.82)가 가려 벨트 끝 너머 두 토막만 보임. 문 틈 y −5.20~−4.20 과
@@ -483,6 +485,10 @@ def faces_for(z):
         if abs(k - z) < 1e-6:
             return v
     return None
+
+
+# 기본 월드 면 = 저장소 로봇 라이다 높이(LIDAR_Z)의 표. 잰 높이가 아니면 None(judge_map 이 표 없이는 멈추고, check 는 판정 안 함)
+MODEL_FACES = faces_for(LIDAR_Z)
 
 
 MIN_LINES, MIN_RATIO = 5, 0.5   # 면을 읽은 칸줄이 이보다 적으면 못 읽은 것으로 봄(잡음 몇 칸으로 통과하지 않게)
@@ -564,8 +570,12 @@ def face_estimate(meta, occ, axis, value, free, span, band=0.15):
 
 
 def judge_map(meta, occ, tol=0.03, table=None):
-    """§5.4 「지도 = 월드」 판정. (면 읽기 dict, 모서리 줄 목록, 전체 통과) 를 돌려줌. table: 월드 면 값(기본 FACES)."""
-    FACES = table or globals()["FACES"]
+    """§5.4 「지도 = 월드」 판정. (면 읽기 dict, 모서리 줄 목록, 전체 통과) 를 돌려줌.
+    table: 월드 면 값. 없으면 저장소 로봇 라이다 높이의 표(MODEL_FACES)."""
+    FACES = table or MODEL_FACES
+    if FACES is None:
+        raise ValueError(f"저장소 로봇 라이다 {LIDAR_Z:g} m 단면의 월드 면 값이 없음(잰 높이 "
+                         + ", ".join(f"{z:g}" for z in sorted(FACES_BY_Z)) + "). table 을 주거나 FACES_BY_Z 에 넣을 것")
     faces = {}
     for k, (axis, value, free, span) in FACES.items():
         faces[k] = face_estimate(meta, occ, axis, value, free, span)

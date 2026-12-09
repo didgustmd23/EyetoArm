@@ -1,4 +1,4 @@
-"""Optional Day7 check: Windows StatusLink <-> unchanged C TcpServer in an ALREADY RUNNING WSL distro.
+"""Optional Windows–WSL status link check: Windows StatusLink <-> unchanged C TcpServer in an ALREADY RUNNING WSL distro.
 
 GET_STATUS only. The WSL peer reports robot_ready=False, so the GUI must show a fresh STATUS and keep MOVE
 locked; no MOVE is ever sent across WSL, no robot/ROS/Gazebo is used and no fixed port (47090) is opened.
@@ -7,7 +7,7 @@ Skipped unless explicitly enabled (it starts a process in WSL):
     set EYETOARM_RUN_WSL_TESTS=1
     set EYETOARM_WSL_DISTRO=Ubuntu-24.04        (optional; this is the default)
     set PYTHONPATH=dashboard-client\\src
-    python -B -m unittest tests.integration.test_d_day7_wsl
+    python -B -m unittest tests.integration.test_d_wsl_status_link
 The peer stops on STOP/stdin EOF and by itself after 30 s; this test never kills or terminates it and never
 runs `wsl --shutdown`. The repository path is translated by the documented /mnt/<drive>/ default mount rule.
 The distro must already be running (`wsl.exe -l --running -q`, read-only); a stopped distro is skipped, never
@@ -36,7 +36,7 @@ from eyetoarm.tcp.protocol import MoveTarget
 
 ENABLED = os.environ.get("EYETOARM_RUN_WSL_TESTS") == "1"
 DISTRO = os.environ.get("EYETOARM_WSL_DISTRO", "Ubuntu-24.04")
-PEER = ROOT / "tests" / "support" / "d_day7_wsl_peer.py"
+PEER = ROOT / "tests" / "support" / "d_wsl_status_peer.py"
 FAST = dict(readiness_poll_ms=100, readiness_timeout_ms=1000, status_watchdog_ms=1500, reconnect_ms=200,
             connect_timeout_ms=2000)
 
@@ -202,10 +202,16 @@ class WslMockC(unittest.TestCase):
 class LinuxPathRule(unittest.TestCase):
     def test_stopped_distro_is_skipped_without_spawning_the_peer(self):
         popen = unittest.mock.Mock()
-        process, args = start_peer("Ubuntu-24.04", popen=popen, running=lambda _distro: False)
+        # start_peer maps PEER/ROOT with linux_path, which only takes Windows drive paths; pin them so the
+        # rule (a stopped distro is never spawned) is checked on Linux runners too.
+        with unittest.mock.patch(f"{__name__}.PEER", PureWindowsPath(r"C:\EyetoArm\tests\support\d_wsl_status_peer.py")), \
+                unittest.mock.patch(f"{__name__}.ROOT", PureWindowsPath(r"C:\EyetoArm")):
+            process, args = start_peer("Ubuntu-24.04", popen=popen, running=lambda _distro: False)
         self.assertIsNone(process)
         popen.assert_not_called()
         self.assertEqual(args[:4], ["wsl.exe", "-d", "Ubuntu-24.04", "--"])
+        self.assertIn("/mnt/c/EyetoArm/tests/support/d_wsl_status_peer.py", args)   # pinned paths go through linux_path
+        self.assertEqual(args[args.index("--repo") + 1], "/mnt/c/EyetoArm")
 
     def test_running_list_is_utf16_and_exact(self):
         def fake(output, code=0):

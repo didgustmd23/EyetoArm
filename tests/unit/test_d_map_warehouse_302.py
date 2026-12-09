@@ -334,7 +334,7 @@ class MappingPointSymmetry(unittest.TestCase):
 
 
 class FacesMatchWorldSlice(unittest.TestCase):
-    """§5.4 월드 면 값(FACES)이 지금 로봇 라이다 높이(SENSOR_FRAMES)에서 자른 월드 겉모양과 같은지 (12/3 라이다 0.04 m)."""
+    """§5.4 높이별 월드 면 값(FACES_BY_Z)이 그 높이에서 자른 월드 겉모양과 같은지, 기본 표가 로봇 라이다 높이를 따르는지."""
 
     def test_faces_height_follows_sensor_frames(self):
         import sys
@@ -342,7 +342,28 @@ class FacesMatchWorldSlice(unittest.TestCase):
         from amr_sdf import SENSOR_FRAMES
         z = {f: z for f, x, y, z in SENSOR_FRAMES}["lidar_link"]
         self.assertEqual(D.LIDAR_Z, z)
-        self.assertAlmostEqual(D.FACES_Z, D.LIDAR_Z, msg="라이다 높이가 바뀌면 FACES 를 그 높이 단면으로 다시 잼")
+        self.assertIsNotNone(D.faces_for(D.LIDAR_Z), msg="로봇 라이다 높이가 바뀌면 그 높이 단면을 재서 FACES_BY_Z 에 넣음")
+        self.assertIs(D.MODEL_FACES, D.faces_for(D.LIDAR_Z))
+        self.assertAlmostEqual(D.FACES_Z, 0.04)          # FACES 는 0.04 m 표로 남김(0.04 m 판 지도 판정용)
+        self.assertIs(D.faces_for(D.FACES_Z), D.FACES)
+
+    def test_judge_default_table_is_model_height(self):
+        """table 을 안 주면 로봇 라이다 높이의 표로 판정. 그 높이 표가 없으면 멈춤."""
+        import numpy as np
+        meta = {"resolution": 0.025, "origin": [-9.0, -7.0, 0.0]}
+        occ = np.zeros((560, 480), bool)
+        faces, rows, ok = D.judge_map(meta, occ)
+        self.assertEqual([r["world"] for r in rows], [r["world"] for r in D.judge_map(meta, occ, table=D.MODEL_FACES)[1]])
+        belt = [r for r in rows if r["name"].startswith("벨트")][0]
+        self.assertEqual(belt["world"][1], D.MODEL_FACES["belt_up_end"][1])
+        old = D.MODEL_FACES
+        D.MODEL_FACES = None
+        try:
+            with self.assertRaises(ValueError):
+                D.judge_map(meta, occ)
+            self.assertEqual(len(D.judge_map(meta, occ, table=D.FACES)[1]), len(D.CORNERS))   # table 을 주면 됨
+        finally:
+            D.MODEL_FACES = old
 
     def test_faces_match_world_slice(self):
         import sys
@@ -442,11 +463,15 @@ class CheckLidarHeight(unittest.TestCase):
         self.assertIn("RESULT NOT_JUDGED", out)
 
     def test_map_header_height_wins_over_robot(self):
-        """12/4: 지도 머리 lidar_z(0.06 가안 판)가 저장소 로봇(0.04)과 달라도 그 높이 표로 판정."""
-        rc, out = self.run_check("pose=odom robot=amr_lowdeck lidar_z=0.06")
-        self.assertEqual(rc, 1)                     # 빈 지도라 판정은 미달
-        self.assertIn("월드 면 값: 라이다 높이 0.06 m 단면", out)
-        self.assertIn("RESULT FAIL\n", out)
+        """지도 머리 lidar_z 가 저장소 로봇 라이다와 달라도 잰 높이면 그 높이 표로 판정(0.04·0.06 둘 다)."""
+        for z in sorted(D.FACES_BY_Z):
+            with self.subTest(header=z, robot=D.LIDAR_Z):
+                rc, out = self.run_check(f"pose=odom robot=amr_lowdeck lidar_z={z:g}")
+                self.assertEqual(rc, 1)                     # 빈 지도라 판정은 미달
+                self.assertIn(f"월드 면 값: 라이다 높이 {z:g} m 단면", out)
+                self.assertIn(f"저장소 로봇 라이다 {D.LIDAR_Z:g} m", out)
+                self.assertIn("RESULT FAIL\n", out)
+        self.assertTrue(any(abs(z - D.LIDAR_Z) > 1e-9 for z in D.FACES_BY_Z))   # 로봇과 다른 높이를 하나는 거침
 
 
 class FacesByHeight(unittest.TestCase):
@@ -473,20 +498,32 @@ def _load_grid():
 class LidarHeightCopy(unittest.TestCase):
     MODEL = ROOT / "simulation" / "models" / "amr_lowdeck" / "model.sdf"
 
-    def copy06(self, d):
+    @staticmethod
+    def other_z(G):
+        """저장소 모델과 다른, 월드 면 값을 잰 높이(모델 0.06 이면 0.04)."""
+        z = [k for k in sorted(D.FACES_BY_Z) if abs(k - G.LIDAR[2]) > 1e-9][0]
+        assert abs(z - G.LIDAR[2]) > 1e-9
+        return z
+
+    def copy_at(self, d, z):
+        """저장소 모델 사본의 lidar 센서 pose z 만 z 로 바꿈."""
+        G = _load_grid()
         text = self.MODEL.read_text(encoding="utf-8")
-        old = '<sensor name="lidar" type="gpu_lidar">\n        <pose>0.19 0 0.04 0 0 0</pose>'
-        self.assertIn(old, text)
+        old = f'<sensor name="lidar" type="gpu_lidar">\n        <pose>0.19 0 {G.LIDAR[2]:g} 0 0 0</pose>'
+        self.assertIn(old, text)                     # 모델 센서 높이 = amr_sdf.py SENSOR_FRAMES
         p = Path(d) / "amr_lowdeck" / "model.sdf"
         p.parent.mkdir()
-        p.write_text(text.replace(old, old.replace("0.19 0 0.04", "0.19 0 0.06")), encoding="utf-8")
+        new = old.replace(f"0.19 0 {G.LIDAR[2]:g}", f"0.19 0 {z:g}")
+        self.assertNotEqual(new, old)
+        p.write_text(text.replace(old, new), encoding="utf-8")
         return p
 
     def test_sdf_lidar_z(self):
         G = _load_grid()
         self.assertAlmostEqual(G.sdf_lidar_z(self.MODEL), G.LIDAR[2])
+        z = self.other_z(G)
         with tempfile.TemporaryDirectory() as d:
-            self.assertAlmostEqual(G.sdf_lidar_z(self.copy06(d)), 0.06)
+            self.assertAlmostEqual(G.sdf_lidar_z(self.copy_at(d, z)), z)
 
     def test_spawn_wrapper_swaps_model_and_tf(self):
         """감싼 launch 가 생성 SDF 를 사본으로, lidar_link TF z 를 사본 값으로 바꿈(A 모듈 파일은 그대로)."""
@@ -495,25 +532,30 @@ class LidarHeightCopy(unittest.TestCase):
         sys.path.insert(0, str(SCRIPT.parent))
         import amr_sdf
         saved = (amr_sdf.make_robot_sdf, amr_sdf.SENSOR_FRAMES)
+        model_z = {f: z for f, x, y, z in saved[1]}["lidar_link"]
+        target = self.other_z(G)
+        self.assertNotAlmostEqual(target, model_z)        # 실제로 다른 높이로 바꾸는 경우를 시험
+        self.assertAlmostEqual(model_z, G.LIDAR[2])
         try:
             with tempfile.TemporaryDirectory() as d:
-                copy = self.copy06(d)
-                text = G.spawn_wrapper_text(copy, 0.06)
+                copy = self.copy_at(d, target)
+                text = G.spawn_wrapper_text(copy, target)
                 compile(text, "spawn_wrapper.launch.py", "exec")
                 head = text.split("_spec = ")[0]      # amr_spawn.launch.py 불러오기(ROS launch 필요) 앞까지만 실행
                 exec(head, {"__name__": "wrapper_under_test"})
-                self.assertEqual({f: z for f, x, y, z in amr_sdf.SENSOR_FRAMES}["lidar_link"], 0.06)
+                self.assertAlmostEqual({f: z for f, x, y, z in amr_sdf.SENSOR_FRAMES}["lidar_link"], target)
                 self.assertEqual({f: z for f, x, y, z in amr_sdf.SENSOR_FRAMES}["imu_link"],
                                  {f: z for f, x, y, z in saved[1]}["imu_link"])
                 out = Path(amr_sdf.make_robot_sdf("amr1"))
                 try:
-                    self.assertAlmostEqual(G.sdf_lidar_z(out), 0.06)
+                    self.assertAlmostEqual(G.sdf_lidar_z(out), target)
                     self.assertIn("<topic>amr1/scan</topic>", out.read_text(encoding="utf-8"))
                 finally:
                     out.unlink()
         finally:
             amr_sdf.make_robot_sdf, amr_sdf.SENSOR_FRAMES = saved
-        self.assertAlmostEqual(G.sdf_lidar_z(self.MODEL), 0.04)   # 저장소 모델은 그대로
+        self.assertAlmostEqual(G.sdf_lidar_z(self.MODEL), model_z)   # 저장소 모델은 그대로
+        self.assertEqual(amr_sdf.SENSOR_FRAMES, saved[1])
 
     def test_parse_scan_world_z(self):
         G = _load_grid()

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Day7 WSL mock-C peer: the UNCHANGED C TcpServer with a not-ready mock readiness, GET_STATUS only.
+"""Windows–WSL status link mock-C peer: the UNCHANGED C TcpServer with a not-ready mock readiness, GET_STATUS only.
 
 Runs inside an already running WSL distro with the distro's own python3 (standard library only; nothing is
-installed). It is started by tests/integration/test_d_day7_wsl.py and never by itself on import.
+installed). It is started by tests/integration/test_d_wsl_status_link.py and never by itself on import.
 
 - Imports robot_server_package.tcp_server from the repository (read via /mnt/<drive>/...); no C file is changed.
 - Binds 127.0.0.1 port 0 (never the fixed 47090), robot_ready=False, no move executor, no ROS/Gazebo/robot.

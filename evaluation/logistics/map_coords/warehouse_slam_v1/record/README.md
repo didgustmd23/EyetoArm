@@ -5,12 +5,21 @@ SLAM·지도 만들기 없음. 스캔 + odom + Gazebo 정답(truth)만 기록. �
 ## 구성
 | 파일 | 내용 |
 |---|---|
-| `make_world.py` → `world/sort_warehouse_racks_v1rec.sdf` | 저장소 `simulation/rack_preview/worlds/sort_warehouse_racks.sdf`(md5 44de924e, 랙 하부 차단 3개)에서 Sensors(ogre2) 추가, `pallet_p1`·`pallet_p2`·`amr1` include 만 뺌 (md5 4160156c). `--verify` 로 model·차단·나머지 include 동일 확인 |
-| `robot/amr_lowdeck_lidar06/` | `simulation/models/amr_lowdeck` 사본, 라이다 pose z 0.04 → **0.06** 한 줄만 다름(저장소 A 모델 그대로) |
+| `make_world.py` → `world/sort_warehouse_racks_v1rec.sdf` | 저장소 `simulation/rack_preview/worlds/sort_warehouse_racks.sdf` 에서 `amr1`·`pallet_p1`·`pallet_p2` include 만 뺀 매핑 사본. 원본에 Sensors 가 있으면 그대로 두고, 없을 때만 Sensors(ogre2)를 더함. 인자 없이 = 쓰고 verify, `--verify` = 쓰지 않고 현재 원본을 검증하고, 그 원본으로 다시 만든(render) 결과와 저장된 사본이 같은지 비교. 판별 해시는 아래 「월드 판 구분」 |
+| `robot/amr_lowdeck_lidar06/` | 12/8 기록 때 당시 `simulation/models/amr_lowdeck`(라이다 0.04 m)에서 라이다 z 를 **0.06** 으로 바꿔 만든 보관 사본. 지금 저장소 모델도 라이다 0.06 m(`9d65a88`) |
 | `route.py` | 기록 경로(world). 왼쪽·오른쪽 안쪽 통로(y ±1.0), 양 바깥 통로(y ±3.30), 뒤 통로 x −6.15, 랙 앞 띠 x −0.85, 벨트 뒤 x 1.33(양 끝 y −3.75 / +3.80), 충전소 옆. 49.5 m, 제자리 한 바퀴 11회. 정적 여유 전 구간 ≥ 0.03 (실행하면 표) |
 | `wh_rec.py`, `run.sh` | 한 회차 = 새 gz 서버: `sim_sort_cell.launch.py gui:=false`(UR5e) → amr_spawn `start_world:=false` 감싼 launch(사본 SDF, TF lidar z 0.06)로 amr1 (−2.975, 1.0, 0) → RTF/스캔 z → `d_map_odom_grid._recorder` → `d_map_warehouse.drive` → 정리 |
 | `scan_faces.py` | rec.npz 스캔을 truth 로 world 투영, 벨트 긴 면·양 끝 점 집계 |
 | `evidence/<label>/` | meta.json, gz stats RTF 원자료(전·후), 스캔 world_pose, drive 단계 로그(drive.txt), scan_faces.json |
+
+### 월드 판 구분
+| | 원본 `sort_warehouse_racks.sdf` | 매핑 사본 `sort_warehouse_racks_v1rec.sdf` |
+|---|---|---|
+| **역사 기록 판**: 지도 v1과 아래 「결과 (실측)」(당시 검증 기록, 고치지 않음) | md5 44de924e (`01daea0`, Sensors·`overview_cam` 없음) | md5 4160156c (Sensors 추가) |
+| **현재 원본** (`509be92` 부터) | md5 588af519 (Sensors 1개·`overview_cam` 이미 있음) | md5 9be52d63 (원본 Sensors 유지) |
+
+- Sensors 가 둘이면 Gazebo 가 `Scene already exists` 뒤 segfault(2026-12-09 리허설) → 원본에 있으면 더하지 않음.
+- 역사 판 재현: `git show e1abcfb:evaluation/logistics/map_coords/warehouse_slam_v1/record/world/sort_warehouse_racks_v1rec.sdf`(4160156c), 그 원본 `git show e1abcfb:simulation/rack_preview/worlds/sort_warehouse_racks.sdf`(= `01daea0`, 44de924e).
 
 실행: `bash run.sh preflight` / `bash run.sh record --label rec1` (ROS_DOMAIN_ID 89, GZ_PARTITION wh_slam_v1_rec 기본). 큰 출력은 `outputs/warehouse_slam_v1/record/<label>/`(Git 제외).
 
