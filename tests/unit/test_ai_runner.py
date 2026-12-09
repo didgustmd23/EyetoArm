@@ -664,7 +664,12 @@ class AiCliTest(Base):
         res = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60,
                              env={"PYTHONPATH": os.path.join(ROOT, "src"), "PATH": ""}, cwd=ROOT)
 
-        self.assertEqual(res.stdout.strip(), "0 none", res.stderr[-2000:])
+        # 실행 중 [C handoff] 같은 로그가 stdout 앞에 섞일 수 있으므로 프로브가 마지막에 찍은 줄만 본다.
+        lines = res.stdout.strip().splitlines()
+        detail = f"\n--- stdout 끝 ---\n{res.stdout[-2000:]}\n--- stderr 끝 ---\n{res.stderr[-2000:]}"
+
+        self.assertTrue(lines, "프로브 출력이 비어 있음(하위 프로세스가 결과 줄을 찍지 못함)" + detail)
+        self.assertEqual(lines[-1].strip(), "0 none", "종료 코드 0, torch·ultralytics 미로드가 아님" + detail)
 
 
 class PrepareContractTest(unittest.TestCase):
