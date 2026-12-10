@@ -468,6 +468,20 @@ def parse_v12(line: bytes) -> dict[str, Any]:
         _check_detail(message["detail"])
         _safe_nonneg(message["server_time_ms"], "server_time_ms")
         return message
+    if _is_enum(message.get("type"), {"ARM_STATUS"}):
+        if _VALIDATOR is None:
+            raise ProtocolError("ARM_STATUS 검사에 필요한 스키마를 읽을 수 없음")
+        errors = sorted(_VALIDATOR.iter_errors(message), key=lambda e: list(e.path))
+        if errors:
+            raise ProtocolError("ARM_STATUS 스키마 위반: " + errors[0].message[:160])
+        # JSON Schema는 1.0도 integer로 간주하므로 정수 타임스탬프는 별도로 검사한다.
+        for field in ("arm_seq", "server_time_ms"):
+            _safe_nonneg(message[field], field)
+        for section, field in (("goal", "since_ms"), ("last_result", "ended_ms"), ("zone", "since_ms")):
+            value = message[section]
+            if value is not None:
+                _safe_nonneg(value[field], f"{section}.{field}")
+        return message
     if not _is_enum(message.get("type"), {"STATUS"}):
         raise ProtocolError("type 오류")
     missing = _READY_12_REQUIRED - set(message)

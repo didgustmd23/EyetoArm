@@ -95,6 +95,17 @@ STOP_HINT = "STOP 정지(STOP): 로봇+컨베이어 분류 정지 요청. 부품
 E_STOP_HINT = ("E-STOP 응용 요청(D 제안 · C 미합의): 로봇+컨베이어 비상 정지를 C 에 요청만 하고 실제 동작은 C 가 정합니다. "
                "현재 C(1.1)는 이 요청을 처리하지 않으며, 이 화면은 안전 장치가 아닙니다.")
 CHANNEL_NAMES = {"fixed": "탑뷰", "gripper": "그리퍼", "link": "링크"}
+# E publishes every simulation second. Share the existing map timeout with controls.
+AGENT_STATUS_TIMEOUT_S = 15.0
+ARM_REASON_LABELS = {
+    "MISSED": "부품을 집지 못함",
+    "ZONE_LOCK_NOT_GRANTED": "교대 구역을 확보하지 못함",
+    "QUEUED": "구역 순서 대기",
+    "HELD_BY_OTHER": "다른 작업이 구역 사용 중",
+    "HANDOVER_PENDING": "이전 구역 반납 대기",
+    "REFUSE_UNKNOWN_SLOT": "구역 설정에 없는 작업 위치",
+    "OLD_ZONE_RELEASE_DEFERRED": "이전 구역 반납 확인 필요",
+}
 
 
 class MainWindow(QMainWindow):
@@ -212,6 +223,8 @@ class MainWindow(QMainWindow):
         self.link.traffic.connect(self.traffic_full.add_entry)
         self.link.traffic.connect(self.traffic_recent.add_entry)
         self.link.status_received.connect(self._on_status)
+        if hasattr(self.link, "arm_status_received"):
+            self.link.arm_status_received.connect(self._on_arm_status)
         if hasattr(self.link, "command_changed"):
             self.link.command_changed.connect(self._on_command)
             self.link.log_error.connect(self._on_log_error)
@@ -493,9 +506,9 @@ class MainWindow(QMainWindow):
         self.bolt_caption = label("볼트 · 단계 미확인", "Caption")
         self.bolt_caption.setMinimumWidth(40)   # 긴 부품 ID가 카드를 넓히지 않게. 말줄임은 _fit_line
         stage_card.body.addWidget(self.bolt_caption)
-        self.bolt_stages = StageStrip(["집기", "운반", "도착", "복귀"])
+        self.bolt_stages = StageStrip(["집기", "운반", "도착"])
         self.bolt_stages.setToolTip("종류별 가장 최근 부품 하나의 단계입니다. 각 단계는 C가 확인한 사건이 있을 때만 강조하며 순서를 강제하지 않습니다.\n"
-                                    "도착 확인과 팔 복귀는 별개입니다. 같은 부품의 도착 확인이 복귀 뒤에 와도 수량만 늘고 단계는 되돌아가지 않습니다.\n"
+                                    "도착은 상자 도착 결과로 표시합니다.\n"
                                     "정상 집기에서 벨트를 멈추는 뜻이 아닙니다.")
         stage_card.body.addWidget(self.bolt_stages)
         self.nut_caption = label("너트 · 단계 미확인", "Caption")
@@ -510,6 +523,9 @@ class MainWindow(QMainWindow):
         self.stage_note = label("모의 사건으로 확인된 단계만 강조합니다." if self.demo
                                 else "C가 확인한 단계만 강조합니다. 지금은 전부 미확인입니다.", "Caption", wrap=True)
         stage_card.body.addWidget(self.stage_note)
+        self.arm_zone_note = label("분류 팔 진행 정보 없음", "Caption", wrap=True)
+        self.arm_zone_note.setAccessibleName("분류 팔 및 교대 구역 상태")
+        stage_card.body.addWidget(self.arm_zone_note)
         stage_card.body.addStretch(1)
 
         count_card = Card("수량", "모의 · 미확인" if self.demo else "미구현")
@@ -721,16 +737,19 @@ class MainWindow(QMainWindow):
             return
         self.logistics_status_note.hide()
         self._render_logistics(display)
+        self._render_agent_sort_counts(status)
 
     def _show_agent_transport(self, subscribed: bool, message: str) -> None:
         self._agent_subscribed = subscribed
         self._agent_snapshot = None
         self._agent_status_seq = -1
         self._agent_run_id = None
+        self._agent_status_received_at = 0.0
         self.logistics_connection_value.setText(message)
         self.logistics_status_note.setText("새 상태 수신 대기" if subscribed else "물류 상태 미확인")
         self.logistics_status_note.show()
         self._clear_logistics_data()
+        self._refresh_agent_controls()
 
     def _show_agent_status(self, payload: bytes, retained: bool) -> None:
         if not self._agent_subscribed:
@@ -744,6 +763,7 @@ class MainWindow(QMainWindow):
             self.logistics_status_note.setText("새 상태 수신 대기")
             self.logistics_status_note.show()
             self._clear_logistics_data()
+            self._refresh_agent_controls()
             return
         try:
             status = json.loads(payload.decode("utf-8"))
@@ -751,14 +771,16 @@ class MainWindow(QMainWindow):
             if type(sequence) is not int or sequence < 0:
                 raise ValueError("잘못된 status_seq")
             run_id = status.get("run_id")
-            if run_id != self._agent_run_id:
-                self._agent_status_seq = -1
-            if sequence <= self._agent_status_seq:
+            if not retained and run_id == self._agent_run_id and sequence <= self._agent_status_seq:
                 return
             display = LogisticsDisplay.from_status(status)
         except (ValueError, KeyError, TypeError) as error:
             self.logistics_status_note.setText(f"잘못된 상태 메시지 · {error}")
             self.logistics_status_note.show()
+            return
+        if retained:
+            if self._agent_status_seq == -1:
+                self.logistics_status_note.setText("브로커 보관 상태 수신 · 새 상태 수신 대기")
             return
         self._agent_status_seq = sequence
         self._agent_run_id = run_id
@@ -768,18 +790,22 @@ class MainWindow(QMainWindow):
                 and status.get("auto_recovery") is self._agent_auto_target):
             self._agent_auto_dirty = False
         self.logistics_connection_value.setText("브로커 연결됨 · 상태 수신 이력 있음")
-        source = "브로커 보관 상태 · 새 상태 수신 대기" if retained else "AgentStatus 수신"
-        self.logistics_status_note.setText(f"{source} · 순번 {sequence}")
+        self.logistics_status_note.setText(f"AgentStatus 수신 · 순번 {sequence}")
         self.logistics_status_note.show()
         self._render_logistics(display)
         if self.logistics_map is not None:
-            poses = () if retained else map_robot_poses(status.get("robots", []), self.logistics_map.map_id)
+            poses = map_robot_poses(status.get("robots", []), self.logistics_map.map_id)
             self.logistics_map.set_robot_poses(poses)
+        self._refresh_agent_controls()
 
     def _clear_logistics_data(self) -> None:
         for value in (self.logistics_run_value, self.logistics_tasks,
                       self.logistics_robot_status, self.logistics_bin_count, self.logistics_alerts):
             value.setText(NO_VALUE)
+        if not self.demo:
+            for part in ("BOLT_A", "BOLT_B", "NUT"):
+                self.count_values[part].setText("수량 확인 불가")
+            self.count_tag.setText("MQTT · 수량 확인 불가")
         if self.logistics_map is not None:
             self.logistics_map.set_robot_poses(())
 
@@ -790,14 +816,41 @@ class MainWindow(QMainWindow):
         self.logistics_bin_count.setText("\n".join(display.bins) or "표시할 적재함이 없습니다.")
         self.logistics_alerts.setText("\n".join(display.alerts) or "표시할 알림이 없습니다.")
 
+    def _render_agent_sort_counts(self, status: dict) -> None:
+        """Use counts only when exactly one active pallet is unambiguous for each class."""
+        if self.demo:
+            return
+        parts = ("BOLT_A", "BOLT_B", "NUT")
+        pallets = status.get("pallets", [])
+        all_known = True
+        for part in parts:
+            active = [pallet for pallet in pallets if pallet.get("state") == "ACTIVE"
+                      and any(item.get("part_class") == part for item in pallet.get("bins", []))]
+            values = [item.get("count") for pallet in active for item in pallet.get("bins", [])
+                      if item.get("part_class") == part]
+            if len(active) != 1 or len(values) != 1 or type(values[0]) is not int or values[0] < 0:
+                self.count_values[part].setText("수량 확인 불가")
+                all_known = False
+            else:
+                self.count_values[part].setText(str(values[0]))
+        self.count_tag.setText("MQTT · 현재 ACTIVE 상자" if all_known else "MQTT · 수량 확인 불가")
+
     # ══ 화면 4: 평가·기록 ═══════════════════════════════════════════════════
+
+    def _agent_status_is_fresh(self) -> bool:
+        return (self._agent_subscribed and self._agent_snapshot is not None
+                and time.monotonic() - self._agent_status_received_at <= AGENT_STATUS_TIMEOUT_S)
 
     def _refresh_agent_controls(self) -> None:
         if not hasattr(self, "logistics_mode_buttons"):
             return
         status = self._agent_snapshot
-        fresh = (self._agent_subscribed and status is not None
-                 and time.monotonic() - self._agent_status_received_at <= 3.0)
+        fresh = self._agent_status_is_fresh()
+        if status is not None and not fresh:
+            self._agent_snapshot = None
+            self._clear_logistics_data()
+            self.logistics_status_note.setText(
+                f"물류 상태 갱신 중단 · {AGENT_STATUS_TIMEOUT_S:g}초 넘게 새 상태 없음")
         pending = {command for command, _sent_at in self._agent_pending_commands.values()}
         mode = status.get("mode") if fresh else None
         for command, button in self.logistics_mode_buttons.items():
@@ -863,9 +916,6 @@ class MainWindow(QMainWindow):
             for pallet in (status.get("pallets", []) if fresh else []))
         self.agent_empty_nut_button.setEnabled(
             bool(fresh and nut_fixed and "EMPTY_BIN" not in pending))
-        if not fresh:
-            self.logistics_command_note.setText(
-                "상태가 없거나 3초 넘게 갱신되지 않아 모든 명령을 잠갔습니다.")
 
     def _send_selected_task_command(self, command: str) -> None:
         selected = self.agent_task_selector.currentData()
@@ -886,10 +936,9 @@ class MainWindow(QMainWindow):
         self._refresh_agent_controls()
 
     def _send_agent_command(self, command: str, **fields) -> None:
-        if self.agent_status is None or not self._agent_subscribed:
+        if self.agent_status is None:
             return
-        if (self._agent_snapshot is None
-                or time.monotonic() - self._agent_status_received_at > 3.0):
+        if not self._agent_status_is_fresh():
             self.logistics_command_note.setText("최신 AgentStatus가 없어 명령을 보내지 않았습니다.")
             self._refresh_agent_controls()
             return
@@ -927,6 +976,11 @@ class MainWindow(QMainWindow):
                 QMessageBox.StandardButton.No)
             if answer != QMessageBox.StandardButton.Yes:
                 return
+        # A status can expire or the broker can disconnect while the dialog is open.
+        if not self._agent_status_is_fresh():
+            self.logistics_command_note.setText("최신 AgentStatus가 없어 명령을 보내지 않았습니다.")
+            self._refresh_agent_controls()
+            return
         try:
             from eyetoarm.gui.agent_commands import build_request
             request = build_request(command, **fields)
@@ -1745,6 +1799,50 @@ class MainWindow(QMainWindow):
         self._status = message
         self._update_status()
 
+    def _on_arm_status(self, message: dict) -> None:
+        """Render only the C-owned ARM_STATUS report; it never changes command readiness."""
+        if not message.get("available"):
+            self.bolt_caption.setText("볼트 · 단계 미확인")
+            self.bolt_stages.set_stage(None)
+            self.arm_zone_note.setText("분류 팔 진행 정보 없음")
+            return
+
+        goal = message.get("goal")
+        result = message.get("last_result")
+        if goal:
+            stage = goal["stage"]
+            stage_index = {"EXECUTING": 0, "PLACING": 1}.get(stage)
+            self.bolt_stages.set_stage(stage_index)
+            stage_text = {"ACCEPTED": "목표 접수", "PLANNING": "경로 계획 중",
+                          "EXECUTING": "집기 실행 중", "PLACING": "상자에 놓는 중",
+                          "PAUSED": "일시정지"}.get(stage, stage)
+            self.bolt_caption.setText(f"{goal['part_class']} · {stage_text} · 목표 {goal['goal_id'][:8]}")
+        elif result and result["status"] == "SUCCEEDED":
+            self.bolt_stages.set_stage(2)
+            self.bolt_caption.setText(f"{result['part_class']} · 상자 도착 · {result['bin_id'] or '상자 미확인'}")
+        elif result:
+            self.bolt_stages.set_stage(None)
+            reason = result.get("reason") or result["status"]
+            detail = result.get("detail")
+            reason_text = ARM_REASON_LABELS.get(reason, reason)
+            self.bolt_caption.setText(f"{result['part_class']} · {result['status']} · {reason_text}" +
+                                      (f" · {detail}" if detail else ""))
+        else:
+            self.bolt_stages.set_stage(None)
+            self.bolt_caption.setText("볼트 · 진행 대기")
+
+        zone = message.get("zone")
+        if not zone or zone["state"] in {"FREE", "HELD"}:
+            self.arm_zone_note.setText("교대 구역 대기·거절 없음")
+        elif zone["state"] == "WAITING":
+            self.arm_zone_note.setText(f"구역 대기 중 · {zone['zone_id'] or '구역 미확인'} · "
+                                       f"{ARM_REASON_LABELS.get(zone.get('reason'), zone.get('reason') or '사유 미확인')}" +
+                                       (f" · {zone['detail']}" if zone.get("detail") else ""))
+        else:  # REFUSED는 다음 구역 요청 결과가 올 때까지 서버가 보낸 값을 유지한다.
+            self.arm_zone_note.setText(f"구역 요청 거절 · {zone['zone_id'] or '구역 미확인'} · "
+                                       f"{ARM_REASON_LABELS.get(zone.get('reason'), zone.get('reason') or '사유 미확인')}" +
+                                       (f" · {zone['detail']}" if zone.get("detail") else ""))
+
     def _on_frame(self, image: QImage) -> None:
         self._frame_size = f"{image.width()}×{image.height()}"
         if not self.demo:
@@ -1873,9 +1971,6 @@ class MainWindow(QMainWindow):
     def _update_status(self) -> None:
         """250 ms 마다와 값 수신 때 부른다. 오래된 값은 현재값처럼 남기지 않는다."""
         self._refresh_agent_controls()
-        # AgentStatus는 시뮬레이션 시간으로 발행된다. 저속 Gazebo에서도 갱신 사이에 마커가 깜빡이지 않게 한다.
-        if self.logistics_map is not None and time.monotonic() - self._agent_status_received_at > 15.0:
-            self.logistics_map.set_robot_poses(())
         link, view = self.link, self.view
         for caption in (self.bolt_caption, self.nut_caption, *self._fit_labels):   # 창 크기가 바뀌어도 폭에 다시 맞춘다
             self._fit_line(caption)

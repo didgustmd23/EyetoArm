@@ -198,6 +198,7 @@ class StatusLink(QObject):
     command_changed = Signal(object)
     log_error = Signal(str)
     run_changed = Signal()   # 1.2 후보: 스냅샷·요청 결과·서버 확인 여부가 바뀜
+    arm_status_received = Signal(dict)
 
     def __init__(self, host=None, port=None, parent=None, *, log_path=_DEFAULT_LOG, stable_count=3, stable_ms=5000, config=None,
                  version=protocol.VERSION):
@@ -209,6 +210,8 @@ class StatusLink(QObject):
         self.run_snapshot = None      # 마지막으로 반영한 유효 스냅샷(A.6.7 4). None = 유효 스냅샷 없음
         self._run_high = None         # 지금 연결에서 본 가장 높은 (c_session_id, run_revision)
         self._retired_sessions = set()  # 지금 연결에서 새 세션으로 교체된 c_session_id
+        self._arm_status_high: tuple[str, int] | None = None
+        self.arm_status = None
         self.run_verified = False     # 지금 연결에서 검사를 통과한 1.2 응답을 받았는지(조작 관문)
         self.peer_mismatch = False    # 지금 연결의 상대가 1.1 STATUS 로 답함 = 1.2 후보 미지원
         self.sort_requests: dict[str, SortRequest] = {}
@@ -441,6 +444,8 @@ class StatusLink(QObject):
         self._connect_deadline.stop()
         self._last_disconnect_reason = None
         self._conn_id += 1
+        self._arm_status_high = None
+        self.arm_status = None
         self._set_state("connected")
         self._log("EV", "접속", f"{self.host}:{self.port} 연결됨")
         self._send_get_status()
@@ -568,6 +573,21 @@ class StatusLink(QObject):
             return
         if message["type"] == "E_STOP_STATUS":
             self._on_e_stop_status(message, raw)
+            return
+        if message["type"] == "ARM_STATUS":
+            session = message["c_session_id"]
+            sequence = message["arm_seq"]
+            if self._arm_status_high is not None:
+                old_session, old_sequence = self._arm_status_high
+                if session == old_session and sequence < old_sequence:
+                    self._log("RX", "ARM_STATUS 생략", f"낮은 순번 {sequence} < {old_sequence}", raw, visible=False)
+                    return
+                if session == old_session and sequence == old_sequence:
+                    return
+            self._arm_status_high = (session, sequence)
+            self.arm_status = message
+            self.arm_status_received.emit(message)
+            self._log("RX", "ARM_STATUS", f"팔 진행 순번 {sequence}", raw)
             return
         kind = protocol.status_kind(message)
         if v12:   # parse_v12 는 무ID 준비 STATUS 만 통과시킨다. 아래 1.1 준비 경로를 그대로 쓴다
