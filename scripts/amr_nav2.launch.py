@@ -1,25 +1,21 @@
 """이동 로봇(amr1)을 Gazebo에 띄우고 Nav2(지도·AMCL·경로·도킹)를 함께 켠다 (B파트 담당자, 인식·주행).
 
-지도(.yaml/.pgm)·창고 배치·도킹 자리는 D파트 담당자, 월드 파일 반영은 A파트 담당자 몫이라 이 launch는 기본 지도를
-갖지 않는다. map:= 은 반드시 넘긴다. D 지도는 config/logistics/map/sort_classroom_v<n>.yaml(12/3 첫 매핑),
-월드는 simulation/worlds/sort_classroom.sdf(world 이름 sort_cell). 12/2 sort_warehouse_v0는 쓰지 않음(D 요청 DB-07).
-시작 자세는 D 매핑 시작 자세와 같게 world (−2.975, 1.65, 0)(layout.yaml mapping_start_pose, DB-07).
-x·y·yaw는 로봇 생성 위치와 AMCL 초기 위치에 함께 쓰인다. 기본값 (0, 0)은 강의실 월드에서 팔 받침 자리라 쓰지 않는다.
+통합 = 창고 판(2026-12-10 결정, 강의실 판 기본값은 지움). 지도·배치·도킹 자리는 D파트 담당자 창고 후보
+evaluation/logistics/map_coords/warehouse_slam_v1/(지도 map/sort_warehouse_racks_v1.yaml, 배치 nav2/candidate_layout.yaml),
+월드는 simulation/rack_preview/worlds/sort_warehouse_racks.sdf(world 이름 sort_cell), 도킹 목록은 config/nav2/docks.yaml(창고 값).
+기본 시작 자세 = AISLE_B_L (−6.225, 2.80, +π/2)(D 창고 Nav2 격리 시험 run_nav2_v1.sh와 같음).
+x·y·yaw는 로봇 생성 위치와 AMCL 초기 위치에 함께 쓰인다. 로봇을 다른 곳에 두면 둘 다 그 값으로 넘긴다.
 
     source /opt/ros/jazzy/setup.bash
-    # 월드 + 로봇 생성 + Nav2 (헤드리스)
-    ros2 launch scripts/amr_nav2.launch.py world:=<sdf> world_name:=<이름> map:=<지도.yaml> x:=0 y:=0 yaw:=0
-    # 강의실 월드 + D 지도 (D 시작 자세)
-    ros2 launch scripts/amr_nav2.launch.py world:=simulation/worlds/sort_classroom.sdf world_name:=sort_cell \
-      map:=config/logistics/map/sort_classroom_v0.yaml x:=-2.975 y:=1.65 yaw:=0.0
-    # 파레트 다리 인식기(b_pallet_dock_detector.py)·외곽 전환(b_footprint_switcher.py)은 기본으로 함께 뜸.
-    # 끄려면 dock_detector:=false / footprint_switcher:=false. 인식기 스캔 토픽: pallet_scan:= / rail_scan:= (기본 scan)
+    # 창고 월드 + 로봇 생성 + Nav2 (헤드리스, 모두 기본값)
+    ros2 launch scripts/amr_nav2.launch.py
+    # 통합: 월드는 C 스택(c_stack.launch.py)이 이미 띄움 → 로봇 생성 + Nav2만
+    ros2 launch scripts/amr_nav2.launch.py start_world:=false
+    # 파레트 다리 인식기(b_pallet_dock_detector.py)·레일 인식기·외곽 전환(b_footprint_switcher.py)은 기본으로 함께 뜸.
+    # 끄려면 dock_detector:=false / rail_detector:=false / footprint_switcher:=false. 인식기 스캔 토픽: pallet_scan:= / rail_scan:= (기본 scan)
     # 충돌 감시는 A 다리 지우기 필터의 scan_filtered를 받음(B-19). 필터(eyetoarm_amr launch) 없이 띄우면 nav_scan:=scan
     # 로봇은 따로 띄워 두고 Nav2만
-    ros2 launch scripts/amr_nav2.launch.py spawn:=false map:=<지도.yaml>
-    # 창고 후보 판: 창고 지도와 도킹 DB를 함께 지정(기본 docks.yaml은 강의실 판)
-    ros2 launch scripts/amr_nav2.launch.py spawn:=false map:=evaluation/logistics/map_coords/warehouse_slam_v1/map/sort_warehouse_racks_v1.yaml \
-      docks:=evaluation/logistics/map_coords/warehouse_slam_v1/nav2/candidate_docks.yaml
+    ros2 launch scripts/amr_nav2.launch.py spawn:=false x:=<로봇 x> y:=<로봇 y> yaw:=<로봇 yaw>
     # 화면으로 보기 (다른 터미널, 실행 중인 시뮬레이션에 붙음)
     gz sim -g
 
@@ -46,6 +42,7 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 
 ROOT = Path(__file__).resolve().parent.parent
+WH = ROOT / "evaluation" / "logistics" / "map_coords" / "warehouse_slam_v1"   # D 창고 후보(통합 판)
 NAV2_CFG = ROOT / "config" / "nav2"
 BT_DIR = NAV2_CFG / "bt"
 
@@ -105,14 +102,15 @@ def generate_launch_description():
         DeclareLaunchArgument("namespace", default_value="amr1"),
         DeclareLaunchArgument("spawn", default_value="true", description="true면 amr_spawn.launch.py로 로봇 생성"),
         DeclareLaunchArgument("start_world", default_value="true", description="true면 월드도 새로 띄움(헤드리스)"),
-        DeclareLaunchArgument("world", default_value=str(ROOT / "simulation" / "worlds" / "amr_empty.sdf")),
-        DeclareLaunchArgument("world_name", default_value="amr_empty"),
-        DeclareLaunchArgument("map", description="D파트 담당자 저장 지도 .yaml (필수, 기본값 없음)"),
+        DeclareLaunchArgument("world", default_value=str(ROOT / "simulation" / "rack_preview" / "worlds" / "sort_warehouse_racks.sdf")),
+        DeclareLaunchArgument("world_name", default_value="sort_cell"),
+        DeclareLaunchArgument("map", default_value=str(WH / "map" / "sort_warehouse_racks_v1.yaml"),
+                              description="D파트 담당자 저장 지도 .yaml (기본 창고 후보 지도)"),
         DeclareLaunchArgument("params_file", default_value=str(NAV2_CFG / "amr_nav2_params.yaml")),
         DeclareLaunchArgument("docks", default_value=str(NAV2_CFG / "docks.yaml")),
-        DeclareLaunchArgument("x", default_value="0.0"),
-        DeclareLaunchArgument("y", default_value="0.0"),
-        DeclareLaunchArgument("yaw", default_value="0.0"),
+        DeclareLaunchArgument("x", default_value="-6.225"),   # AISLE_B_L(D 창고 후보)
+        DeclareLaunchArgument("y", default_value="2.80"),
+        DeclareLaunchArgument("yaw", default_value="1.5708"),
         DeclareLaunchArgument("dock_detector", default_value="true",
                               description="true면 파레트 다리 인식기(detected_dock_pose)를 함께 띄움"),
         DeclareLaunchArgument("rail_detector", default_value="true",

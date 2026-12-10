@@ -1,6 +1,6 @@
 # EyetoArm — TCP 패킷 정의서
 
-문서 버전 1.3 · 프로토콜 버전 `"1.1"`·`"1.2"` · 2026-12-02
+문서 버전 1.4 · 프로토콜 버전 `"1.1"`·`"1.2"` · 2026-12-10
 
 | 항목 | 내용 |
 |---|---|
@@ -24,6 +24,7 @@
 | 1.1 (공통 문서로 수정) | A 결정 2026-11-30, 공통 문서로 수정. 지금 GUI·서버 기준 점검(A 작업 기록 #492) 반영: 프로토콜 1.2를 본문 §14로(버전 고르기·섞기, `START`·`STOP`·`RECOVER`·`GET_STATUS`, `RUN_STATUS`, `E_STOP`·`E_STOP_STATUS`, 1.2 준비 응답의 `detail`·`e_stop_available`, 거부 코드 `A_B_DISCARD_REQUIRED`, `START` 거부 코드 대응, 미결 표시, 계획서 2.3 후보). 준비 보류 사유 `SORT_RUN_ACTIVE`·`RUN_LOCKED`와 모르는 사유 코드 규칙(§6.3·§8.8), 분류 실행 점유 때 1.1 `BUSY`(§6.1), 접속 주소(§2.1), 클라이언트 설정값(§9). 스키마·시험 벡터에 1.2 추가(§14.9). 부록 A.6에 본문으로 옮긴 것 표시, A.6.16의 낡은 문장 정리, 부록 B.4·B.5를 지금 구현(`ETV1`)으로. 남은 결정 두 가지 기록(A 결정 2026-11-30): 두 단계 켬일 때 알림의 `last_request`로 요청 결과·이유를 보임(§14.4), `E_STOP` 두 번째 응답은 예외로 유지(§14.6) |
 | 1.2 (1.2 수동 이동 결정) | A 결정 2026-12-02(A 협업 요청 C-22): 프로토콜 1.2에서는 수동 `MOVE`·`CANCEL`을 지원하지 않고, 수동 이동은 1.1로 다시 접속해 쓰는 것을 운영 절차로 둠(§14.2). 1.2 연결에서 받은 `MOVE`·`CANCEL`에 지금 서버가 보내는 응답을 §14.2에 적음. 서버 동작·스키마·시험 벡터와 1.1 동작은 바꾸지 않음 |
 | 1.3 (두 단계 최종 결과 상한) | A 결정 2026-12-02(C PR #280 검토, A 작업 기록 #552): §14.4 「두 단계」 4에 클라이언트가 최종 결과 기다림을 끝내는 조건(last_request·스냅샷 나아감·상한 시간·연결 끊김)과 끝나지 않은 STOP이 있어도 allowed의 STOP은 막지 않음을 더함. A.6.11 「바뀜」 문단과 §14 정리 표를 맞춤. 메시지 형식·프로토콜 버전은 그대로 |
+| 1.4 (분류 팔 진행 알림) | A 결정 2026-12-10(A 작업 기록 #667·#669): §14.11에 서버 → 클라이언트 알림 `ARM_STATUS`(진행 중인 볼트 목표의 단계, 마지막 목표 결과, 교대 구역 잠금)를 더함. 서버 설정 `arm_status_messages`(기본 끔, §9)를 켰을 때만 보냄. §14.2 표·§14.9·§14.10 P-04를 맞춤. 기존 1.2 메시지 형식과 프로토콜 버전은 그대로. 서버 구현은 아직 없음 |
 
 ## 0. 이 문서의 위치
 
@@ -608,6 +609,7 @@ OS로 넘어간 바이트는 `abort()`로도 회수할 수 없습니다. 일부�
 | `max_line_bytes` | 4096 | 양쪽 | `MOVE` 1건은 약 400바이트 |
 | `new_reason_codes` | `false` | 서버 | 새 사유 코드·`A_B_DISCARD_REQUIRED`를 보낼지(§6.3). bool이 아니면 서버가 시작을 거부. GUI 반영(A 협업 요청 C-26) 뒤 켬 |
 | `two_stage_results` | `false` | 서버 | 1.2 `START`·`RECOVER` 최종 결과를 알림으로만 보낼지(§14.4 「두 단계」). bool이 아니면 서버가 시작을 거부. GUI 반영(A 협업 요청 C-27) 뒤 켬 |
+| `arm_status_messages` | `false` | 서버 | 1.2 분류 팔 진행 알림 `ARM_STATUS`를 보낼지(§14.11). bool이 아니면 서버가 시작을 거부. GUI 반영(A 협업 요청 C-28) 뒤 켬. 서버 구현 전에는 서버가 이 설정을 읽지 않음(켜도 보내지 않고, bool 검사도 구현 때부터) |
 | `ack_timeout_ms` | 1000 | 클라이언트 | `ACK`는 등록 직후 보내므로 계획 시간과 무관 |
 | `max_resend` | 2 | 클라이언트 | 첫 송신 제외 |
 | `readiness_poll_ms` | 1000 | 클라이언트 | 대기 중 무ID 조회 간격 |
@@ -850,6 +852,7 @@ sequenceDiagram
 | 서버 → 클라이언트 | `STATUS` | 1.2 준비 응답(§14.5), 그리고 `command_id` 있는 `GET_STATUS`의 응답(1.1 §4.7 명령 상태·거부와 같은 모양, `version = "1.2"`) |
 | 서버 → 클라이언트 | `RUN_STATUS` | 분류 실행 요청 결과와 상태 알림(§14.4) |
 | 서버 → 클라이언트 | `E_STOP_STATUS` | 비상 정지 요청 결과(§14.6) |
+| 서버 → 클라이언트 | `ARM_STATUS` | 분류 팔 진행 알림(§14.11). 서버 설정 `arm_status_messages`를 켰을 때만 |
 
 1.2에는 `MOVE`·`CANCEL`이 없습니다(A 결정 2026-12-02, [A 협업 요청 C-22](../design/A담당_협업_요청_초안.md)). 수동 이동은 1.1로 다시 접속해 씁니다. 1.2 연결에서 받은 `MOVE`·`CANCEL`은 서버가 모르는 `type`으로 보고 형식 오류로 답합니다(§14.7). `request_id`(UUID v4)를 읽을 수 있으면 `RUN_STATUS` `REJECTED`, 읽을 수 없으면 1.2 준비 응답에 `code`를 더한 응답이며, 두 경우 모두 `code`는 `BAD_FORMAT`, `detail`은 `Unsupported TCP 1.2 request type`입니다. 명령은 등록되지 않고 로봇도 움직이지 않습니다(`tcp_server.py` `_handle_line`). 1.1로 보낸 `MOVE`·`CANCEL`은 §1~§13 그대로입니다.
 
@@ -974,6 +977,7 @@ sequenceDiagram
 
 - 스키마는 방향마다 하나이며(`c2s.schema.json`·`s2c.schema.json`), 줄의 `version`으로 1.1과 1.2를 나눠 검사합니다. 1.1 부분은 §1~§13과 같고, 1.2 부분은 이 절입니다.
 - `test_vectors.json`에 묶음 `vectors_doc_1_1`을 더했습니다: `c2s-059`~`c2s-079`(1.2 요청), `s2c-040`~`s2c-084`(1.2 응답, `last_request` 포함, 그리고 1.1 줄로 쓴 §6.3 새 사유·모르는 사유 규칙·분류 점유 `BUSY`). 형식은 `vectors`와 같습니다. 기존 `vectors`(97개)는 1.1 구현 회귀 시험이 그대로 읽으므로 나눴습니다. 서버·GUI가 이 묶음을 반영하면 합칠지 정합니다. `dedupe`는 1.1 `MOVE`만 다룹니다.
+- `test_vectors.json`에 묶음 `vectors_arm_status`를 더했습니다: `s2c-085`~`s2c-119`(§14.11 `ARM_STATUS`, 받음 11·거부 24). 형식은 `vectors`와 같고, 설정을 켠 서버만 보내는 메시지라 `vectors_doc_1_1`과 나눴습니다.
 - 서버 상태에 따라 달라지는 1.2 동작(보내는 순서, 모든 연결 알림, 비상 정지 뒤 재개)은 벡터로 확인할 수 없어 통합 시험에서 봅니다(부록 A.6.13 시나리오).
 
 ### 14.10 계획서 2.3 후보(미결, 설계하지 않음)
@@ -985,7 +989,45 @@ sequenceDiagram
 | P-01 | 복구를 시작한 쪽(사용자/중앙 에이전트) 기록. 화면이 「에이전트 복구 중」·「사용자 승인 대기」·자동 복구 스위치 상태를 스냅샷에서 읽을 수 있어야 함 | 1.2 `RECOVER`에는 `user_confirmed`만 있음. 서버는 C `recover`(인자 없는 `Trigger`)를 부름 | 계획서 §2.1 「복구 승인 규칙」·「분류 팔 상태의 주인」, 계획서 §2.8 「계약 미결」 표 |
 | P-02 | 분류 팔 상태(실행·잠금·잠금 원인·복구 시도 횟수)는 C 조회로만 읽기. TCP 서버가 따로 기억하지 않음. 스냅샷 필드의 근거를 「C가 보고한 값」으로 하고 잠금 원인·시도 횟수를 담을 자리 필요 | TCP 서버가 세션·순번·`STOPPED`·비상 정지 잠금을 스스로 정함(§14.8 G-12, 잠금·정지 상태는 C 조회로 읽기로 A 결정 2026-11-30) | 계획서 §2.1 「분류 팔 상태의 주인」 |
 | P-03 | 물류 연동 시작·정지(끄기) 명령과 그 상태. 화면 → 중앙 에이전트 기능으로 가는 형식과, 그것을 명령 TCP에 둘지 다른 경로로 둘지 | 명세·GUI·서버 어디에도 없음 | 계획서 §2.1 작업별 실행 승인 「물류 연동」 줄, 계획서 §2.8 「계약 미결」 표 |
-| P-04 | 화면이 상자별 개수를 읽는 곳(C 발행 또는 E 파레트 등록부 중 한 곳) | 부록 A.5에서 상자별 수량은 1.2 후보에서 뺌 | 계획서 §2.8 「계약 미결」 표 「상자 개수 기록 자료형·토픽 이름」 |
+| P-04 | 화면이 상자별 개수를 읽는 곳(C 발행 또는 E 파레트 등록부 중 한 곳) | **A 제안(2026-12-10): TCP에는 두지 않음.** 화면은 중앙 에이전트 상태(MQTT `eyetoarm/agent/status`의 `pallets[].bins[]`)에서 읽음. §14.11 `ARM_STATUS`에도 개수는 없음. E가 쓰는 중인 파레트의 개수만 반영하는 조건으로 충분한지는 화면 담당·E 확인 대기([A 협업 요청 C-28](../design/A담당_협업_요청_초안.md)). 부록 A.5에서 상자별 수량은 1.2 후보에서 뺌 | 계획서 §2.8 「계약 미결」 표 「상자 개수 기록 자료형·토픽 이름」 |
+
+### 14.11 분류 팔 진행 알림 `ARM_STATUS` (A 결정 2026-12-10)
+
+화면이 분류 팔 카드(집기·운반·도착)와 교대 구역 기다림·거절 이유를 보일 수 있게, 서버가 분류 팔의 진행을 알림으로 보냅니다. **형식만 확정했고 서버 구현은 아직 없습니다.** 근거는 A 작업 기록 #667(지금 코드 조사·화면 반응 실험)·#669입니다.
+
+**켜는 법.** 서버 설정 `arm_status_messages`(§9, 기본 `false`)를 켰을 때만 보냅니다. 꺼져 있으면 한 줄도 보내지 않고, 다른 1.2 메시지(§14.4~§14.6)는 켜고 끄는 것과 상관없이 한 글자도 바뀌지 않습니다. 지금 GUI는 이 `type`을 모르므로 형식 오류로 그 줄만 버리고 연결은 유지합니다(A 작업 기록 #667). GUI가 반영한 뒤([A 협업 요청 C-28](../design/A담당_협업_요청_초안.md)) 켭니다.
+
+```json
+{"version":"1.2","type":"ARM_STATUS","c_session_id":"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f","arm_seq":2,"available":true,"goal":{"goal_id":"7e1f2a3b-4c5d-4e6f-8a7b-9c0d1e2f3a4b","part_class":"BOLT_A","stage":"EXECUTING","since_ms":5527100},"last_result":null,"zone":{"state":"HELD","zone_id":"HZ_CELL_1","held_zone_id":"HZ_CELL_1","reason":null,"detail":null,"since_ms":5520000},"server_time_ms":5527310}
+{"version":"1.2","type":"ARM_STATUS","c_session_id":"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f","arm_seq":5,"available":true,"goal":null,"last_result":{"goal_id":"2b3c4d5e-6f70-4182-93a4-b5c6d7e8f901","part_class":"BOLT_A","status":"FAILED","reason":"ZONE_LOCK_NOT_GRANTED","detail":"WAIT_TIMEOUT 2 s, 마지막 HELD_BY_OTHER (구역 HZ_CELL_1)","bin_id":null,"ended_ms":5541000},"zone":{"state":"REFUSED","zone_id":"HZ_CELL_1","held_zone_id":null,"reason":"WAIT_TIMEOUT","detail":"마지막 HELD_BY_OTHER","since_ms":5541000},"server_time_ms":5541020}
+```
+
+**필드.** 모두 필수이고(값이 없으면 `null`), 표에 없는 키는 형식 오류입니다. 정수는 §4.1 숫자 표현 범위를 따릅니다. `*_ms`는 모두 `server_time_ms`와 같은 서버 단조 시계이며, 서버가 그 변화를 알게 된 때입니다.
+
+| 필드 | 값 |
+|---|---|
+| `c_session_id` | 스냅샷(§14.4)의 `c_session_id`와 같은 값 |
+| `arm_seq` | 정수. 상태 번호: 같은 `c_session_id`에서 내용(`available`·`goal`·`last_result`·`zone`)이 바뀔 때마다 1 증가, 처음 1. 접속 직후 줄은 지금 번호 그대로 |
+| `available` | 서버가 분류 팔 진행을 읽고 있으면 `true`. `false`이면 `goal`·`zone`은 `null` |
+| `goal` | 진행 중인 볼트 목표 또는 `null`: `goal_id`(UUID), `part_class`(`BOLT_A`·`BOLT_B`), `stage`(아래), `since_ms`(그 단계가 된 때) |
+| `last_result` | 마지막으로 끝난 볼트 목표 또는 `null`: `goal_id`, `part_class`, `status`(`SUCCEEDED`·`FAILED`·`CANCELED`·`EXPIRED`), `reason`(코드, `SUCCEEDED`이면 `null`), `detail`(256자 이하 또는 `null`), `bin_id`(`SUCCEEDED`일 때 놓은 상자 이름 1~64자, 아니면 `null`), `ended_ms`. 다음 목표가 끝날 때까지 유지 |
+| `zone` | 교대 구역 잠금 또는 `null`(서버가 구역 잠금을 쓰지 않음): `state`(아래), `zone_id`(지금 목표에 필요한 구역, 1~64자 또는 `null`), `held_zone_id`(실제로 쥔 구역, 1~64자 또는 `null`), `reason`(코드 또는 `null`), `detail`, `since_ms` |
+| `server_time_ms` | 보낸 때 |
+
+**`goal.stage`.** `ACCEPTED`(목표를 받음) · `PLANNING`(경로 계산) · `EXECUTING`(집으러 움직임) · `PLACING`(상자로 옮겨 놓음) · `PAUSED`(비상 정지로 멈추고 재개 기다림). 값은 C `SortPart` 피드백과 같습니다. 복귀는 목표의 단계가 아니어서 넣지 않았습니다(벨트가 움직이는 실행에서는 결과를 먼저 보내고 복귀가 뒤따름). 상자 도착은 `last_result.status = SUCCEEDED`로 압니다. 너트 통과 목표는 싣지 않습니다(너트는 팔이 집지 않음).
+
+**`zone.state`.** `FREE`(쥔 구역 없음, `zone_id`·`held_zone_id`·`reason`은 `null`) · `WAITING`(E가 기다리라고 함, `held_zone_id`는 `null`, `reason`은 `QUEUED` 또는 `HELD_BY_OTHER`) · `HELD`(쥠, `zone_id`·`held_zone_id`는 쥔 구역, `reason`은 `null`) · `REFUSED`(마지막 요청이 거절됨, 다음 구역 요청의 결과가 나올 때까지 유지. 쥔 채 거절되면 `held_zone_id`에 그 구역).
+
+**사유 코드.** `last_result.reason`·`zone.reason`은 대문자·숫자·밑줄 1~64자 코드입니다(§6.3과 같은 형식). 목록을 닫지 않으며, 클라이언트는 모르는 코드도 형식이 맞으면 받아 코드와 `detail`을 그대로 보입니다. 목표가 구역 잠금 때문에 끝나면 `last_result.reason`은 `ZONE_LOCK_NOT_GRANTED`·`ZONE_LOCK_UNKNOWN_SLOT`이고 자세한 이유는 `zone`에 있습니다. 지금 쓰는 `zone.reason`은 `WAIT_TIMEOUT`, E 응답 그대로인 `UNKNOWN_ZONE`·`LEASE_MISMATCH`·`AGENT_OFF`·`BAD_REQUESTER`, E가 사유 없이 거절한 `NOT_GRANTED`, 서비스 호출 실패 `SERVICE_UNAVAILABLE`·`SERVICE_TIMEOUT`, `HANDOVER_PENDING`·`OLD_ZONE_RELEASE_DEFERRED`·`RENEW_FAILED`·`UNKNOWN_SLOT`·`CLIENT_CLOSED`입니다.
+
+**보내는 때와 받는 규칙.**
+
+1. 연결이 생기면 그 연결에 지금 상태를 한 번, 그 뒤에는 `available`·`goal`·`last_result`·`zone` 가운데 하나가 바뀔 때마다 알림 대상 연결 모두에 보냅니다(§14.4 알림과 같은 대상). 주기 송신은 없습니다.
+2. 클라이언트는 같은 `c_session_id`에서 마지막으로 반영한 `arm_seq`보다 작은 줄을 버립니다(같은 번호는 내용이 같음). `c_session_id`가 바뀌면 이전 값을 모두 버립니다.
+3. C 실행 관리자만 다시 켜지면 `c_session_id`·`arm_seq`는 이어지고, 읽지 못하는 동안 `available = false`를 보냅니다.
+4. 형식 오류인 `ARM_STATUS`는 그 줄만 버리고 연결은 유지합니다.
+5. `ARM_STATUS`는 스냅샷과 `run_revision`을 바꾸지 않습니다. 버튼(`allowed`)은 지금처럼 스냅샷만 봅니다.
+6. 상자 개수는 싣지 않습니다(§14.10 P-04).
 
 
 ---

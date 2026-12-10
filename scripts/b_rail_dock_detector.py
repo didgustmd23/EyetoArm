@@ -33,7 +33,7 @@
 
     source /opt/ros/jazzy/setup.bash
     python3 scripts/b_rail_dock_detector.py [--ns amr1]
-    python3 scripts/b_rail_dock_detector.py --selftest     # ROS 없이 강의실 월드 단면 레이캐스트로 확인
+    python3 scripts/b_rail_dock_detector.py --selftest     # ROS 없이 창고 월드 단면 레이캐스트로 확인
 """
 import argparse
 import json
@@ -44,9 +44,10 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
-LAYOUT = ROOT / "config" / "logistics" / "layout.yaml"
-WORLD = ROOT / "simulation" / "worlds" / "sort_classroom.sdf"
-RAIL_MAP = ((0.420, -4.82), (0.420, 4.177))   # 벨트 프레임 레일 안쪽 면(강의실 월드 frame.stl, z 0.04 단면)
+WH = ROOT / "evaluation" / "logistics" / "map_coords" / "warehouse_slam_v1"
+LAYOUT = WH / "nav2" / "candidate_layout.yaml"   # 통합 = 창고 판(D 후보 배치). D가 운영 layout.yaml로 옮기면 바꿈
+WORLD = ROOT / "simulation" / "rack_preview" / "worlds" / "sort_warehouse_racks.sdf"
+RAIL_MAP = ((0.420, -3.02), (0.420, 3.02))   # 벨트 프레임 레일 안쪽 면(창고 월드 conveyor_belt_compact_6m, z 0.04 단면)
 CELL_SLOTS = ("CELL_1", "CELL_2")
 
 LIDAR_Z_M = 0.06             # 라이다 평면(B-19 A 확정 0.06 m, main 반영 PR #362). 12/8까지 0.04

@@ -1470,5 +1470,288 @@
       "expect": "conflict",
       "note": "같은 ID, 모드 다름"
     }
+  ],
+  "vectors_arm_status_note": "명세서 문서 1.4(2026-12-10)에서 더한 벡터: 1.2 분류 팔 진행 알림 ARM_STATUS(§14.11). 서버 설정 tcp.arm_status_messages를 켰을 때만 오는 메시지라 vectors_doc_1_1과 나눴다(서버 구현 전, 형식만 확정). 형식은 vectors와 같다.",
+  "vectors_arm_status": [
+    {
+      "id": "s2c-085",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"ARM_STATUS\",\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"arm_seq\":1,\"available\":true,\"goal\":null,\"last_result\":null,\"zone\":null,\"server_time_ms\":5527310}",
+      "expect": "accept",
+      "layer": "schema",
+      "note": "쉬는 중: 진행 목표·마지막 결과·구역 모두 없음(구역 잠금 꺼짐) (§14.11)"
+    },
+    {
+      "id": "s2c-086",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"ARM_STATUS\",\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"arm_seq\":2,\"available\":true,\"goal\":{\"goal_id\":\"7e1f2a3b-4c5d-4e6f-8a7b-9c0d1e2f3a4b\",\"part_class\":\"BOLT_A\",\"stage\":\"EXECUTING\",\"since_ms\":5527100},\"last_result\":null,\"zone\":{\"state\":\"HELD\",\"zone_id\":\"HZ_CELL_1\",\"held_zone_id\":\"HZ_CELL_1\",\"reason\":null,\"detail\":null,\"since_ms\":5520000},\"server_time_ms\":5527310}",
+      "expect": "accept",
+      "layer": "schema",
+      "note": "볼트 A 목표 실행 중, 구역 잠금 쥠 (§14.11)"
+    },
+    {
+      "id": "s2c-087",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"ARM_STATUS\",\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"arm_seq\":3,\"available\":true,\"goal\":null,\"last_result\":{\"goal_id\":\"2b3c4d5e-6f70-4182-93a4-b5c6d7e8f901\",\"part_class\":\"BOLT_B\",\"status\":\"SUCCEEDED\",\"reason\":null,\"detail\":null,\"bin_id\":\"P1-B\",\"ended_ms\":5526000},\"zone\":{\"state\":\"FREE\",\"zone_id\":null,\"held_zone_id\":null,\"reason\":null,\"detail\":null,\"since_ms\":5526500},\"server_time_ms\":5527310}",
+      "expect": "accept",
+      "layer": "schema",
+      "note": "마지막 결과 성공(놓은 상자 P1-B), 진행 목표 없음, 구역 비어 있음 (§14.11)"
+    },
+    {
+      "id": "s2c-088",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"ARM_STATUS\",\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"arm_seq\":4,\"available\":true,\"goal\":null,\"last_result\":{\"goal_id\":\"2b3c4d5e-6f70-4182-93a4-b5c6d7e8f901\",\"part_class\":\"BOLT_A\",\"status\":\"FAILED\",\"reason\":\"ZONE_LOCK_NOT_GRANTED\",\"detail\":\"WAIT_TIMEOUT 2 s, 마지막 HELD_BY_OTHER (구역 HZ_CELL_1)\",\"bin_id\":null,\"ended_ms\":5526000},\"zone\":{\"state\":\"REFUSED\",\"zone_id\":\"HZ_CELL_1\",\"held_zone_id\":null,\"reason\":\"WAIT_TIMEOUT\",\"detail\":\"마지막 HELD_BY_OTHER\",\"since_ms\":5520000},\"server_time_ms\":5527310}",
+      "expect": "accept",
+      "layer": "schema",
+      "note": "마지막 결과 실패(구역 잠금 못 받음) + 구역 거절 사유 WAIT_TIMEOUT (§14.11)"
+    },
+    {
+      "id": "s2c-089",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"ARM_STATUS\",\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"arm_seq\":5,\"available\":true,\"goal\":{\"goal_id\":\"7e1f2a3b-4c5d-4e6f-8a7b-9c0d1e2f3a4b\",\"part_class\":\"BOLT_A\",\"stage\":\"ACCEPTED\",\"since_ms\":5527100},\"last_result\":null,\"zone\":{\"state\":\"WAITING\",\"zone_id\":\"HZ_CELL_1\",\"held_zone_id\":null,\"reason\":\"HELD_BY_OTHER\",\"detail\":null,\"since_ms\":5520000},\"server_time_ms\":5527310}",
+      "expect": "accept",
+      "layer": "schema",
+      "note": "목표 접수 직후 구역 기다림(HELD_BY_OTHER) (§14.11)"
+    },
+    {
+      "id": "s2c-090",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"ARM_STATUS\",\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"arm_seq\":6,\"available\":true,\"goal\":null,\"last_result\":null,\"zone\":{\"state\":\"REFUSED\",\"zone_id\":\"HZ_CELL_2\",\"held_zone_id\":\"HZ_CELL_1\",\"reason\":\"OLD_ZONE_RELEASE_DEFERRED\",\"detail\":\"옛 구역 HZ_CELL_1, HOME 미확인\",\"since_ms\":5520000},\"server_time_ms\":5527310}",
+      "expect": "accept",
+      "layer": "schema",
+      "note": "옛 구역을 쥔 채 새 구역 요청이 거절됨(OLD_ZONE_RELEASE_DEFERRED) (§14.11)"
+    },
+    {
+      "id": "s2c-091",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"ARM_STATUS\",\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"arm_seq\":7,\"available\":false,\"goal\":null,\"last_result\":{\"goal_id\":\"2b3c4d5e-6f70-4182-93a4-b5c6d7e8f901\",\"part_class\":\"BOLT_B\",\"status\":\"SUCCEEDED\",\"reason\":null,\"detail\":null,\"bin_id\":\"P1-B\",\"ended_ms\":5526000},\"zone\":null,\"server_time_ms\":5527310}",
+      "expect": "accept",
+      "layer": "schema",
+      "note": "상태를 읽지 못함(available=false): goal·zone은 null, 마지막 결과는 남김 (§14.11)"
+    },
+    {
+      "id": "s2c-092",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"ARM_STATUS\",\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"arm_seq\":8,\"available\":true,\"goal\":null,\"last_result\":{\"goal_id\":\"2b3c4d5e-6f70-4182-93a4-b5c6d7e8f901\",\"part_class\":\"BOLT_A\",\"status\":\"FAILED\",\"reason\":\"SOME_NEW_REASON_2\",\"detail\":null,\"bin_id\":null,\"ended_ms\":5526000},\"zone\":null,\"server_time_ms\":5527310}",
+      "expect": "accept",
+      "layer": "schema",
+      "note": "목록에 없는 실패 사유도 형식(대문자·숫자·밑줄 1~64자)이 맞으면 받음 (§14.11)"
+    },
+    {
+      "id": "s2c-093",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"ARM_STATUS\",\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"arm_seq\":9,\"available\":true,\"goal\":{\"goal_id\":\"7e1f2a3b-4c5d-4e6f-8a7b-9c0d1e2f3a4b\",\"part_class\":\"BOLT_A\",\"stage\":\"PAUSED\",\"since_ms\":5527100},\"last_result\":null,\"zone\":{\"state\":\"HELD\",\"zone_id\":\"HZ_CELL_1\",\"held_zone_id\":\"HZ_CELL_1\",\"reason\":null,\"detail\":null,\"since_ms\":5520000},\"server_time_ms\":5527310}",
+      "expect": "accept",
+      "layer": "schema",
+      "note": "비상 정지로 멈춘 목표(PAUSED) (§14.11)"
+    },
+    {
+      "id": "s2c-094",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"ARM_STATUS\",\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"arm_seq\":10,\"available\":true,\"goal\":null,\"last_result\":{\"goal_id\":\"2b3c4d5e-6f70-4182-93a4-b5c6d7e8f901\",\"part_class\":\"BOLT_A\",\"status\":\"EXPIRED\",\"reason\":\"GOAL_EXPIRED\",\"detail\":null,\"bin_id\":null,\"ended_ms\":5526000},\"zone\":null,\"server_time_ms\":5527310}",
+      "expect": "accept",
+      "layer": "schema",
+      "note": "기한 지난 목표(EXPIRED, GOAL_EXPIRED) (§14.11)"
+    },
+    {
+      "id": "s2c-095",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"ARM_STATUS\",\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"arm_seq\":9007199254740991,\"available\":true,\"goal\":null,\"last_result\":null,\"zone\":null,\"server_time_ms\":5527310}",
+      "expect": "accept",
+      "layer": "schema",
+      "note": "정수 상한 2^53-1 (§14.11)"
+    },
+    {
+      "id": "s2c-096",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.1\",\"type\":\"ARM_STATUS\",\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"arm_seq\":1,\"available\":true,\"goal\":null,\"last_result\":null,\"zone\":null,\"server_time_ms\":5527310}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "1.1에는 ARM_STATUS가 없음 (§14.11)"
+    },
+    {
+      "id": "s2c-097",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"ARM_STATUS\",\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"arm_seq\":1,\"available\":true,\"goal\":null,\"last_result\":null,\"zone\":null,\"server_time_ms\":5527310,\"bin_counts\":{\"BOLT_A\":3}}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "최상위에 모르는 키(bin_counts 등)는 거부 (§14.11)"
+    },
+    {
+      "id": "s2c-098",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"ARM_STATUS\",\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"arm_seq\":1,\"available\":true,\"goal\":null,\"last_result\":null,\"server_time_ms\":5527310}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "필수 키 zone 빠짐 (§14.11)"
+    },
+    {
+      "id": "s2c-099",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"ARM_STATUS\",\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"arm_seq\":1.0,\"available\":true,\"goal\":null,\"last_result\":null,\"zone\":null,\"server_time_ms\":5527310}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "arm_seq 소수점 표기 (§14.11)"
+    },
+    {
+      "id": "s2c-100",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"ARM_STATUS\",\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"arm_seq\":-1,\"available\":true,\"goal\":null,\"last_result\":null,\"zone\":null,\"server_time_ms\":5527310}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "arm_seq 음수 (§14.11)"
+    },
+    {
+      "id": "s2c-101",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"ARM_STATUS\",\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"arm_seq\":9007199254740992,\"available\":true,\"goal\":null,\"last_result\":null,\"zone\":null,\"server_time_ms\":5527310}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "arm_seq 정수 상한 초과(2^53) (§14.11)"
+    },
+    {
+      "id": "s2c-102",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"ARM_STATUS\",\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"arm_seq\":\"1\",\"available\":true,\"goal\":null,\"last_result\":null,\"zone\":null,\"server_time_ms\":5527310}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "arm_seq 문자열 (§14.11)"
+    },
+    {
+      "id": "s2c-103",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"ARM_STATUS\",\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"arm_seq\":1,\"available\":true,\"goal\":{\"goal_id\":\"7e1f2a3b-4c5d-4e6f-8a7b-9c0d1e2f3a4b\",\"part_class\":\"BOLT_A\",\"stage\":\"RETURNING_HOME\",\"since_ms\":5527100},\"last_result\":null,\"zone\":null,\"server_time_ms\":5527310}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "stage에 없는 값(복귀) (§14.11)"
+    },
+    {
+      "id": "s2c-104",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"ARM_STATUS\",\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"arm_seq\":1,\"available\":true,\"goal\":{\"goal_id\":\"7e1f2a3b-4c5d-4e6f-8a7b-9c0d1e2f3a4b\",\"part_class\":\"BOLT_A\",\"stage\":\"PASSED\",\"since_ms\":5527100},\"last_result\":null,\"zone\":null,\"server_time_ms\":5527310}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "stage에 없는 값(너트 통과) (§14.11)"
+    },
+    {
+      "id": "s2c-105",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"ARM_STATUS\",\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"arm_seq\":1,\"available\":true,\"goal\":{\"goal_id\":\"7e1f2a3b-4c5d-4e6f-8a7b-9c0d1e2f3a4b\",\"part_class\":\"NUT\",\"stage\":\"EXECUTING\",\"since_ms\":5527100},\"last_result\":null,\"zone\":null,\"server_time_ms\":5527310}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "part_class NUT(너트 목표는 싣지 않음) (§14.11)"
+    },
+    {
+      "id": "s2c-106",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"ARM_STATUS\",\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"arm_seq\":1,\"available\":true,\"goal\":null,\"last_result\":{\"goal_id\":\"2b3c4d5e-6f70-4182-93a4-b5c6d7e8f901\",\"part_class\":\"BOLT_B\",\"status\":\"SUCCEEDED\",\"reason\":\"MISSED\",\"detail\":null,\"bin_id\":\"P1-B\",\"ended_ms\":5526000},\"zone\":null,\"server_time_ms\":5527310}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "성공인데 reason 있음 (§14.11)"
+    },
+    {
+      "id": "s2c-107",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"ARM_STATUS\",\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"arm_seq\":1,\"available\":true,\"goal\":null,\"last_result\":{\"goal_id\":\"2b3c4d5e-6f70-4182-93a4-b5c6d7e8f901\",\"part_class\":\"BOLT_A\",\"status\":\"FAILED\",\"reason\":null,\"detail\":\"WAIT_TIMEOUT 2 s, 마지막 HELD_BY_OTHER (구역 HZ_CELL_1)\",\"bin_id\":null,\"ended_ms\":5526000},\"zone\":null,\"server_time_ms\":5527310}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "실패인데 reason null (§14.11)"
+    },
+    {
+      "id": "s2c-108",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"ARM_STATUS\",\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"arm_seq\":1,\"available\":true,\"goal\":null,\"last_result\":{\"goal_id\":\"2b3c4d5e-6f70-4182-93a4-b5c6d7e8f901\",\"part_class\":\"BOLT_A\",\"status\":\"FAILED\",\"reason\":\"ZONE_LOCK_NOT_GRANTED\",\"detail\":\"WAIT_TIMEOUT 2 s, 마지막 HELD_BY_OTHER (구역 HZ_CELL_1)\",\"bin_id\":\"P1-A\",\"ended_ms\":5526000},\"zone\":null,\"server_time_ms\":5527310}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "실패인데 bin_id 있음 (§14.11)"
+    },
+    {
+      "id": "s2c-109",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"ARM_STATUS\",\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"arm_seq\":1,\"available\":true,\"goal\":null,\"last_result\":null,\"zone\":{\"state\":\"REFUSED\",\"zone_id\":\"HZ_CELL_1\",\"held_zone_id\":\"HZ_CELL_1\",\"reason\":null,\"detail\":null,\"since_ms\":5520000},\"server_time_ms\":5527310}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "구역 거절인데 reason null (§14.11)"
+    },
+    {
+      "id": "s2c-110",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"ARM_STATUS\",\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"arm_seq\":1,\"available\":true,\"goal\":null,\"last_result\":{\"goal_id\":\"2b3c4d5e-6f70-4182-93a4-b5c6d7e8f901\",\"part_class\":\"BOLT_A\",\"status\":\"FAILED\",\"reason\":\"zone_lock_not_granted\",\"detail\":\"WAIT_TIMEOUT 2 s, 마지막 HELD_BY_OTHER (구역 HZ_CELL_1)\",\"bin_id\":null,\"ended_ms\":5526000},\"zone\":null,\"server_time_ms\":5527310}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "reason 소문자 (§14.11)"
+    },
+    {
+      "id": "s2c-111",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"ARM_STATUS\",\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"arm_seq\":1,\"available\":true,\"goal\":null,\"last_result\":{\"goal_id\":\"2b3c4d5e-6f70-4182-93a4-b5c6d7e8f901\",\"part_class\":\"BOLT_A\",\"status\":\"FAILED\",\"reason\":\"HOME_TRACKING_ERROR: 0.01 rad\",\"detail\":\"WAIT_TIMEOUT 2 s, 마지막 HELD_BY_OTHER (구역 HZ_CELL_1)\",\"bin_id\":null,\"ended_ms\":5526000},\"zone\":null,\"server_time_ms\":5527310}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "reason에 설명 문장을 붙임(설명은 detail로) (§14.11)"
+    },
+    {
+      "id": "s2c-112",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"ARM_STATUS\",\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"arm_seq\":1,\"available\":false,\"goal\":{\"goal_id\":\"7e1f2a3b-4c5d-4e6f-8a7b-9c0d1e2f3a4b\",\"part_class\":\"BOLT_A\",\"stage\":\"EXECUTING\",\"since_ms\":5527100},\"last_result\":null,\"zone\":null,\"server_time_ms\":5527310}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "available=false인데 진행 목표 있음 (§14.11)"
+    },
+    {
+      "id": "s2c-113",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"ARM_STATUS\",\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"arm_seq\":1,\"available\":true,\"goal\":null,\"last_result\":null,\"zone\":{\"state\":\"FREE\",\"zone_id\":\"HZ_CELL_1\",\"held_zone_id\":null,\"reason\":null,\"detail\":null,\"since_ms\":5520000},\"server_time_ms\":5527310}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "구역 FREE인데 zone_id 있음 (§14.11)"
+    },
+    {
+      "id": "s2c-114",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"ARM_STATUS\",\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"arm_seq\":1,\"available\":true,\"goal\":null,\"last_result\":null,\"zone\":{\"state\":\"HELD\",\"zone_id\":\"HZ_CELL_1\",\"held_zone_id\":null,\"reason\":null,\"detail\":null,\"since_ms\":5520000},\"server_time_ms\":5527310}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "구역 HELD인데 held_zone_id null (§14.11)"
+    },
+    {
+      "id": "s2c-115",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"ARM_STATUS\",\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"arm_seq\":1,\"available\":true,\"goal\":null,\"last_result\":null,\"zone\":{\"state\":\"WAITING\",\"zone_id\":\"HZ_CELL_1\",\"held_zone_id\":\"HZ_CELL_1\",\"reason\":\"QUEUED\",\"detail\":null,\"since_ms\":5520000},\"server_time_ms\":5527310}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "구역 WAITING인데 held_zone_id 있음 (§14.11)"
+    },
+    {
+      "id": "s2c-116",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"ARM_STATUS\",\"c_session_id\":\"abc\",\"arm_seq\":1,\"available\":true,\"goal\":null,\"last_result\":null,\"zone\":null,\"server_time_ms\":5527310}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "c_session_id가 UUID 아님 (§14.11)"
+    },
+    {
+      "id": "s2c-117",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"ARM_STATUS\",\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"arm_seq\":1,\"available\":true,\"goal\":null,\"last_result\":{\"goal_id\":\"2b3c4d5e-6f70-4182-93a4-b5c6d7e8f901\",\"part_class\":\"BOLT_A\",\"status\":\"FAILED\",\"reason\":\"ZONE_LOCK_NOT_GRANTED\",\"detail\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"bin_id\":null,\"ended_ms\":5526000},\"zone\":null,\"server_time_ms\":5527310}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "detail 257자 (§14.11)"
+    },
+    {
+      "id": "s2c-118",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"ARM_STATUS\",\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"arm_seq\":1,\"available\":true,\"goal\":null,\"last_result\":null,\"zone\":null}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "server_time_ms 빠짐 (§14.11)"
+    },
+    {
+      "id": "s2c-119",
+      "direction": "s2c",
+      "raw": "{\"version\":\"1.2\",\"type\":\"ARM_STATUS\",\"c_session_id\":\"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f\",\"arm_seq\":1,\"available\":true,\"goal\":{\"goal_id\":\"7e1f2a3b-4c5d-4e6f-8a7b-9c0d1e2f3a4b\",\"part_class\":\"BOLT_A\",\"stage\":\"EXECUTING\",\"since_ms\":5527100,\"attempt\":1},\"last_result\":null,\"zone\":null,\"server_time_ms\":5527310}",
+      "expect": "reject",
+      "layer": "schema",
+      "note": "goal에 모르는 키 (§14.11)"
+    }
   ]
 }
