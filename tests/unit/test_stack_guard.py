@@ -57,12 +57,14 @@ def test_same_domain_and_partition_is_conflict(tmp_path):
     """같은 도메인·파티션의 gz sim(직접·sh 감싸개)과 묶음 노드는 모두 충돌이다."""
     env = {"ROS_DOMAIN_ID": "57", "GZ_PARTITION": "p1"}
     root = make_proc(tmp_path, {10: {"cmd": GZ, "env": env}, 11: {"cmd": SH_GZ, "env": env},
-                                12: {"cmd": BRIDGE, "env": env}, 13: {"cmd": TCP, "env": env}})
+                                12: {"cmd": BRIDGE, "env": env}, 13: {"cmd": TCP, "env": env},
+                                14: {"cmd": ["/x/lib/ur5e_moveit_config/eyetoarm_gz_server", "/w/sort_cell.sdf"],
+                                     "env": env}})
 
     res = sg.find_conflicts("57", "p1", proc_root=root)
 
     assert [(c.pid, c.kind) for c in res.conflicts] == [(10, "gz sim"), (11, "gz sim"), (12, "parameter_bridge"),
-                                                         (13, "tcp_server")]
+                                                         (13, "tcp_server"), (14, "eyetoarm_gz_server")]
     assert res.unreadable == []
 
 
