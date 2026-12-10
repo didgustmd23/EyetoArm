@@ -144,6 +144,87 @@ class HandoffTest(unittest.TestCase):
         self.assertEqual((s.tr._tracks[0].x, s.tr._tracks[0].y), (550.0, 0.0))
 
 
+class LengthMismatchSeenTest(unittest.TestCase):
+    """길이·각도만 어긋난 그리퍼 성분: 위치는 그대로 두고 「보임」으로만 센다(#699)."""
+
+    def short_link_track(self):
+        """링크가 15.4 mm로 짧게 잰 트랙을 확정한다."""
+        s = Scene()
+        pid, t = s.confirm(length=15.4)
+
+        return s, pid, t
+
+    def test_699_long_component_keeps_track(self):
+        """링크 밖에서 그리퍼가 22 mm 성분을 계속 보면(비 1.43) max_gap_ms를 훨씬 넘겨도 은퇴하지 않는다."""
+        s, pid, t = self.short_link_track()
+
+        for k in range(1, 41):
+            now = t + k * GRIP_DT
+            s.link(now - 1, [], visible=outside)
+            g = s.grip(now, [ginp(0, 553.0, 2.0, length=22.0)])
+            self.assertEqual((g.assignments[0].outcome, g.assignments[0].part_track_id), ("gripper_seen_mismatch", pid))
+
+        self.assertIn(pid, s.alive())
+        trk = s.tr._tracks[0]
+        self.assertEqual((trk.x, trk.y, trk.length), (550.0, 0.0, 15.4))   # 위치·길이는 그대로
+        self.assertEqual(s.tr.stats()["handoff"]["retire_by_reason"].get("in_view_missing", 0), 0)
+
+    def test_angle_only_mismatch_counts_as_seen(self):
+        """각도만 문 밖이어도 「보임」으로 센다."""
+        s, pid, t = self.short_link_track()
+        g = s.grip(t + GRIP_DT, [ginp(0, 550.0, 0.0, length=15.4, angle=140.0)])
+        self.assertEqual((g.assignments[0].outcome, g.assignments[0].part_track_id), ("gripper_seen_mismatch", pid))
+
+    def assert_retired(self, s, pid, t, inputs):
+        """같은 그리퍼 입력을 계속 넣으면 화면 안 공백으로 은퇴한다."""
+        for k in range(1, 41):
+            now = t + k * GRIP_DT
+            s.link(now - 1, [], visible=outside)
+            g = s.grip(now, inputs)
+            self.assertNotIn("gripper_seen_mismatch", [a.outcome for a in g.assignments])
+
+        self.assertNotIn(pid, s.alive())
+        self.assertEqual(s.tr.stats()["handoff"]["retire_by_reason"]["in_view_missing"], 1)
+
+    def test_outside_gate_is_not_counted(self):
+        """위치 문(10×15 mm) 밖 성분은 세지 않는다."""
+        s, pid, t = self.short_link_track()
+        self.assert_retired(s, pid, t, [ginp(0, 565.0, 0.0, length=22.0)])
+
+    def test_two_components_in_gate_are_not_counted(self):
+        """트랙 하나의 위치 문 안에 어긋난 성분이 둘이면(이웃 가능성) 어느 것도 세지 않는다."""
+        s, pid, t = self.short_link_track()
+        self.assert_retired(s, pid, t, [ginp(0, 548.0, 0.0, length=22.0), ginp(1, 552.0, 0.0, length=22.0)])
+
+    def test_component_between_two_tracks_is_not_counted(self):
+        """성분 하나가 두 트랙의 위치 문 안이면 세지 않는다."""
+        s = Scene()
+
+        for k in range(3):
+            tf = s.link(k * LINK_DT, [winp(0, 545.0, 0.0, length=15.4), winp(1, 557.0, 0.0, length=15.4)])
+
+        pids = [a.part_track_id for a in tf.assignments]
+        t = 2 * LINK_DT
+        first = s.grip(t + 1, [ginp(0, 550.0, 0.0, length=22.0)]).assignments[0]
+        self.assertEqual((first.outcome, first.part_track_id), ("gripper_length_mismatch", None))
+
+        for k in range(1, 41):
+            now = t + k * GRIP_DT
+            s.link(now - 1, [], visible=outside)
+            g = s.grip(now, [ginp(0, 550.0, 0.0, length=22.0)])
+            self.assertNotEqual(g.assignments[0].outcome, "gripper_seen_mismatch")
+
+        self.assertFalse(set(pids) & s.alive())
+
+    def test_late_mismatch_changes_nothing(self):
+        """링크가 그 뒤에 이미 본 시각의 늦은 관측은 「보임」으로 세지 않는다."""
+        s = Scene(late_ms=200)
+        pid, t = s.confirm(length=15.4)
+        g = s.grip(t - 10, [ginp(0, 550.0, 0.0, length=22.0)])
+        self.assertEqual((g.assignments[0].outcome, g.assignments[0].part_track_id), ("gripper_length_mismatch", None))
+        self.assertEqual(s.tr._tracks[0].seen_ms, t)
+
+
 class ExpiryTest(unittest.TestCase):
     """가시성 만료·hold 상한."""
 
@@ -269,11 +350,12 @@ class MisassociationTest(unittest.TestCase):
         self.assertEqual([(t.x, t.y) for t in s.tr._tracks], before)
 
     def test_length_mismatch(self):
-        """길이 비 초과는 갱신하지 않는다."""
+        """길이 비 초과는 갱신하지 않는다(홀로면 「보임」으로만 셈)."""
         s = Scene()
         s.confirm()
-        g = s.grip(300, [ginp(0, 550.0, 0.0, length=20.0)])
-        self.assertEqual(g.assignments[0].outcome, "gripper_length_mismatch")
+        g = s.grip(300, [ginp(0, 553.0, 2.0, length=20.0)])
+        self.assertEqual(g.assignments[0].outcome, "gripper_seen_mismatch")
+        self.assertEqual((s.tr._tracks[0].x, s.tr._tracks[0].y, s.tr._tracks[0].length), (550.0, 0.0, 40.0))
 
     def test_no_new_ids_or_class_change(self):
         """그리퍼로는 새 번호·새 트랙이 생기지 않고 클래스도 그대로."""

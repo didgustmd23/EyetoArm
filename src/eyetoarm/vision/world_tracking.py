@@ -167,7 +167,8 @@ class GripperInput:
 
 @dataclass(frozen=True)
 class GripperAssignment:
-    """그리퍼 성분 배정. `outcome`: gripper_hit | gripper_seen_clipped | gripper_ambiguous | gripper_length_mismatch | gripper_unmatched."""
+    """그리퍼 성분 배정. `outcome`: gripper_hit | gripper_seen_clipped | gripper_seen_mismatch | gripper_late_seen |
+    gripper_ambiguous | gripper_length_mismatch | gripper_unmatched."""
 
     index: int
     part_track_id: int | None
@@ -1214,6 +1215,9 @@ class WorldTracker:
         elig: dict[int, list[tuple[float, int]]] = {c.index: [] for c in inputs}
         by_track: dict[int, list[tuple[float, int]]] = {k: [] for k in range(len(tracks))}
         mismatch: set[int] = set()
+        # 길이·각도와 상관없이 위치 문 안에 든 짝(이웃이 함께 있는지 보는 데 쓴다)
+        near_tracks: dict[int, list[int]] = {c.index: [] for c in inputs}
+        near_cands: dict[int, list[int]] = {k: [] for k in range(len(tracks))}
 
         for c in inputs:
             for k, t in enumerate(tracks):
@@ -1221,6 +1225,9 @@ class WorldTracker:
 
                 if cost > 1.0:
                     continue
+
+                near_tracks[c.index].append(k)
+                near_cands[k].append(c.index)
 
                 # 걸린 성분은 길이·각도가 잘려 있어 게이트만 본다
                 if not c.clipped and t.length is not None:
@@ -1285,7 +1292,16 @@ class WorldTracker:
             elif c.index in ambiguous:
                 out.append(GripperAssignment(c.index, None, "gripper_ambiguous"))
             elif c.index in mismatch:
-                out.append(GripperAssignment(c.index, None, "gripper_length_mismatch"))
+                near = near_tracks[c.index]
+                alone = len(near) == 1 and near_cands[near[0]] == [c.index]   # 위치 문 안에 서로 하나뿐
+
+                if alone and t_ms > tracks[near[0]].seen_ms:
+                    # 길이·각도만 어긋남: 위치·길이는 고치지 않고 「보임」으로만 센다(보고 있는 볼트를 은퇴시키지 않게, #699)
+                    t = tracks[near[0]]
+                    self._seen(t, t_ms, "gripper")
+                    out.append(GripperAssignment(c.index, t.part_track_id, "gripper_seen_mismatch"))
+                else:
+                    out.append(GripperAssignment(c.index, None, "gripper_length_mismatch"))
             else:
                 out.append(GripperAssignment(c.index, None, "gripper_unmatched"))
 
