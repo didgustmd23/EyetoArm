@@ -52,5 +52,55 @@ class ParamsCopyNavScanTest(unittest.TestCase):
         self.assertEqual(self._copy("scan"), "scan")
 
 
+@unittest.skipIf(_launch is None, "ROS launch 없음")
+class ParamsCopyCostmapAndAmclMapTest(unittest.TestCase):
+    """B-21: 비용 지도 스캔은 절대 이름. 반 칸 보정: AMCL만 원점 +res/2 지도."""
+
+    def _data(self, src=_PARAMS, **kw):
+        path = _launch._params_copy(src, _DOCKS, 0.0, 0.0, 0.0, "", **kw)
+        self.addCleanup(os.remove, path)
+        return _load(path)
+
+    @staticmethod
+    def _topics(d):
+        return (d["local_costmap"]["local_costmap"]["ros__parameters"]["voxel_layer"]["scan"]["topic"],
+                d["global_costmap"]["global_costmap"]["ros__parameters"]["obstacle_layer"]["scan"]["topic"])
+
+    def test_relative_costmap_scan_becomes_namespaced(self):
+        self.assertEqual(self._topics(self._data(namespace="amr1")), ("/amr1/scan", "/amr1/scan"))
+
+    def test_integration_copy_scan_filtered(self):
+        # A integration_setup.nav2_params_copy가 상대 이름 scan_filtered를 넣은 사본도 고쳐짐
+        d = _load(_PARAMS)
+        for cm, layer in (("local_costmap", "voxel_layer"), ("global_costmap", "obstacle_layer")):
+            d[cm][cm]["ros__parameters"][layer]["scan"]["topic"] = "scan_filtered"
+        src = Path(self.enterContext(__import__("tempfile").TemporaryDirectory())) / "p.yaml"
+        src.write_text(yaml.safe_dump(d))
+        self.assertEqual(self._topics(self._data(src, namespace="/amr1")), ("/amr1/scan_filtered",) * 2)
+
+    def test_absolute_kept(self):
+        d = _load(_PARAMS)
+        d["local_costmap"]["local_costmap"]["ros__parameters"]["voxel_layer"]["scan"]["topic"] = "/x/scan"
+        src = Path(self.enterContext(__import__("tempfile").TemporaryDirectory())) / "p.yaml"
+        src.write_text(yaml.safe_dump(d))
+        self.assertEqual(self._topics(self._data(src))[0], "/x/scan")
+
+    def test_amcl_map_topic(self):
+        self.assertNotIn("map_topic", self._data()["amcl"]["ros__parameters"])
+        self.assertEqual(self._data(amcl_map_topic="/amr1/amcl_map")["amcl"]["ros__parameters"]["map_topic"],
+                         "/amr1/amcl_map")
+
+    def test_amcl_map_copy_shifts_origin_half_cell(self):
+        src = _ROOT / "evaluation" / "logistics" / "map_coords" / "warehouse_slam_v1" / "map" / "sort_warehouse_racks_v1.yaml"
+        path = _launch._amcl_map_copy(src)
+        self.addCleanup(os.remove, path)
+        a, b = _load(src), _load(path)
+        r = a["resolution"]
+        self.assertEqual(b["resolution"], r)
+        self.assertAlmostEqual(b["origin"][0] - a["origin"][0], r / 2)
+        self.assertAlmostEqual(b["origin"][1] - a["origin"][1], r / 2)
+        self.assertEqual(Path(b["image"]), (src.parent / a["image"]).resolve())
+
+
 if __name__ == "__main__":
     unittest.main()
