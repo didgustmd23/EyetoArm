@@ -69,10 +69,8 @@ def make(backend, **kw):
 def test_asks_once_per_candidate_list_and_remembers():
     b = FakeBackend()
     a, _ = make(b)
-    first = a.advise('amr_1', opts('T1', 'T2'), {})
-    assert first is None and b.calls == 1                  # 첫 호출은 답이 오기 전이라 규칙으로
     for _ in range(5):
-        assert a.advise('amr_1', opts('T1', 'T2'), {}) == Advice('T2', '이유')
+        assert a.advise('amr_1', opts('T1', 'T2'), {}) == Advice('T2', '이유')   # 동기 호출: 바로 답
     assert b.calls == 1                                     # 같은 목록은 다시 묻지 않음
 
 
@@ -92,15 +90,14 @@ def test_battery_band_change_asks_again():
     assert b.calls == 2
 
 
-def test_recheck_after_interval_keeps_old_answer_meanwhile():
+def test_recheck_after_interval_asks_again():
     b = FakeBackend()
     a, clock = make(b, recheck_s=30.0)
     a.advise('amr_1', opts('T1', 'T2'), {})
     clock['t'] = 31.0
     b.reply = '{"pick": "T1", "reason": "새 답"}'
-    assert a.advise('amr_1', opts('T1', 'T2'), {}) == Advice('T2', '이유')   # 예전 답을 먼저 줌
-    assert b.calls == 2
     assert a.advise('amr_1', opts('T1', 'T2'), {}) == Advice('T1', '새 답')
+    assert b.calls == 2
 
 
 def test_backend_error_falls_back_and_backs_off():
@@ -122,7 +119,7 @@ def test_invalid_answer_is_dropped():
     assert a.advise('amr_1', opts('T1', 'T2'), {}) is None
 
 
-def test_does_not_block_with_threaded_backend():
+def threaded_slow(clock, timeout_s=3.0, reply='{"pick": "T2", "reason": "이유"}'):
     import threading
     gate, started = threading.Event(), threading.Event()
 
@@ -132,10 +129,40 @@ def test_does_not_block_with_threaded_backend():
             gate.wait(5)
             return super().complete(system, user, timeout_s)
 
-    a = LlmAdvisor(Slow(), threaded=True)
-    assert a.advise('amr_1', opts('T1', 'T2'), {}) is None   # 바로 돌아옴
+    a = LlmAdvisor(Slow(reply=reply), threaded=True, timeout_s=timeout_s,
+                   clock=lambda: clock['t'])
+    return a, gate, started
+
+
+def wait_until(cond, seconds=2.0):
+    import time
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if cond():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def test_waits_for_answer_then_uses_it():
+    clock = {'t': 0.0}
+    a, gate, started = threaded_slow(clock)
+    assert a.advise('amr_1', opts('T1', 'T2'), {}) is adv.WAIT       # 바로 돌아오고, 배정을 미룸
     assert started.wait(2)
-    assert a.advise('amr_1', opts('T1', 'T2', 'T3'), {}) is None   # 호출 중이면 다른 목록은 규칙으로
+    assert a.advise('amr_1', opts('T1', 'T2'), {}) is adv.WAIT       # 답이 올 때까지 계속
+    assert a.advise('amr_1', opts('T1', 'T2', 'T3'), {}) is None     # 다른 목록은 규칙으로
+    gate.set()
+    assert wait_until(lambda: a.advise('amr_1', opts('T1', 'T2'), {}) == Advice('T2', '이유'))
+
+
+def test_wait_ends_at_timeout_and_falls_back_to_rules():
+    clock = {'t': 0.0}
+    a, gate, started = threaded_slow(clock, timeout_s=3.0)
+    assert a.advise('amr_1', opts('T1', 'T2'), {}) is adv.WAIT
+    clock['t'] = 2.9
+    assert a.advise('amr_1', opts('T1', 'T2'), {}) is adv.WAIT
+    clock['t'] = 3.1
+    assert a.advise('amr_1', opts('T1', 'T2'), {}) is None           # 제한 시간 뒤엔 규칙 순위로
     gate.set()
 
 
@@ -279,3 +306,32 @@ def test_warmup_runs_backend_warmup_once_and_swallows_errors():
         threading.Event().wait(0.02)
     assert any('준비 실패' in e for e in events)
     LlmAdvisor(FakeBackend(), threaded=False).warmup()        # warmup이 없는 백엔드는 그냥 넘김
+
+
+def test_choose_waits_when_advisor_says_wait(world):
+    class Waiter:
+        def advise(self, *a):
+            return adv.WAIT
+
+    c = [task('T1', Priority.STAGE_EMPTY), task('T2', Priority.CHARGE)]
+    assert _choose(world, 'amr_1', c, PRM, Waiter()) == (None, 'WAIT')
+
+
+def test_assign_skips_robot_while_waiting_then_assigns(world):
+    class Late:
+        def __init__(self):
+            self.answer = adv.WAIT
+
+        def advise(self, *a):
+            return self.answer
+
+    late = Late()
+    world.tasks.update({'T1': task('T1', Priority.STAGE_EMPTY), 'T2': task('T2', Priority.CHARGE, created=1)})
+    avail = {'amr_1': 'IDLE'}
+    assert _assign(world, avail, 10, PRM, advisor=late) == []        # 기다리는 동안 아무것도 안 줌
+    late.answer = Advice('T2', '늦게 온 답')
+    out = _assign(world, avail, 11, PRM, advisor=late)
+    assert [(d.task_id, d.note) for d in out] == [('T2', 'LLM: 늦게 온 답')]
+    late.answer = None                                               # 제한 시간 뒤(답 없음)
+    out = _assign(world, avail, 12, PRM, advisor=late)
+    assert [(d.task_id, d.note) for d in out] == [('T1', '')]

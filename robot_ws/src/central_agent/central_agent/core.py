@@ -343,7 +343,9 @@ class AgentCore:
         self._log_tasks(now_ns, 'ROBOT_STATE')
         decisions = planner.decide(w, now_ns, self.params, self.advisor)
         while self._advisor_events:
-            out.events.append(self._advisor_events.popleft())
+            text = self._advisor_events.popleft()
+            out.events.append(text)
+            self.log.write('llm', now_ns, text=text)
         planner.apply(w, decisions, now_ns, self.params)
         plan: dict[str, dict] = {}
         for d in decisions:
@@ -359,6 +361,8 @@ class AgentCore:
                                       'place_table_generation': d.generation}
             if d.kind == D.ASSIGN and d.note:           # LLM이 고른 배정(E-19)은 이유와 함께 남김
                 out.events.append(f'배정 {d.task_id} {d.serial} {d.note}')
+                self.log.write('llm_assign', now_ns, task_id=d.task_id, serial=d.serial,
+                               note=d.note)
             if d.kind not in (D.ASSIGN, D.DISPATCH, D.SET_LOW_BATTERY):
                 what = d.task_id or d.pallet_id or d.part_class or d.zone_id
                 out.events.append(f'결정 {d.kind} {what} {d.serial} {d.value} {d.note}'.rstrip())

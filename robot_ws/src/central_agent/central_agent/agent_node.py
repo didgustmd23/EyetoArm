@@ -66,6 +66,15 @@ class CentralAgentNode(Node):
         config_dir = self.declare_parameter('config_dir', _default_config_dir()).value
         self._run_once = bool(self.declare_parameter('run_once', False).value)
         self.config: AgentConfig = load_config(config_dir)
+        # 시험용(시나리오 실행기 --llm): 설정 파일을 고치지 않고 LLM 조언을 켠다(E-19).
+        llm_backend = str(self.declare_parameter('llm_backend', '').value)
+        llm_model = str(self.declare_parameter('llm_model', '').value)
+        if llm_backend:
+            llm = dict(self.config.agent.get('llm') or {})
+            llm.update(enabled=True, backend=llm_backend)
+            if llm_model:
+                llm['model'] = llm_model
+            self.config.agent['llm'] = llm
         log_dir = self.declare_parameter('event_log_dir',
                                          str(self.config.agent['event_log_dir'])).value
         self.log = EventLog.to_dir(resolve_dir(log_dir)) if log_dir else EventLog()

@@ -14,6 +14,7 @@ import math
 from dataclasses import dataclass, field
 
 from central_agent import recovery, registry, tasks, zonelock
+from central_agent.advisor import WAIT
 from central_agent.config import AgentConfig
 from central_agent.model import (
     PART_CLASSES, AgentMode, Fill, Holder, Pallet, PalletState as P, Priority, SlotKind, SortPlan,
@@ -541,6 +542,8 @@ def _assign(world: World, avail: dict[str, str], now_ns: int, prm: Params,
                 cands.append(t)
         if cands:
             t, note = _choose(world, serial, cands, prm, advisor)
+            if t is None:                      # LLM 답을 기다리는 중(제한 시간 안): 이번 tick은 배정 안 함
+                continue
             out.append(Decision(D.ASSIGN, task_id=t.task_id, serial=serial, note=note))
             taken.add(t.task_id)
     # 「꽉 참」 운반이 남아 기다리면 충전을 멈춘다. 멈춘 뒤에는 LOW_BATTERY(회복 전)로 다음
@@ -558,12 +561,12 @@ def _assign(world: World, avail: dict[str, str], now_ns: int, prm: Params,
 
 
 def _choose(world: World, serial: str, cands: list[Task], prm: Params,
-            advisor) -> tuple[Task, str]:
+            advisor) -> tuple[Task | None, str]:
     """맡을 수 있는 후보(순위 순) 가운데 하나. 기본은 첫 번째(규칙 순위).
 
     LLM 조언자(E-19)는 후보가 둘 이상이고 첫 후보가 안전 작업(P0 복구·P1 교체·P2 긴급 충전)이
-    아닐 때만 부른다. 답이 없거나 후보에 없으면 규칙 순위를 쓴다. 조언자는 바로 돌아오므로
-    판단이 기다리지 않는다(없으면 None).
+    아닐 때만 부른다. 답이 없거나 후보에 없으면 규칙 순위를 쓴다. 조언자가 WAIT을 주면 이 로봇의 배정을
+    미룬다(조언자가 제한 시간 안에서만 WAIT을 준다). 판단 주기 자체는 막히지 않는다.
     """
     first = cands[0]
     if advisor is None or len(cands) < 2 or first.priority <= Priority.URGENT_CHARGE:
@@ -574,6 +577,8 @@ def _choose(world: World, serial: str, cands: list[Task], prm: Params,
         advice = advisor.advise(serial, options, context)
     except Exception:                       # noqa: BLE001 조언자 오류가 판단을 막지 않게
         advice = None
+    if advice is WAIT:                      # 답을 기다림: 안 미루면 첫 후보가 바로 나가 답이 쓸모없어짐
+        return None, 'WAIT'
     if advice is None:
         return first, ''
     chosen = next((t for t in cands if t.task_id == advice.task_id), None)

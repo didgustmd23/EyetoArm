@@ -3,8 +3,10 @@
 규칙이 만든 「지금 맡을 수 있는 작업 후보」가 둘 이상일 때만, 어느 것을 먼저 할지 LLM에 묻는다.
 - LLM은 후보 가운데 하나를 고르고 이유 한 문장을 낸다. 규칙이 답을 다시 검사해, 후보에 없거나
   형식이 틀리면 버린다(`parse_choice`).
-- 판단 흐름은 LLM을 기다리지 않는다. `advise`는 바로 돌아오고, 답이 아직 없으면 None(규칙 순위로 진행).
-  LLM 호출은 별도 스레드에서 한다. 답은 후보 목록이 바뀔 때만 다시 묻고, 기억해 둔다.
+- 후보가 갈리면 그 로봇의 배정은 답이 올 때까지 최대 `timeout_s`만 미룬다(`WAIT`). 안 미루면 규칙이
+  첫 후보를 바로 배정해 후보 목록이 바뀌므로, 늦게 온 답이 쓸모없어진다(시험에서 확인). 제한 시간이 지나면
+  규칙 순위로 진행한다(A 제안 4번). 판단 주기 자체는 막히지 않는다: LLM 호출은 별도 스레드에서 하고,
+  `advise`는 바로 돌아온다. 답은 후보 목록이 바뀔 때만 다시 묻고 기억해 둔다.
 - 안전에 관한 결정(꽉 찬 파레트 교체·교대 구역 잠금·복구·긴급 충전)은 이 모듈이 다루지 않는다.
   후보 앞쪽이 그런 작업이면 planner가 LLM을 부르지 않는다.
 - 기본은 꺼짐(`agent.yaml` `llm.enabled: false`). 켜도 오류·시간 초과는 규칙 순위로 돌아간다.
@@ -41,9 +43,19 @@ class Advice:
     reason: str
 
 
+class _Wait:
+    """답을 기다리는 중: 이 로봇의 이번 배정을 미룬다(제한 시간 안에서만)."""
+
+    def __repr__(self) -> str:
+        return 'WAIT'
+
+
+WAIT = _Wait()
+
+
 class Advisor(Protocol):
-    def advise(self, serial: str, options: list[dict], context: dict) -> Advice | None:
-        """바로 돌아온다. 답이 없으면 None(규칙 순위로)."""
+    def advise(self, serial: str, options: list[dict], context: dict) -> 'Advice | _Wait | None':
+        """바로 돌아온다. Advice면 그 답, WAIT면 배정을 미룸, None이면 규칙 순위로."""
 
 
 class Backend(Protocol):
@@ -168,6 +180,8 @@ class LlmAdvisor:
 
     - 같은 후보 목록(과 배터리 구간)이면 기억한 답을 쓴다. `recheck_s`가 지나면 다시 묻되, 새 답이
       올 때까지는 기억한 답을 계속 쓴다(planner가 후보에 있는지 다시 검사한다).
+    - 처음 보는 목록이면 묻고, 답이 올 때까지 최대 `timeout_s` 동안 WAIT(배정을 미룸). 그 뒤에도 답이
+      없으면 None(규칙 순위로 진행)이고 늦게 온 답은 기억만 한다.
     - 실패·시간 초과·검사 탈락은 None으로 기억해 `recheck_s` 동안 다시 부르지 않는다.
     - 한 번에 한 건만 호출한다. 호출 중에 다른 목록이 오면 그 목록은 규칙 순위로 지나간다.
     """
@@ -184,6 +198,7 @@ class LlmAdvisor:
         self._lock = threading.Lock()
         self._cache: dict[tuple, _Entry] = {}
         self._inflight: tuple | None = None
+        self._inflight_at = 0.0
 
     def warmup(self) -> None:
         """백엔드에 `warmup`이 있으면 스레드에서 한 번 부른다. 실패해도 조용히 넘어간다."""
@@ -205,19 +220,25 @@ class LlmAdvisor:
         return (serial, tuple(sorted(o['task_id'] for o in options)),
                 str(context.get('battery_band', '')))
 
-    def advise(self, serial: str, options: list[dict], context: dict) -> Advice | None:
+    def advise(self, serial: str, options: list[dict], context: dict) -> 'Advice | _Wait | None':
         key = self.key_of(serial, options, context)
         now = self._clock()
         with self._lock:
             entry = self._cache.get(key)
             fresh = entry is not None and now - entry.at < self.recheck_s
-            start = not fresh and self._inflight is None
-            if start:
-                self._inflight = key
-            answer = entry.advice if entry else None
-        if start:
-            self._launch(key, serial, options, context)
-        return answer
+            if fresh:
+                return entry.advice
+            if self._inflight == key:                        # 이 목록을 이미 묻는 중
+                return WAIT if now - self._inflight_at < self.timeout_s else None
+            if self._inflight is not None:                   # 다른 목록을 묻는 중: 이 목록은 규칙으로
+                return entry.advice if entry else None
+            self._inflight, self._inflight_at = key, now
+            stale = entry.advice if entry else None
+        self._launch(key, serial, options, context)
+        if not self._threaded:                               # 동기 호출(시험): 답이 이미 있음
+            with self._lock:
+                return self._cache[key].advice
+        return stale if stale is not None else WAIT          # 옛 답이 있으면 그것, 없으면 기다림
 
     def _launch(self, key: tuple, serial: str, options: list[dict], context: dict) -> None:
         if self._threaded:
