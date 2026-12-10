@@ -48,6 +48,7 @@
 | 0.2 (A 요청 E-19 회신) | 2026-12-10 | §9에 담당자 A 요청 E-19(중앙 에이전트 계획 판단에 LLM 넣기, 0.56)에 E 회신 추가(질문 1~4). 방향은 받고 12/10 통합은 규칙 판으로, LLM은 그 뒤에 붙임. 모델은 Ollama+Qwen 기본·Claude API 보조(E 제안), 호출은 후보가 바뀔 때만이 기본. 구현은 시작 전이고 모델·설정 이름·상태 필드는 미정 |
 | 0.2 (E-19 후보 빈도 측정) | 2026-12-10 | §9 E-19 질문 3에 후보 빈도 측정 결과 추가(시뮬레이션). A 기준선 속도(30 s에 1개)에서는 LLM을 부르게 되는 판단이 2시간 동안 0회, 분류가 2 s 이하일 때만 발생. 시연 장면의 선택지 ①②를 적고 E 제안은 ① |
 | 0.2 (EA-12) | 2026-12-10 | EA-12(LLM 조언 시연 장면 ① 동의 여부와 시연 조건, A 요청 12건) 추가. 후보 빈도 측정 결과(A 기준선에서 0회)를 근거로 가짜 분류 팔·가짜 이동 로봇의 시험용 시나리오 S10을 시연 장면으로 쓰는 데 대한 동의와 시연 PC·인터넷·발표 설명·일정 확인 |
+| 0.2 (EA-13·EB-03) | 2026-12-10 | EA-13(A 요청 13건)·EB-03(B 요청 3건) 추가: 12/10 E가 이 PC에서 통합 실행 파일로 돌린 첫 운반이 이동 로봇 `NODE_UNREACHABLE`로 실패(E 결함 EF-01). 재현 방법·근거 로그 경로 포함 |
 
 **표기:** 계획 §3 규칙 2에 따라 글자 A~E는 사람(담당자)을 가리킵니다. 「C 실행 관리자」·「`get_run`」처럼 1~3주차 부품 이름에 붙은 글자는 이름의 일부이며, 4~5주차에 그 부품을 고치는 쪽은 그 기능의 담당자입니다(예: C 실행 관리자 → 로봇 실행 기능 → 담당자 A). 요청 ID는 `E` + 받는 담당자 글자 + 번호입니다.
 
@@ -78,7 +79,7 @@
 
 **우선 회신 요청 (12/2까지, 계획 §8 「계약 미결은 12/2까지」):** EA-01, EA-02, EA-03, EA-06, EC-01, EC-02, ED-01, EX-01, EX-02. 나머지는 12/3~12/6 기능 단독 구현 중에 정해도 됩니다.
 
-## 3. 담당자 A(로봇 실행)에게 요청 (12건)
+## 3. 담당자 A(로봇 실행)에게 요청 (13건)
 
 ### EA-01 `get_run` 조회에 잠금·복구 필드 추가
 
@@ -505,7 +506,30 @@
 - **미회신 영향:** E는 ①로 S10을 시연용으로 준비하고, LLM은 기본 꺼짐으로 둡니다. 시연에서 LLM을 켤지는 A 회신 뒤에 정합니다.
 - **근거:** [E 중앙 에이전트 상세설계](E담당_중앙에이전트_상세설계.md) §6.4, A 요청 E-19, `robot_ws/src/central_agent/central_agent/tools/scenarios.py`(`S10`·`LLM_SCENES`), `tools/run_scenarios.py`(`--llm`), 협업 요청 §9 E-19 3번(측정 표).
 
-## 4. 담당자 B(인식·주행)에게 요청 (2건)
+### EA-13 통합 실행에서 첫 운반이 `NODE_UNREACHABLE`로 실패 (이동 로봇 연결부, 2026-12-10)
+
+- **배경:** E가 12/10에 이 PC에서 통합 실행 파일을 돌려 분류 → 상자 참 → 교체 → 지시까지 진짜로 확인했습니다. E는 order `T1#1`을 정상으로 냈고 연결부가 받았으나(`state` `nodeStates CELL_1`·`SHIP_2`, `pick`·`drop` `WAITING`), 이동 로봇이 `CELL_1` 앞에서 `NODE_UNREACHABLE`로 실패했습니다. E는 실패를 `BLOCKED`(사용자 대기)로 처리했을 뿐 E 쪽 결함은 아닌 것으로 봅니다.
+- **재현 방법(E가 이 PC 한 대에서 한 순서, 2026-12-10 12:30, `e/central-agent` `7e1d753` = `origin/main` `cfb667a` 병합):**
+  1. `source /opt/ros/jazzy/setup.bash && source robot_ws/install/setup.bash && ros2 launch scripts/integration_stack.launch.py`(헤드리스, 브로커 `localhost:1883` 기존, A 인식은 `.venv-a`).
+  2. Nav2 활성화(`Managed nodes are active`) 뒤 `ros2 run central_agent agent_cmd START`, `ros2 service call /c_sort_goal_receiver/start_run std_srvs/srv/Trigger`(`RUN_STARTED`).
+  3. 첫 교체를 빨리 보려고 `agent_cmd SET_MAX_COUNT BOLT_A 3`, `SET_MAX_COUNT BOLT_B 3`(시험용).
+  4. BOLT_B가 3/3이 되면 E가 `T1 MOVE_PALLET P1 CELL_1→SHIP_2`(order `T1#1`)를 냄. 이동 로봇이 길 그래프로 `CELL_1` 앞까지 가서 정밀 도착·방향 맞춤(spin 5.7°)까지 하고, 그 뒤 E가 `T1` `RUNNING`→`FAILED`(`NODE_UNREACHABLE`)를 받음(시뮬 148 s, 지시 65 s에서 83 s 뒤). 이어서 `T2`(`CELL_2`)도 시뮬 153 s에 같은 코드로 실패.
+- **확인할 내용:**
+  1. `T1#1`이 `NODE_UNREACHABLE`로 끝난 연결부 쪽 이유. 「정밀 도착」·spin 뒤에 무엇이 실패 조건이 됐는지.
+  2. `T2#1`의 오류 글 「출발 위치 모름, AMCL이 CELL_1 직선 줄 위라 움직이지 않음(돌 수 없는 줄, 사람 확인)」: `T1` 실패 뒤 로봇이 `CELL_1` 줄 위에 서 있어 다음 order(`CELL_2`)를 못 낸다는 뜻으로 보이는데 맞는지. 맞다면 첫 실패 뒤 `RETRY`가 가능한 자리인지, 아니면 사람이 로봇을 옮겨야 하는지.
+  3. 이 설정에서 한 번 운반(`pick`·`drop`)이 끝까지 되는 값(도킹 자리·정밀 도착 허용 오차 등)이 따로 있는지, 시뮬 속도(rtf 0.13~0.15)가 느린 PC라 시간 제한에 걸린 것인지.
+- **근거(로그, 모두 이 PC):**
+  - E 사건 기록: `logs/integration_20261210_123013/agent_events/central_agent-20261210-123017.jsonl`(`"task_id":"T1"`·`"T2"` 줄, `NODE_UNREACHABLE`).
+  - 통합 실행 전체 로그: `logs/integration_20261210_123013/integration_stack.log`(`vda_connector-23` 줄, 「그래프 길 CELL_1」「정밀 도착 BT」「spin 각」 다음에 실패).
+  - VDA `state`(12:3x에 받은 값): `vda5050/v3/eyetoarm/amr_1/state` `errors` = `NODE_UNREACHABLE`·`CRITICAL`, 설명 「주행 실패: 출발 위치 모름, AMCL (0.21, -2.89)이 CELL_1 직선 줄 위라 움직이지 않음(돌 수 없는 줄, 사람 확인)」, 참조 `nodeId CELL_2`(이건 `T2#1`의 오류이고 `T1#1`의 오류 글은 못 받음).
+  - `logs/`는 Git에 안 올라가니 필요하면 E에게 알려 주세요(복사해 드립니다).
+- **제안 기한:** 12/10 통합(같이 돌리는 자리) 전. 안 되면 통합 자리에서 같이 재현.
+- **미회신 영향:** E는 한 번 운반(`pick`·`drop`)과 도중 `STOP`, 복구 `RETRY`를 달성으로 표시하지 못합니다.
+- **근거:** E 결함 목록 EF-01([E 통합시험 결과](E담당_통합시험_결과.md) §2), 쌍 요청 EB-03(B).
+- **영향 담당:** A(이동 로봇 연결부), B(주행·도킹), E(결과 확인).
+- **결정 시점:** 12/10 통합.
+
+## 4. 담당자 B(인식·주행)에게 요청 (3건)
 
 ### EB-01 놓을 상자 표에 맞춘 색 상자 관측
 
@@ -533,6 +557,29 @@
 - **제안 기한:** 12/10 통합 시작 전.
 - **미회신 영향:** E는 표를 내는 것까지만 하고, 관측기를 같이 띄우는 일은 B 명령을 받은 뒤 통합 실행 순서에 넣습니다.
 - **근거:** A 요청 E-12, `scripts/b_color_bin_observer.py`, [E 통합 실행 명령](E담당_통합_실행_명령.md) §4.
+
+### EB-03 통합 실행에서 이동 로봇이 `CELL_1`에서 막혀 첫 운반이 실패 (주행·도킹, 2026-12-10)
+
+- **배경:** EA-13과 같은 건을 B(주행·도킹)에게도 올립니다. 이동 로봇이 길 그래프로 `CELL_1` 앞까지 가서 정밀 도착 BT(`b_nav_to_pose_precise.xml`)와 방향 맞춤까지 한 뒤 `NODE_UNREACHABLE`로 실패했습니다. 연결부(A)의 판정인지 주행·Nav2(B) 쪽인지 E는 가를 수 없습니다.
+- **재현 방법(E가 이 PC 한 대에서 한 순서, 2026-12-10 12:30, `e/central-agent` `7e1d753` = `origin/main` `cfb667a` 병합):**
+  1. `source /opt/ros/jazzy/setup.bash && source robot_ws/install/setup.bash && ros2 launch scripts/integration_stack.launch.py`(헤드리스, 브로커 `localhost:1883` 기존, A 인식은 `.venv-a`).
+  2. Nav2 활성화(`Managed nodes are active`) 뒤 `ros2 run central_agent agent_cmd START`, `ros2 service call /c_sort_goal_receiver/start_run std_srvs/srv/Trigger`(`RUN_STARTED`).
+  3. 첫 교체를 빨리 보려고 `agent_cmd SET_MAX_COUNT BOLT_A 3`, `SET_MAX_COUNT BOLT_B 3`(시험용).
+  4. BOLT_B가 3/3이 되면 E가 `T1 MOVE_PALLET P1 CELL_1→SHIP_2`(order `T1#1`)를 냄. 이동 로봇이 길 그래프로 `CELL_1` 앞까지 가서 정밀 도착·방향 맞춤(spin 5.7°)까지 하고, 그 뒤 E가 `T1` `RUNNING`→`FAILED`(`NODE_UNREACHABLE`)를 받음(시뮬 148 s, 지시 65 s에서 83 s 뒤). 이어서 `T2`(`CELL_2`)도 시뮬 153 s에 같은 코드로 실패.
+- **확인할 내용:**
+  1. `CELL_1` 도킹 지점 위치·방향이 창고 판 도킹 목록(`candidate_docks.yaml`)과 맞는지, 로봇이 선 AMCL 위치 `(0.21, -2.89)`와 비교.
+  2. 정밀 도착 뒤 도킹 서버(`docking_server`, `pallet_dock`)가 시작됐는지, 시작 전에 막혔는지. 로그: `logs/integration_20261210_123013/integration_stack.log`의 `amr_nav2`·`docking_server` 줄.
+  3. 위치 모름 처리: 「그래프 위치 모름: AMCL (-2.98, 1.00) → 가까운 통로 node AISLE_L_F」로 시작한 로봇이 `CELL_1` 직선 줄 위에서 「돌 수 없는 줄」이 되는 조건.
+- **근거(로그, 모두 이 PC):**
+  - E 사건 기록: `logs/integration_20261210_123013/agent_events/central_agent-20261210-123017.jsonl`(`"task_id":"T1"`·`"T2"` 줄, `NODE_UNREACHABLE`).
+  - 통합 실행 전체 로그: `logs/integration_20261210_123013/integration_stack.log`(`vda_connector-23` 줄, 「그래프 길 CELL_1」「정밀 도착 BT」「spin 각」 다음에 실패).
+  - VDA `state`(12:3x에 받은 값): `vda5050/v3/eyetoarm/amr_1/state` `errors` = `NODE_UNREACHABLE`·`CRITICAL`, 설명 「주행 실패: 출발 위치 모름, AMCL (0.21, -2.89)이 CELL_1 직선 줄 위라 움직이지 않음(돌 수 없는 줄, 사람 확인)」, 참조 `nodeId CELL_2`(이건 `T2#1`의 오류이고 `T1#1`의 오류 글은 못 받음).
+  - `logs/`는 Git에 안 올라가니 필요하면 E에게 알려 주세요(복사해 드립니다).
+- **제안 기한:** 12/10 통합(같이 돌리는 자리) 전. 안 되면 통합 자리에서 같이 재현.
+- **미회신 영향:** E는 한 번 운반과 `STOP`·복구 `RETRY`를 달성으로 표시하지 못합니다.
+- **근거:** E 결함 목록 EF-01, 쌍 요청 EA-13(A).
+- **영향 담당:** B(주행·도킹), A(이동 로봇 연결부), E.
+- **결정 시점:** 12/10 통합.
 
 ## 5. 담당자 C(통신·화면)에게 요청 (8건)
 
