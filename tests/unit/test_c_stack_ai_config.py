@@ -1,8 +1,9 @@
-"""scripts/c_stack.launch.py 단위시험: ai_config 옵션(기본 S1-08, 상대·절대 경로, 없는 파일 거부, A 명령 전달)을 확인한다.
+"""scripts/c_stack.launch.py 단위시험: ai_config 옵션(기본 S1-08 90° 돌린 추론, 상대·절대 경로, 없는 파일 거부, A 명령 전달)을 확인한다.
 
 ROS launch 패키지가 없는 환경에서는 건너뛴다(실제 동작은 작업 사본 격리 실행으로 확인).
 """
 import importlib.util
+import json
 import sys
 from pathlib import Path
 
@@ -17,7 +18,7 @@ except ImportError:
     pytest.skip("ROS launch 패키지가 온전하지 않음", allow_module_level=True)
 
 _ROOT = Path(__file__).resolve().parents[2]
-_S1_08 = _ROOT / "config" / "vision" / "ai_s1_08_axis_m2_viewbias.json"
+_S1_08 = _ROOT / "config" / "vision" / "ai_s1_08_axis_m2_viewbias_rot90.json"
 _S1_09_REL = "config/vision/ai_s1_09_axis_m2_viewbias.json"
 
 
@@ -57,13 +58,16 @@ def _a_command(mod, ctx):
 
 
 def test_ai_config_default_is_s1_08():
-    """ai_config 인자가 있고 기본값이 운영 모델 S1-08 설정 파일이다."""
+    """ai_config 인자가 있고 기본값이 운영 모델 S1-08의 90° 돌린 추론(매 사진) 설정 파일이다."""
     mod = _module()
     args = {e.name: e for e in _entities(mod) if isinstance(e, DeclareLaunchArgument)}
 
     assert "ai_config" in args
     assert [t.text for t in args["ai_config"].default_value] == [str(_S1_08)]
     assert mod.AI_CONFIG == _S1_08 and _S1_08.is_file()
+
+    rot = json.loads(_S1_08.read_text(encoding="utf-8"))["rotate90_pass"]
+    assert rot["every_n"] == 1   # 두 장에 한 장 설정은 돌린 쪽 볼트가 확정되지 않아 기본으로 쓰지 않는다(#694)
 
 
 def test_ai_config_check_comes_before_any_process():
