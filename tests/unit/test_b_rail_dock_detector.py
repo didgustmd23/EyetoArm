@@ -1,4 +1,4 @@
-"""B 레일 내려놓기 인식기(`scripts/b_rail_dock_detector.py`) — ROS·Gazebo 없이 강의실 월드 단면 레이캐스트로."""
+"""B 레일 내려놓기 인식기(`scripts/b_rail_dock_detector.py`) — ROS·Gazebo 없이 창고 월드 단면 레이캐스트로."""
 import importlib.util
 import math
 import unittest
@@ -48,15 +48,14 @@ class LoadStateTest(unittest.TestCase):
             self.assertIsNone(rd.read_attached(bad), bad)
 
 
-class ClassroomScanTest(unittest.TestCase):
-    """강의실 월드를 라이다 평면 0.04 m로 자른 선분에 광선을 쏜 합성 스캔(A 라이다 181개·σ 5 mm)."""
+class WarehouseScanTest(unittest.TestCase):
+    """창고 월드를 라이다 평면 0.04 m로 자른 선분에 광선을 쏜 합성 스캔(A 라이다 181개·σ 5 mm)."""
 
     @classmethod
     def setUpClass(cls):
-        world = _ROOT / "simulation" / "worlds" / "sort_classroom.sdf"
-        layout = _ROOT / "config" / "logistics" / "layout.yaml"
+        world, layout = rd.WORLD, rd.LAYOUT
         if not world.exists() or not layout.exists():
-            raise unittest.SkipTest("강의실 월드 또는 layout 없음")
+            raise unittest.SkipTest("창고 월드 또는 후보 배치 없음")
         cls.segs = rd.world_segments(world, bounds=(-1.5, -6.0, 2.0, 6.0))
         cls.seats = rd.load_seats(layout)
 
@@ -78,7 +77,7 @@ class ClassroomScanTest(unittest.TestCase):
         for name in ("CELL_1", "CELL_2"):
             e = self.sweep(self.seats[name], self.segs)
             self.assertLess(e[:, 1].max(), 6.0, name)          # 옆 mm (합성 최대 약 3 mm)
-            self.assertLess(e[:, 2].max(), 0.6, name)          # 방향 ° (합성 최대 약 0.3°)
+            self.assertLess(e[:, 2].max(), 1.0, name)          # 방향 ° (창고 월드 합성 최대 0.85°: CELL_2 준비 자세 옆 0.15·5°·AMCL 3°)
             self.assertLess(e[:, 0].max(), 50.0, name)         # 앞뒤는 AMCL 몫(30 mm + 방향 3° 몫)이 남음
 
     def test_neighbour_pallet_and_range_quantisation(self):
