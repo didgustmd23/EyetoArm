@@ -9,6 +9,7 @@ import itertools
 import math
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -106,6 +107,7 @@ class BaseBehindRearLegsTest(unittest.TestCase):
         base = sum(not has_true_pallet(p, scene(None)) for p in POSES)
         self.assertLessEqual(sum(not has_true_pallet(p, segs) for p in POSES), base)
 
+    @mock.patch.object(pd, "GATE_LAT_M", 1.0)   # 추적만 봄: 옆 0.2 m 출발은 B-23 시작 검사가 막는 자세
     def test_entry_tracks_every_scan_with_base(self):
         """준비 자세에서 옆 0.2 m·3°로 시작해 가운데까지 들어가는 동안 모든 스캔에서 같은 파레트를 냄(B-16 904 시나리오)."""
         segs = scene(0.01)
@@ -208,15 +210,24 @@ class DockStartGateTest(unittest.TestCase):
         self.assertIsNotNone(tr.update(pts, robot, 0.1, angle_inc=ainc))
         turned = (PALLET[0] - 0.45, 0.12, math.radians(-20))  # 들어가며 안쪽으로 크게 돈 자세
         pts, ainc = self.scan(turned, segs)
-        self.assertIsNotNone(tr.update(pts, turned, 0.2, angle_inc=ainc))
+        self.assertIsNotNone(tr.update(pts, turned, 0.2, moving=True, angle_inc=ainc))
 
-    def test_no_check_without_request_or_under_pallet(self):
-        """도킹 요청 없이(지금 시험·selftest 방식) 또는 파레트 밑 재시도 요청이면 검사하지 않음."""
+    def test_checks_before_request_while_still(self):
+        """요청 전이라도 파레트 밖에 멈춰 있으면 검사함. 요청 전 출력을 도킹 서버가 external_detection_timeout(1.0 s) 안이면
+        첫 인식으로 써서, 준비 자세에 먼저 선 뒤 요청하면 검사가 우회됐음(Gazebo 12/11, 막을 10개 중 4개)."""
         segs = scene(None)
-        robot = self.staging(0.19, 12)
         tr = pd.Tracker()
-        pts, ainc = self.scan(robot, segs)
-        self.assertIsNotNone(tr.update(pts, robot, 0.0, angle_inc=ainc))
+        bad = self.staging(0.19, 12)
+        pts, ainc = self.scan(bad, segs)
+        self.assertIsNone(tr.update(pts, bad, 0.0, angle_inc=ainc))
+        self.assertIsNotNone(tr.est)                  # 추정은 들고 있음(내지만 않음)
+        good = self.staging(0.05, 0)
+        pts, ainc = self.scan(good, segs)
+        self.assertIsNotNone(tr.update(pts, good, 0.1, angle_inc=ainc))
+
+    def test_no_check_under_pallet(self):
+        """파레트 밑 재시도 요청이면 검사하지 않음."""
+        tr = pd.Tracker()
         tr.est, tr.seen_t = PALLET, 0.0
         tr.new_dock_request((PALLET[0] - 0.05, 0.0, 0.0), 0.1)
         self.assertFalse(tr.gate_pending)
