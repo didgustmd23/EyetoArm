@@ -18,6 +18,9 @@ start_world:=true면 /clock도 잇는다(이미 떠 있는 월드에서는 그 l
 브리지를 잇는다. pallet_plugins_in_sdf:=true면 생성 SDF에 DetachableJoint 플러그인을 넣는다(불러올 때 바로 붙는지는
 Gazebo 확인 대상 — 결과는 로봇 실행 상세설계 §4.3). false면 도킹 뒤 scripts/amr_sdf.py attach_system_request로
 실행 중에 붙인다.
+
+관절 상태 발행 상한(A/B 시험용, 기본 꺼짐): amr_joint_state_rate_hz:=50 처럼 주면 생성 SDF의 JointStatePublisher에만
+<update_rate>를 넣는다. 기본 0은 상한 없음(매 물리 단계 발행)이라 예전과 같은 SDF를 만든다.
     # 파레트 시험 월드
     ros2 launch scripts/amr_spawn.launch.py world:=simulation/worlds/amr_pallet_test.sdf world_name:=amr_pallet_test \
         pallets:=pallet_bolt_a,pallet_bolt_b,pallet_nut
@@ -44,7 +47,10 @@ def robot(context):
     world_name = LaunchConfiguration("world_name").perform(context)
     pallets = [p.strip() for p in LaunchConfiguration("pallets").perform(context).split(",") if p.strip()]
     in_sdf = LaunchConfiguration("pallet_plugins_in_sdf").perform(context).lower() in ("1", "true", "yes")
-    sdf_path = amr_sdf.make_robot_sdf(ns, pallets=pallets if in_sdf else ())
+    js_hz = amr_sdf.check_joint_state_rate_hz(LaunchConfiguration("amr_joint_state_rate_hz").perform(context))
+    # 0(기본)이면 예전과 같은 호출(d_map_odom_grid.py의 make_robot_sdf 바꿔 끼우기와도 맞음)
+    extra = {"joint_state_rate_hz": js_hz} if js_hz > 0 else {}
+    sdf_path = amr_sdf.make_robot_sdf(ns, pallets=pallets if in_sdf else (), **extra)
     bridge_path = amr_sdf.write_bridge_yaml(ns, pallets)
     remap_tf = [("/tf", "tf"), ("/tf_static", "tf_static")]
     nodes = [
@@ -77,6 +83,9 @@ def generate_launch_description():
         DeclareLaunchArgument("pallets", default_value="", description="파레트 모델 이름들(쉼표), 붙이기 토픽 브리지"),
         DeclareLaunchArgument("pallet_plugins_in_sdf", default_value="false",
                               description="true면 DetachableJoint를 생성 SDF에 넣음"),
+        DeclareLaunchArgument("amr_joint_state_rate_hz", default_value="0",
+                              description="이동 로봇 joint_states 발행 상한(Hz, 시뮬 시간). 0이면 상한 없음(매 물리 단계, "
+                                          "기존 동작). 후보 50. odom·TF·LiDAR·IMU는 그대로"),
         AppendEnvironmentVariable("GZ_SIM_RESOURCE_PATH", str(SIM / "models")),
         SetEnvironmentVariable("ROS_AUTOMATIC_DISCOVERY_RANGE", "SUBNET"),
         ExecuteProcess(cmd=["gz", "sim", "-s", "-r", LaunchConfiguration("world")], output="screen",

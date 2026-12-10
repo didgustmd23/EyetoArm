@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <!-- A 상세설계 §6.1. xyz/rpy는 호출자가 정하며, 센서는 링크 +X를 본다. -->
 <robot xmlns:xacro="http://wiki.ros.org/xacro">
-  <xacro:macro name="link_camera" params="parent xyz rpy">
+  <xacro:macro name="link_camera" params="parent xyz rpy update_rate:=40">
     <link name="link_cam_link">
       <!-- 매립 시험: 외부 본체·장착대 없이 팔 표면에 얇은 렌즈면만 표시한다.
            광학 중심은 링크 원점이며, +X 방향·센서 설정은 이전과 같다. -->
@@ -27,7 +27,7 @@
     <gazebo reference="link_cam_link">
       <sensor name="link_cam" type="camera">
         <always_on>1</always_on>
-        <update_rate>40</update_rate>
+        <update_rate>${update_rate}</update_rate>
         <topic>link_cam/image</topic>
         <gz_frame_id>link_cam_optical_frame</gz_frame_id>
         <camera>

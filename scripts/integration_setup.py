@@ -6,6 +6,8 @@ E 설정·A 이동 로봇 설정)은 고치지 않는다.
 
 - 월드 사본: D 창고 월드에 들어 있는 이동 로봇 include(이름 amr1)를 뺀다. 로봇은 launch가 이름공간 토픽을
   붙여 따로 생성하므로(amr_spawn.launch.py), 월드에 같은 이름이 있으면 생성이 실패한다.
+  카메라 주기를 기본(40 Hz)과 다르게 주면 전경 카메라 모델(overview_camera) 사본의 주기를 바꾸고 월드 사본의
+  include가 그 사본을 가리키게 한다(팔 카메라 둘은 xacro 인자로 같은 값을 받음). 기본값이면 월드 글은 그대로다.
 - 이동 로봇 노드 설정 사본: 창고 판 amr_nodes_warehouse.yaml에 통합 실행 값(MQTT 포트, 도킹 방식, 파레트 이름,
   구역 잠금, 길 그래프 layout 절대 경로)만 덮어쓴다.
 - Nav2 설정 사본: B 설정에 전역 keepout 필터, 장애물 스캔 토픽(다리 지우기 필터 출력), AMCL 프로필을 덮어쓴다.
@@ -80,13 +82,73 @@ def add_start_parts(world_text: str, parts: list[str]) -> str:
     return world_text[:end] + block + world_text[end:]
 
 
-def write_world_copy(world: Path, out: Path, *, strip: str | None = None, parts_from: Path | None = None) -> Path:
-    """월드 사본을 out에 쓰고 경로를 돌려준다(strip: 뺄 include 이름, parts_from: 시작 부품을 가져올 월드)."""
+# 카메라 주기: 모든 카메라를 같은 주기로 맞춘다(주기가 섞이면 렌더 작업이 오히려 는다, 부하 분석 보고서 5.2절).
+# 고를 수 있는 값은 측정한 것만: 40(기본, 이전 값)·20. 둘 다 1 ms로 나누어떨어지고 라이다 10 Hz(100 ms) 격자에 겹친다.
+CAMERA_RATES_HZ = (40, 20)
+DEFAULT_CAMERA_RATE_HZ = 40
+OVERVIEW_MODEL = "overview_camera"
+_OVERVIEW_URI_RE = re.compile(r"<uri>\s*model://" + OVERVIEW_MODEL + r"\s*</uri>")
+_UPDATE_RATE_RE = re.compile(r"<update_rate>\s*[^<]*?\s*</update_rate>")
+
+
+def camera_rate(value: str) -> int:
+    """launch 인자 camera_rate_hz 글을 정수 Hz로. 고를 수 있는 값(CAMERA_RATES_HZ)이 아니면 ValueError."""
+    try:
+        rate = float(value)
+    except ValueError:
+        rate = None
+    if rate is None or not rate.is_integer() or int(rate) not in CAMERA_RATES_HZ:
+        raise ValueError(f"camera_rate_hz는 {', '.join(map(str, CAMERA_RATES_HZ))} 중 하나여야 합니다: 받은 값 {value!r}")
+    return int(rate)
+
+
+def joint_state_rate(value: str) -> str:
+    """launch 인자 amr_joint_state_rate_hz 글을 검사해 그대로 돌려준다(0 = 매 걸음 발행, 이전 동작). 음수·숫자 아님은 ValueError."""
+    try:
+        rate = float(value)
+    except ValueError:
+        rate = None
+    if rate is None or not rate >= 0 or rate == float("inf"):
+        raise ValueError(f"amr_joint_state_rate_hz는 0 이상의 수여야 합니다(0 = 매 걸음): 받은 값 {value!r}")
+    return value
+
+
+def overview_camera_copy(model_dir: Path, out_dir: Path, rate_hz: int) -> Path:
+    """전경 카메라 모델 폴더를 out_dir에 복사하면서 센서 주기만 rate_hz로 바꾸고 out_dir를 돌려준다.
+
+    model.sdf에 update_rate가 정확히 하나가 아니면 ValueError(센서가 늘거나 빠졌는데 조용히 넘어가지 않게).
+    """
+    text = (model_dir / "model.sdf").read_text(encoding="utf-8")
+    if len(_UPDATE_RATE_RE.findall(text)) != 1:
+        raise ValueError(f"{model_dir / 'model.sdf'}에서 update_rate를 정확히 하나 찾아야 합니다")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "model.config").write_text((model_dir / "model.config").read_text(encoding="utf-8"), encoding="utf-8")
+    (out_dir / "model.sdf").write_text(_UPDATE_RATE_RE.sub(f"<update_rate>{rate_hz}</update_rate>", text),
+                                       encoding="utf-8")
+    return out_dir
+
+
+def point_overview_camera(world_text: str, model_dir: Path) -> str:
+    """월드 글의 전경 카메라 include(model://overview_camera)를 model_dir(절대 경로) 사본으로 바꾼 글을 돌려준다.
+
+    정확히 하나가 아니면 ValueError(전경 카메라만 기본 주기로 남아 격자가 섞이는 것을 막음).
+    """
+    if len(_OVERVIEW_URI_RE.findall(world_text)) != 1:
+        raise ValueError(f"월드에서 model://{OVERVIEW_MODEL} include를 정확히 하나 찾아야 합니다")
+    return _OVERVIEW_URI_RE.sub(f"<uri>{model_dir.resolve()}</uri>", world_text, count=1)
+
+
+def write_world_copy(world: Path, out: Path, *, strip: str | None = None, parts_from: Path | None = None,
+                     overview_model: Path | None = None) -> Path:
+    """월드 사본을 out에 쓰고 경로를 돌려준다(strip: 뺄 include 이름, parts_from: 시작 부품을 가져올 월드,
+    overview_model: 전경 카메라 include가 가리킬 모델 사본 폴더. None이면 그대로)."""
     text = world.read_text(encoding="utf-8")
     if strip:
         text = strip_world_model(text, strip)
     if parts_from is not None:
         text = add_start_parts(text, start_parts(parts_from.read_text(encoding="utf-8")))
+    if overview_model is not None:
+        text = point_overview_camera(text, overview_model)
 
     out.write_text(text, encoding="utf-8")
     return out

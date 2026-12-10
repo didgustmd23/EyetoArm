@@ -13,7 +13,9 @@ amr_ws_ref `amr_bringup/launch/robot_sdf.py`와 같은 방식이다(읽고 다�
 - `attach_system_request`: 실행 중에 `/world/<월드>/entity/system/add` 서비스로 로봇 모델에 붙인다.
   붙이는 그 순간 관절이 생기므로 도킹한 파레트에만 쓴다. 같은 파레트를 다시 붙일 때는 attach 토픽을 쓴다.
 """
+import math
 import os
+import re
 import tempfile
 from pathlib import Path
 
@@ -25,6 +27,8 @@ SENSOR_FRAMES = (("lidar_link", 0.19, 0.0, 0.06), ("imu_link", 0.0, 0.0, 0.03))
 PALLET_PARENT_LINK = "lift_link"
 PALLET_CHILD_LINK = "link"            # scripts/pallet_sdf.py가 만드는 파레트 링크 이름
 PALLET_TOPICS = ("attach", "detach", "state")
+# 관절 상태 발행 플러그인 블록(주기 상한을 이 블록 안에만 넣는다)
+JSP_PLUGIN = re.compile(r'<plugin[^>]*name="gz::sim::systems::JointStatePublisher"[^>]*>.*?</plugin>', re.S)
 
 
 def pallet_topic(namespace: str, pallet: str, kind: str) -> str:
@@ -76,15 +80,43 @@ def model_entity_id(gz_model_output: str) -> int:
     return int(m.group(1))
 
 
-def namespaced_sdf_text(namespace: str, base_sdf: Path = MODEL, pallets=()) -> str:
+def check_joint_state_rate_hz(value) -> float:
+    """관절 상태 발행 주기 상한(Hz) 검사. 0이면 상한 없음(매 물리 단계 발행, 기존 동작). 음수·NaN·무한대는 거절."""
+    try:
+        hz = float(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"joint_state_rate_hz는 숫자여야 함: {value!r}") from None
+    if not math.isfinite(hz) or hz < 0:
+        raise ValueError(f"joint_state_rate_hz는 0 이상 유한한 수여야 함(0 = 상한 없음): {value!r}")
+    return hz
+
+
+def cap_joint_state_rate(text: str, hz) -> str:
+    """JointStatePublisher 플러그인에만 `<update_rate>`를 넣는다(Gazebo가 시뮬 시간 기준으로 발행을 거름).
+    0이면 글을 그대로 돌려준다. odom·TF·LiDAR·IMU·물리 단계는 건드리지 않는다."""
+    hz = check_joint_state_rate_hz(hz)
+    if hz == 0:
+        return text
+    blocks = JSP_PLUGIN.findall(text)
+    if len(blocks) != 1:
+        raise ValueError(f"model SDF must have exactly one JointStatePublisher plugin, found {len(blocks)}")
+    if "<update_rate>" in blocks[0]:
+        raise ValueError("JointStatePublisher plugin already has <update_rate>")
+    return JSP_PLUGIN.sub(lambda m: m.group(0).replace(
+        "</plugin>", f"  <update_rate>{hz:g}</update_rate>\n    </plugin>"), text)
+
+
+def namespaced_sdf_text(namespace: str, base_sdf: Path = MODEL, pallets=(), joint_state_rate_hz=0.0) -> str:
     """모델 SDF 글을 읽어 Gazebo 토픽에 이름공간 접두어를 붙인 글을 돌려준다. 빈 이름공간이면 토픽은 그대로.
-    pallets(파레트 모델 이름들)가 있으면 파레트마다 DetachableJoint 플러그인을 모델 끝에 넣는다."""
+    pallets(파레트 모델 이름들)가 있으면 파레트마다 DetachableJoint 플러그인을 모델 끝에 넣는다.
+    joint_state_rate_hz > 0이면 관절 상태 발행 주기에 상한을 둔다(기본 0 = 상한 없음, 기존 글과 같음)."""
     text = base_sdf.read_text(encoding="utf-8")
     if namespace:
         p = namespace.strip("/") + "/"
         for tag in ("topic", "odom_topic", "tf_topic"):
             for name in TOPICS:
                 text = text.replace(f"<{tag}>{name}</{tag}>", f"<{tag}>{p}{name}</{tag}>")
+    text = cap_joint_state_rate(text, joint_state_rate_hz)
     if pallets:
         if text.count("</model>") != 1:
             raise ValueError("model SDF must have exactly one </model>")
@@ -92,11 +124,12 @@ def namespaced_sdf_text(namespace: str, base_sdf: Path = MODEL, pallets=()) -> s
     return text
 
 
-def make_robot_sdf(namespace: str, base_sdf: Path = MODEL, pallets=()) -> str:
+def make_robot_sdf(namespace: str, base_sdf: Path = MODEL, pallets=(), joint_state_rate_hz=0.0) -> str:
     """이름공간을 붙인 SDF를 임시 파일로 쓰고 그 경로를 돌려준다(ros_gz_sim create -file 용)."""
+    text = namespaced_sdf_text(namespace, base_sdf, pallets, joint_state_rate_hz)   # 잘못된 값이면 파일을 만들기 전에 거절
     fd, path = tempfile.mkstemp(prefix=f"amr_{namespace.strip('/') or 'robot'}_", suffix=".sdf")
     with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(namespaced_sdf_text(namespace, base_sdf, pallets))
+        f.write(text)
     return path
 
 

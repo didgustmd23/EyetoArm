@@ -7,6 +7,7 @@
     ros2 launch scripts/integration_stack.launch.py gui:=true       # Gazebo 화면 함께
     ros2 launch scripts/integration_stack.launch.py broker:=true mqtt_port:=18830 agent_config_dir:=<포트 18830 설정 폴더>
     ros2 launch scripts/integration_stack.launch.py cell:=false     # 분류 셀(팔·A 인식·C) 없이 월드 + 이동 로봇 + 에이전트
+    ros2 launch scripts/integration_stack.launch.py camera_rate_hz:=20 amr_joint_state_rate_hz:=50   # 부하 줄인 선택 프로필
 
 이 launch는 실행을 시작하지 않는다. 다 뜬 뒤 E에 시작 명령을 보내고 C 분류 실행을 연다(README 「통합 실행」).
 
@@ -59,6 +60,7 @@ SIM_LAUNCH = SCRIPTS / "sim_sort_cell.launch.py"
 AMR_SPAWN = SCRIPTS / "amr_spawn.launch.py"
 AMR_NAV2 = SCRIPTS / "amr_nav2.launch.py"
 BIN_OBSERVER = SCRIPTS / "b_color_bin_observer.py"
+OVERVIEW_CAMERA = ROOT / "simulation" / "models" / "overview_camera"   # 창고 월드 model://overview_camera(전경 카메라)
 AMR_LAUNCH = ROOT / "robot_ws" / "src" / "eyetoarm_amr" / "launch" / "eyetoarm_amr.launch.py"
 AMR_CFG = ROOT / "robot_ws" / "src" / "eyetoarm_amr" / "config"
 AGENT_CFG = ROOT / "robot_ws" / "src" / "central_agent" / "config_warehouse"   # E 창고 판 설정(E-20·E-21 회신)
@@ -103,6 +105,8 @@ ARGUMENTS = [
     ("place_layout", "config/logistics/layout.yaml",
      "B 놓는 점 계산용 D 자리 표(agent:=true일 때 c_stack --place-table). CELL 상자 중심이 bin_layout과 맞아야 함"),
     ("zone_lock", "true", "교대 구역 잠금(C 목표마다·연결부). agent:=true일 때만 C에 적용"),
+    ("camera_rate_hz", "40", "카메라 셋(링크·그리퍼 RGB-D·전경) 주기(Hz), 시뮬 시작 전에 모두 같은 값으로. 40(기본, 이전 값) / 20. "
+                             "해상도·화각·라이다 10 Hz는 그대로"),
     # 이동 로봇
     ("amr_x", "-2.975", "로봇 생성·AMCL 초기 x(map = world). 기본 = D mapping_start_pose"),
     ("amr_y", "1.0", "로봇 생성·AMCL 초기 y"),
@@ -119,6 +123,7 @@ ARGUMENTS = [
     ("connector_config", str(AMR_CFG.relative_to(ROOT) / "vda_connector_warehouse.yaml"), "연결부 자리·길 그래프 표(창고 판)"),
     ("route_layout", "", "길 그래프 node 좌표 layout. 비우면 amr_params의 route_layout_file"),
     ("dock_mode", "nav2", "도킹 방식(none / nav2). nav2면 들기 노드 dock_check는 topic"),
+    ("amr_joint_state_rate_hz", "0", "이동 로봇 관절 상태 발행 주기(Hz, amr_spawn에 그대로 넘김). 0 = 매 물리 걸음(이전 동작)"),
     # 중앙 에이전트
     ("agent_config_dir", str(AGENT_CFG.relative_to(ROOT)), "E 설정 폴더(agent.yaml·slots.yaml·thresholds.yaml). 기본 = 창고 판. "
                          "강의실 판은 robot_ws/src/central_agent/config와 그에 맞는 월드"),
@@ -165,6 +170,9 @@ def plan(context, run_dir):
     """인자를 읽어 사본 파일을 만들고 띄울 동작 목록을 돌려준다(파일 검사는 Gazebo·노드보다 먼저)."""
     cell, amr, agent, broker = (_on(context, n) for n in ("cell", "amr", "agent", "broker"))
     port = int(_value(context, "mqtt_port"))
+    camera_rate = setup.camera_rate(_value(context, "camera_rate_hz"))
+    if amr:
+        setup.joint_state_rate(_value(context, "amr_joint_state_rate_hz"))
     world_name = _value(context, "world_name")
     world = setup.require_file(_value(context, "world"), ROOT, "월드")
     parts_src = (setup.require_file(_value(context, "start_parts"), ROOT, "시작 부품 월드")
@@ -216,9 +224,13 @@ def plan(context, run_dir):
 
     # 4) 월드 사본(D 월드 원본은 그대로): 이동 로봇을 따로 생성하면 월드 안의 amr1 include를 빼고,
     #    분류 셀을 띄우면 공급기가 첫 부품을 만들 수 있게 시작 부품을 넣는다(월드에 이미 있으면 그대로)
-    if amr or parts_src is not None:
+    #    카메라 주기를 기본과 다르게 주면 전경 카메라 모델 사본(주기만 바꿈)을 가리키게 한다(팔 카메라는 xacro 인자)
+    overview = None
+    if camera_rate != setup.DEFAULT_CAMERA_RATE_HZ:
+        overview = setup.overview_camera_copy(OVERVIEW_CAMERA, run_dir / "models" / setup.OVERVIEW_MODEL, camera_rate)
+    if amr or parts_src is not None or overview is not None:
         world = setup.write_world_copy(world, run_dir / f"{world.stem}_integration.sdf",
-                                       strip=NS if amr else None, parts_from=parts_src)
+                                       strip=NS if amr else None, parts_from=parts_src, overview_model=overview)
     if cell:
         actions.append(_include(C_STACK, {
             "world": world, "gui": _value(context, "gui"), "run_mode": _value(context, "run_mode"),
@@ -229,6 +241,7 @@ def plan(context, run_dir):
             "logistics": str(agent).lower(), "zone_lock": str(agent and _on(context, "zone_lock")).lower(),
             "place_layout": place_layout,
             "bin_count_file": run_dir / "bin_counts.json", "run_state": run_dir / "sort_run.sqlite3",
+            "camera_rate_hz": camera_rate,
         }))
         # 물류 연동이면 B 색 상자 관측기도 띄운다: B --place-table은 상자 관측(/b/bin_observations)이 있어야 놓는 점을
         # 정한다(없으면 PLACE_OBS_MISSING로 건너뜀). 관측기 카메라 자세는 sort_cell.sdf 값이고 창고 월드 overview_cam도 같다
@@ -236,7 +249,8 @@ def plan(context, run_dir):
             actions.append(ExecuteProcess(cmd=[sys.executable, str(BIN_OBSERVER), "--layout", str(place_layout)],
                                           name="b_bin_observer", output="screen"))
     else:
-        actions.append(_include(SIM_LAUNCH, {"world": world, "gui": _value(context, "gui"), "arm": "false"}))
+        actions.append(_include(SIM_LAUNCH, {"world": world, "gui": _value(context, "gui"), "arm": "false",
+                                             "camera_rate_hz": camera_rate}))
 
     # 5) 월드가 뜬 뒤에 띄울 것: 이동 로봇·에이전트
     later = []
@@ -273,7 +287,8 @@ def _amr_actions(context, run_dir, world, world_name, map_yaml, docks, nav2_src,
     # world는 start_world:=false라 쓰이지 않지만, 바깥 world 인자가 흘러들지 않게 같은 값을 명시한다
     actions = [
         _include(AMR_SPAWN, {"namespace": NS, "start_world": "false", "world": world, "world_name": world_name,
-                             "x": x, "y": y, "yaw": yaw, "pallets": ",".join(pallets)}),
+                             "x": x, "y": y, "yaw": yaw, "pallets": ",".join(pallets),
+                             "amr_joint_state_rate_hz": _value(context, "amr_joint_state_rate_hz")}),
         # Nav2는 타이머로 늦게 켜지므로 별도 프로세스(_launch_process 설명 참고)
         _launch_process(AMR_NAV2, {"namespace": NS, "spawn": "false", "start_world": "false", "world": world,
                                    "world_name": world_name, "map": map_yaml, "params_file": nav2, "docks": docks,

@@ -641,3 +641,147 @@ def test_log_handoff_frames_goes_to_c_stack(tmp_path):
 
     inc = _includes(mod.plan(_context(mod, log_handoff_frames="true"), tmp_path / "on"))
     assert inc["c_stack.launch.py"]["log_handoff_frames"] == "true"
+
+
+# ── 카메라 주기·이동 로봇 관절 상태 주기(선택 프로필) ─────────────────────────
+
+_OVERVIEW = _ROOT / "simulation" / "models" / "overview_camera"
+_ARM_XACRO = _ROOT / "simulation" / "models" / "ur5e_2f85"
+
+
+@pytest.mark.parametrize("value, rate", [("40", 40), ("20", 20), ("20.0", 20)])
+def test_camera_rate_accepts_measured_rates(value, rate):
+    """camera_rate_hz는 측정한 값(40·20)만 받는다."""
+    assert setup.camera_rate(value) == rate
+
+
+@pytest.mark.parametrize("value", ["30", "0", "-20", "20.5", "", "fast"])
+def test_camera_rate_rejects_others(value):
+    """30 Hz(33 ms 격자는 라이다 100 ms와 어긋남)·0·음수·소수·글은 거부한다."""
+    with pytest.raises(ValueError, match="camera_rate_hz"):
+        setup.camera_rate(value)
+
+
+@pytest.mark.parametrize("value", ["0", "50", "100.0"])
+def test_joint_state_rate_accepts_non_negative(value):
+    assert setup.joint_state_rate(value) == value
+
+
+@pytest.mark.parametrize("value", ["-1", "", "x", "nan", "inf"])
+def test_joint_state_rate_rejects_others(value):
+    with pytest.raises(ValueError, match="amr_joint_state_rate_hz"):
+        setup.joint_state_rate(value)
+
+
+def test_overview_copy_changes_only_rate(tmp_path):
+    """전경 카메라 사본은 update_rate 한 줄만 다르고, 월드 사본은 그 사본을 가리키는 uri 한 줄만 다르다."""
+    out = setup.overview_camera_copy(_OVERVIEW, tmp_path / "models" / "overview_camera", 20)
+    old = (_OVERVIEW / "model.sdf").read_text(encoding="utf-8").splitlines()
+    new = (out / "model.sdf").read_text(encoding="utf-8").splitlines()
+    changed = [(a, b) for a, b in zip(old, new) if a != b]
+    assert len(old) == len(new) and len(changed) == 1
+    assert changed[0][0].strip() == "<update_rate>40</update_rate>"
+    assert changed[0][1].strip() == "<update_rate>20</update_rate>"
+    assert (out / "model.config").read_text(encoding="utf-8") == (_OVERVIEW / "model.config").read_text(encoding="utf-8")
+
+    text = _WORLD.read_text(encoding="utf-8")
+    moved = setup.point_overview_camera(text, out)
+    assert "model://overview_camera" not in moved and f"<uri>{out.resolve()}</uri>" in moved
+    assert len(moved.splitlines()) == len(text.splitlines())
+
+
+def test_overview_pointer_requires_exactly_one_include(tmp_path):
+    with pytest.raises(ValueError, match="정확히 하나"):
+        setup.point_overview_camera("<sdf><world name='w'></world></sdf>", tmp_path)
+
+
+def _sensor_rates(urdf_text):
+    """xacro 결과에서 {센서 이름: update_rate}."""
+    import xml.etree.ElementTree as ET
+    root = ET.fromstring(urdf_text)
+    return {s.get("name"): s.findtext("update_rate").strip() for s in root.iter("sensor")}
+
+
+@pytest.mark.parametrize("args, expected", [([], "40"), (["camera_rate_hz:=20"], "20")])
+def test_arm_cameras_take_xacro_rate(args, expected):
+    """팔 카메라 둘은 xacro 인자 camera_rate_hz를 받고, 주지 않으면 이전 값 40이다(해상도는 그대로)."""
+    import shutil
+    import subprocess
+    if shutil.which("xacro") is None:
+        pytest.skip("xacro 없음(ROS 환경 필요)")
+    result = subprocess.run(["xacro", str(_ARM_XACRO / "ur5e_2f85.urdf.xacro"), "simulation_controllers:=/x.yaml",
+                             *args], capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        pytest.skip(f"xacro 실패(ROS 패키지 경로 필요): {result.stderr[-200:]}")
+    assert _sensor_rates(result.stdout) == {"link_cam": expected, "gripper_rgbd": expected}
+    assert "<width>1280</width>" in result.stdout and "<width>640</width>" in result.stdout
+
+
+def test_default_rates_keep_previous_plan(tmp_path):
+    """기본값(40·0): 월드 사본은 이전처럼 전경 카메라 model:// 그대로, c_stack에 40, amr_spawn에 0."""
+    mod = _launch_module()
+
+    actions = mod.plan(_context(mod), tmp_path)
+    inc = _includes(actions)
+    spawn = _includes(_after_world_actions(actions))["amr_spawn.launch.py"]
+
+    assert inc["c_stack.launch.py"]["camera_rate_hz"] == "40"
+    assert spawn["amr_joint_state_rate_hz"] == "0"
+    world_copy = Path(inc["c_stack.launch.py"]["world"]).read_text(encoding="utf-8")
+    assert "<uri>model://overview_camera</uri>" in world_copy
+    assert not (tmp_path / "models").exists()
+    # 이전 동작과 같은 사본: amr1 뺌 + 시작 부품만
+    expected = setup.add_start_parts(setup.strip_world_model(_WORLD.read_text(encoding="utf-8"), "amr1"),
+                                     setup.start_parts(
+                                         (_ROOT / "simulation" / "worlds" / "sort_cell_pallets.sdf").read_text(
+                                             encoding="utf-8")))
+    assert world_copy == expected
+
+
+def test_camera_rate_20_reaches_all_three_cameras(tmp_path):
+    """camera_rate_hz:=20이면 c_stack(→ 팔 카메라 xacro)에 20, 월드 사본의 전경 카메라는 20 Hz 사본을 가리킨다."""
+    mod = _launch_module()
+
+    actions = mod.plan(_context(mod, camera_rate_hz="20", amr_joint_state_rate_hz="50"), tmp_path)
+    inc = _includes(actions)
+    spawn = _includes(_after_world_actions(actions))["amr_spawn.launch.py"]
+
+    assert inc["c_stack.launch.py"]["camera_rate_hz"] == "20"
+    assert spawn["amr_joint_state_rate_hz"] == "50"
+    model = tmp_path / "models" / "overview_camera"
+    world_copy = Path(inc["c_stack.launch.py"]["world"]).read_text(encoding="utf-8")
+    assert f"<uri>{model.resolve()}</uri>" in world_copy and "model://overview_camera" not in world_copy
+    assert "<update_rate>20</update_rate>" in (model / "model.sdf").read_text(encoding="utf-8")
+
+
+def test_camera_rate_20_copies_world_even_without_amr(tmp_path):
+    """이동 로봇·시작 부품이 없어도 주기를 바꾸면 월드 사본을 만든다(cell:=false면 sim_sort_cell에 같은 값)."""
+    mod = _launch_module()
+
+    inc = _includes(mod.plan(_context(mod, amr="false", start_parts="", cell="false", camera_rate_hz="20"), tmp_path))
+
+    sim = inc["sim_sort_cell.launch.py"]
+    assert sim["camera_rate_hz"] == "20" and sim["world"] != str(_WORLD)
+    assert "<update_rate>20</update_rate>" in (tmp_path / "models" / "overview_camera" / "model.sdf").read_text(
+        encoding="utf-8")
+
+
+@pytest.mark.parametrize("overrides", [{"camera_rate_hz": "30"}, {"amr_joint_state_rate_hz": "-5"}])
+def test_bad_rates_stop_before_anything(tmp_path, overrides):
+    """틀린 주기는 실행 폴더를 만들기 전에 멈춘다."""
+    mod = _launch_module()
+    run_dir = tmp_path / "run"
+
+    with pytest.raises(ValueError):
+        mod.plan(_context(mod, **overrides), run_dir)
+    assert not run_dir.exists()
+
+
+def test_c_stack_and_sim_forward_camera_rate():
+    """c_stack은 camera_rate_hz를 sim_sort_cell에, sim_sort_cell은 xacro camera_rate_hz로 넘긴다(기본 40)."""
+    c_stack = (_ROOT / "scripts" / "c_stack.launch.py").read_text(encoding="utf-8")
+    sim = (_ROOT / "scripts" / "sim_sort_cell.launch.py").read_text(encoding="utf-8")
+    assert re.search(r'DeclareLaunchArgument\("camera_rate_hz", default_value="40"', c_stack)
+    assert '"camera_rate_hz": LaunchConfiguration("camera_rate_hz")' in c_stack
+    assert re.search(r'DeclareLaunchArgument\("camera_rate_hz", default_value="40"', sim)
+    assert '" camera_rate_hz:=", LaunchConfiguration("camera_rate_hz")' in sim
