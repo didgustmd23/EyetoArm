@@ -18,7 +18,7 @@ import math
 import rclpy
 from geometry_msgs.msg import PoseWithCovarianceStamped
 from nav_msgs.msg import Odometry
-from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
+from rclpy.executors import ExternalShutdownException, SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from sensor_msgs.msg import BatteryState
@@ -118,7 +118,9 @@ def main():
     """배터리 노드 실행."""
     rclpy.init()
     node = BatteryNode()
-    executor = MultiThreadedExecutor()
+    # 한 스레드 실행기: 여러 스레드 실행기는 use_sim_time일 때 /clock 수신만으로 코어 하나를 다 써서 바꿈(#665).
+    # 콜백은 모두 기다림 없이 바로 끝나고 다른 콜백을 기다리지 않으므로 한 스레드로 충분하다.
+    executor = SingleThreadedExecutor()
     executor.add_node(node)
     try:
         executor.spin()
