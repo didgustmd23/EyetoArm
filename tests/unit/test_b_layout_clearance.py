@@ -165,14 +165,14 @@ class ClassroomTest(unittest.TestCase):
         if not world.exists() or not layout.exists():
             self.skipTest("강의실 월드 또는 layout 없음")
         nodes, bounds = lc.load_nodes(layout)
-        grid, _ = lc.occupancy(world, lc.LIDAR_Z, "visual", bounds)     # 실제 라이다 평면(#309 뒤 0.04)
+        grid, _ = lc.occupancy(world, lc.LIDAR_Z, "visual", bounds)     # 실제 라이다 평면(B-19 뒤 0.06)
         rows, turns, _ = lc.analyse(grid, bounds, nodes)
         by = {r["edge"]: r for r in rows}
         self.assertEqual(by["TP_CELL_1→PRE_CELL_1"]["empty"], "OK")
         self.assertNotEqual(by["TP_CELL_1→PRE_CELL_1"]["carry"], "OK")
         self.assertEqual(by["AISLE_R_B→AISLE_M_B"]["carry"], "OK")
         self.assertTrue(all(t["carry"] == "OK" for t in turns))
-        # 벨트 프레임 레일(높이 0.036~0.096)은 라이다 0.04에도 걸려 셀 진입로 여유는 0.08 때와 같음
+        # 벨트 프레임 레일(높이 0.036~0.096)은 라이다 0.04·0.06에도 걸려 셀 진입로 여유는 0.08 때와 같음
         self.assertAlmostEqual(by["TP_CELL_1→PRE_CELL_1"]["min_clear_m"], 0.225, places=3)
 
     def test_lidar_plane_matches_robot_model(self):

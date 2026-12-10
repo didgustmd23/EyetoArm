@@ -359,7 +359,10 @@ collision_monitor:
     - scan
     scan:
       type: scan
-      topic: scan
+      # A 다리 지우기 필터(scan_footprint_filter)가 낸 스캔: 파레트를 든 동안 자기 다리(z 0.05~0.135, 라이다 0.06)를
+      # 지움(B-19). 원래 scan이면 든 뒤 충돌 감시가 멈춰 셀에서 못 나감(A Gazebo 2026-12-09). 이 노드는 이름공간
+      # 기준으로 풀려 /amr1/scan_filtered(지도 노드와 다름, B-21). 필터 없이 B launch만 띄우면 nav_scan:=scan
+      topic: scan_filtered
       min_height: 0.15
       max_height: 2.0
       enabled: true

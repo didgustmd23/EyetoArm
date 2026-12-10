@@ -22,14 +22,12 @@ HSV = {"BOLT_A": (105, 131, 170), "BOLT_B": (74, 101, 190), "NUT": (18, 140, 140
 
 
 def draw_bins(bins):
-    """bins: [((x, y, z 가운데), hsv)] → 상자 윗면 0.16 x 0.12를 바닥 높이(z − 0.04) 평면에 그린 영상."""
+    """bins: [((x, y, z 가운데), hsv)] → 상자 외곽(0.12 × 0.16 × 0.08, yaw π/2) 8 꼭짓점 껍질을 먼 것부터 칠한 영상
+    (가까운 상자가 먼 상자를 가림, Gazebo 영상과 같은 모양)."""
     img = hsv_image(None)
-    for (cx, cy, cz), hsv in bins:
-        z = cz - ob.BIN_HALF_H_M
-        corners = [(cx + dx, cy + dy, z) for dx, dy in ((-0.06, -0.08), (0.06, -0.08), (0.06, 0.08), (-0.06, 0.08))]
-        px = ob.w_to_image(corners, ob.PROFILE.K, ob.PROFILE.dist, ob.T_W_C).astype(np.int32)
+    for (cx, cy, cz), hsv in sorted(bins, key=lambda b: -ob._cam_dist(*b[0][:2])):
         bgr = cv2.cvtColor(np.uint8([[hsv]]), cv2.COLOR_HSV2BGR)[0, 0].tolist()
-        cv2.fillPoly(img, [px], bgr)
+        cv2.fillConvexPoly(img, ob.bin_hull_px(cx, cy, cz - ob.BIN_HALF_H_M, np.pi / 2), bgr)
     return img
 
 
@@ -118,6 +116,19 @@ class LayoutRefsTest(unittest.TestCase):
         self.assertTrue(o["found"])
         self.assertTrue(o["in_view"])
         self.assertEqual(o["generation"], 3)
+
+    def test_a_gazebo_image_all_four_bins_within_5mm(self):
+        """B-25: A가 저장한 창고 월드 관측 영상. 예전에는 가까운 상자 5.6·6.1 cm 밀림, 먼 상자 못 찾음."""
+        root = Path(__file__).resolve().parents[2]
+        img = cv2.imread(str(root / "docs" / "design" / "images" / "b25_overview_cam_20261209.png"))
+        if img is None:
+            self.skipTest("B-25 영상 없음")
+        refs = {k: v for k, v in REFS.items() if k[0] != "CELL_NUT"}
+        for o in ob.observe(img, ob.table_from_refs(refs), refs=refs):
+            with self.subTest(slot=o["slot_id"], part=o["part_class"]):
+                ref = refs[(o["slot_id"], o["part_class"])]
+                self.assertTrue(o["found"])
+                self.assertLess(np.hypot(o["center_m"][0] - ref[0], o["center_m"][1] - ref[1]), 0.005)
 
     def test_table_from_refs_and_layout_file(self):
         self.assertEqual(len(ob.table_from_refs(REFS)), 5)

@@ -14,8 +14,12 @@ x·y·yaw는 로봇 생성 위치와 AMCL 초기 위치에 함께 쓰인다. 기
       map:=config/logistics/map/sort_classroom_v0.yaml x:=-2.975 y:=1.65 yaw:=0.0
     # 파레트 다리 인식기(b_pallet_dock_detector.py)·외곽 전환(b_footprint_switcher.py)은 기본으로 함께 뜸.
     # 끄려면 dock_detector:=false / footprint_switcher:=false. 인식기 스캔 토픽: pallet_scan:= / rail_scan:= (기본 scan)
+    # 충돌 감시는 A 다리 지우기 필터의 scan_filtered를 받음(B-19). 필터(eyetoarm_amr launch) 없이 띄우면 nav_scan:=scan
     # 로봇은 따로 띄워 두고 Nav2만
     ros2 launch scripts/amr_nav2.launch.py spawn:=false map:=<지도.yaml>
+    # 창고 후보 판: 창고 지도와 도킹 DB를 함께 지정(기본 docks.yaml은 강의실 판)
+    ros2 launch scripts/amr_nav2.launch.py spawn:=false map:=evaluation/logistics/map_coords/warehouse_slam_v1/map/sort_warehouse_racks_v1.yaml \
+      docks:=evaluation/logistics/map_coords/warehouse_slam_v1/nav2/candidate_docks.yaml
     # 화면으로 보기 (다른 터미널, 실행 중인 시뮬레이션에 붙음)
     gz sim -g
 
@@ -46,9 +50,12 @@ NAV2_CFG = ROOT / "config" / "nav2"
 BT_DIR = NAV2_CFG / "bt"
 
 
-def _params_copy(params_file: Path, docks_file: Path, x: float, y: float, yaw: float) -> str:
-    """설정 사본에 AMCL 초기 위치와 dock_database 경로를 넣어 임시 파일로 쓴다."""
+def _params_copy(params_file: Path, docks_file: Path, x: float, y: float, yaw: float, nav_scan: str = "") -> str:
+    """설정 사본에 AMCL 초기 위치와 dock_database 경로를 넣어 임시 파일로 쓴다.
+    nav_scan이 있으면 충돌 감시 스캔 토픽을 그것으로 바꿈(B-19, 비우면 설정 파일 값 scan_filtered)."""
     data = yaml.safe_load(params_file.read_text())
+    if nav_scan:
+        data["collision_monitor"]["ros__parameters"]["scan"]["topic"] = nav_scan
     data["amcl"]["ros__parameters"]["initial_pose"] = {"x": x, "y": y, "z": 0.0, "yaw": yaw}
     data["docking_server"]["ros__parameters"]["dock_database"] = str(docks_file)
     # 도착 판정이 둘이라 기본 BT도 판정 이름을 넣은 B 사본을 씀(B-16). 정밀 BT는 BT_DIR/b_nav_to_pose_precise.xml
@@ -64,7 +71,7 @@ def _params_copy(params_file: Path, docks_file: Path, x: float, y: float, yaw: f
 def nav2(context):
     lc = lambda n: LaunchConfiguration(n).perform(context)  # noqa: E731
     x, y, yaw = float(lc("x")), float(lc("y")), float(lc("yaw"))
-    params = _params_copy(Path(lc("params_file")), Path(lc("docks")), x, y, yaw)
+    params = _params_copy(Path(lc("params_file")), Path(lc("docks")), x, y, yaw, lc("nav_scan"))
     bringup = Path(get_package_share_directory("nav2_bringup")) / "launch" / "bringup_launch.py"
     return [IncludeLaunchDescription(
         PythonLaunchDescriptionSource(str(bringup)),
@@ -114,6 +121,9 @@ def generate_launch_description():
                               description="파레트 인식기 스캔 토픽(들기 전에만 돌아 원래 scan, B-19 ②)"),
         DeclareLaunchArgument("rail_scan", default_value="scan",
                               description="레일 인식기 스캔 토픽. A 다리 지우기 필터가 생기면 scan_filtered (B-19 ②)"),
+        DeclareLaunchArgument("nav_scan", default_value="",
+                              description="충돌 감시 스캔 토픽. 비우면 설정 파일 값 scan_filtered(A 다리 지우기 필터, "
+                                          "eyetoarm_amr launch가 띄움). 필터 없이 이 launch만 띄우면 scan (B-19)"),
         DeclareLaunchArgument("footprint_switcher", default_value="true",
                               description="true면 들기 상태(lift/load_state lifted)에 따라 Nav2 외곽을 바꾸는 노드를 띄움"),
         DeclareLaunchArgument("nav2_delay_s", default_value="5.0", description="로봇·브리지가 뜬 뒤 Nav2를 켜기까지 기다림"),

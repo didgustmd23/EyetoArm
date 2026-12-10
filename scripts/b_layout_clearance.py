@@ -33,7 +33,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 MODELS = ROOT / "simulation" / "models"
 RES = 0.05
-LIDAR_Z = 0.04       # A #309: 라이다 평면 0.08 → 0.04 m (scripts/amr_sdf.py:23 SENSOR_FRAMES lidar_link)
+LIDAR_Z = 0.06       # A #309: 0.08 → 0.04 m, B-19 A 확정(2026-12-04, main 반영 PR #362): 0.06 m (amr_lowdeck/model.sdf lidar)
 # footprint_padding: 설정 파일에 없어 Nav2 기본 0.01이나,
 # published_footprint 실측 0.43×0.33(B §3.3)에 맞춰 0.015로 봄(보수적)
 PADDING = 0.015
