@@ -11,7 +11,7 @@
 
 ## 2. 새 가상환경과 Python 패키지 설치
 
-기존 학습·평가 환경 `.venv`를 변경하지 않도록 별도 경로를 사용합니다. 경로가 이미 있으면 새 이름을 사용하고 덮어쓰지 않습니다. ROS 시스템 Python 패키지를 참조할 수 있도록 `--system-site-packages`를 지정합니다.
+기존 학습·평가 환경 `.venv`를 변경하지 않도록 새 환경은 별도 경로 `.venv-a`에 만듭니다. 이 문서의 「새 환경」은 `.venv-a`, 「기존 `.venv`」는 그전부터 있던 환경을 뜻합니다. 경로가 이미 있으면 새 이름을 사용하고 덮어쓰지 않습니다. ROS 시스템 Python 패키지를 참조할 수 있도록 `--system-site-packages`를 지정합니다.
 
 ```bash
 cd ~/EyetoArm
@@ -50,6 +50,13 @@ PYTHONPATH="src${PYTHONPATH:+:$PYTHONPATH}" python scripts/view_live_detection.p
 
 Gazebo와 링크 카메라 브리지는 별도 터미널에서 먼저 실행합니다. ROS의 PYTHONPATH를 유지하도록 `PYTHONPATH=src`만으로 덮어쓰지 않습니다. 현재 S1-08 설정은 저장소에 포함한 [모델 가중치](../../models/vision/s1_08/README.md)를 사용합니다. pip는 가중치를 설치하지 않으며 Git에서 받은 `models/vision/s1_08/best.pt`의 SHA가 설정과 일치해야 합니다. 다른 실험 모델·학습 데이터·학습 출력은 별도 로컬 산출물입니다.
 
+**실행 파일이 쓰는 파이썬.** 실행 파일은 A 인식을 위에서 켠 가상환경이 아니라 저장소 안의 정해진 자리에서 찾은 파이썬으로 띄웁니다.
+
+- 분류 셀(`scripts/c_stack.launch.py`)과 통합 실행 파일(`scripts/integration_stack.launch.py`): `a_python`을 주지 않으면 `<저장소>/.venv/bin/python` → `<저장소>/.venv-a/bin/python` 순서로 찾고, 둘 다 없으면 시작 전에 멈추고 알립니다.
+- 다른 자리에 환경을 만들었으면 `a_python:=<환경 경로>/bin/python`으로 직접 줍니다. A 인식 없이 띄우려면 `start_a:=false`를 줍니다.
+- 대시보드 실행 파일(`scripts/dashboard_stack.launch.py`)의 A YOLO 검출(`yolo:=true`)은 `<저장소>/.venv-a/bin/python`만 씁니다. 없으면 YOLO만 빼고 알립니다.
+- 새 환경 `.venv-a`(OpenCV 4.11)로 분류 셀·통합 실행의 A 인식을 띄우는 것은 아직 확인하지 않았습니다(§5).
+
 ## 5. 검증 범위
 
 새 환경은 OpenCV 버전이 달라 기존 apt 환경의 학습·추론·ROS/GUI 시험 결과를 새 환경의 동작 확인으로 취급하지 않습니다. 위 import·CUDA 확인, 저장 입력 검출, ROS 수신·실제 창 표시 순서로 확인합니다. 실제 수행한 검사와 미실행 항목은 변경 보고에 구분해 기록합니다.
@@ -68,7 +75,7 @@ mosquitto_pub -t eyetoarm/test -m hello  # 받는 쪽에 hello가 찍히면 됨
 python3 -c "import paho.mqtt; print(paho.mqtt.__version__)"
 ```
 
-- 시스템 Python에 apt 판으로 설치합니다. 확인한 판: mosquitto 2.0.18, paho-mqtt 1.6.1. pip의 paho-mqtt 2.x 판과는 사용법이 다르므로 위 가상환경(`.venv`)에 pip로 따로 설치하지 않습니다.
+- 시스템 Python에 apt 판으로 설치합니다. 확인한 판: mosquitto 2.0.18, paho-mqtt 1.6.1. pip의 paho-mqtt 2.x 판과는 사용법이 다르므로 A 가상환경(새 환경 `.venv-a`, 기존 `.venv` 모두)에 pip로 따로 설치하지 않습니다.
 - 메시지 형식·토픽은 계획서 §2.8.1을 따릅니다.
 
 **이미 설치돼 있는지 확인만 하는 것(ROS 2 Jazzy·Gazebo).** 2026-11-30 이 PC에서 확인한 판입니다(A 작업 기록 #468).
@@ -102,3 +109,4 @@ python3 -m pytest tests/integration/test_amr_lowdeck_model.py -q
 | 2026-11-30 | A 결정 2026-11-30: §6 「4~5주차 로봇 실행 기능(담당자 A) 설치·확인」 추가(MQTT 설치, Nav2·`slam_toolbox`·`nav2_bringup`·gz sim 확인, 이동 로봇 모델 확인) |
 | 2026-12-04 | A 결정 2026-12-04(「기존 패키지 설치」, 「설치내용 문서에 반영」): §6에 「운반 상태 감지」 소항목 추가(`ros-jazzy-laser-filters` 설치 명령, 확인한 판 2.0.10, 확인 명령, 쓰는 필터 `LaserScanPolygonFilter`) |
 | 2026-12-04 | A 결정 2026-12-04(「가로 진행하고 안내문서도 수정해」): §6 「운반 상태 감지」를 「`laser_filters`는 검토했으나 쓰지 않음, 설치하지 않아도 됨」으로 바꿈. 다리 지우기는 A 필터 노드. 설치 명령·확인 명령은 빼고 검토 때 판만 남김 |
+| 2026-12-09 | A 결정 2026-12-09: 새 환경 이름 `.venv-a`는 그대로 두고, §4에 「실행 파일이 쓰는 파이썬」(분류 셀·통합 실행 파일은 `.venv` → `.venv-a` 순서로 찾음, `a_python`·`start_a`, 대시보드 YOLO는 `.venv-a`) 추가. §2·§6의 `.venv`·`.venv-a` 문장을 뜻이 분명하게 다듬음 |

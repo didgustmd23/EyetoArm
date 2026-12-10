@@ -17,6 +17,7 @@ from pathlib import Path
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import AppendEnvironmentVariable, DeclareLaunchArgument, IncludeLaunchDescription, SetEnvironmentVariable
+from launch.conditions import IfCondition, UnlessCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import Command, FindExecutable, IfElseSubstitution, LaunchConfiguration
 from launch_ros.actions import Node
@@ -31,6 +32,8 @@ def generate_launch_description():
     world = LaunchConfiguration("world")
     gui = LaunchConfiguration("gui")
     physics_engine = LaunchConfiguration("physics_engine")
+    # false면 팔·제어기·카메라를 띄우지 않고 월드와 /clock 다리만 띄운다(통합 실행에서 분류 셀을 끈 판)
+    arm = LaunchConfiguration("arm")
 
     description = Command([
         FindExecutable(name="xacro"), " ", str(ROBOT / "ur5e_2f85.urdf.xacro"),
@@ -46,12 +49,14 @@ def generate_launch_description():
     resource_paths = {os.path.dirname(get_package_share_directory(p)) for p in ("robotiq_description", "ur_description")}
 
     def spawner(name):
-        return Node(package="controller_manager", executable="spawner",
+        return Node(package="controller_manager", executable="spawner", condition=IfCondition(arm),
                     arguments=[name, "--controller-manager", "/controller_manager"], output="screen")
 
     return LaunchDescription([
         DeclareLaunchArgument("world", default_value=str(SIM / "worlds" / "sort_cell.sdf")),
         DeclareLaunchArgument("gui", default_value="true"),
+        DeclareLaunchArgument("arm", default_value="true",
+                              description="false면 UR5e·제어기·카메라 없이 월드와 /clock 다리만 띄움"),
         DeclareLaunchArgument("physics_engine", default_value="gz-physics-dartsim-plugin",
                               description="Gazebo physics engine"),
         DeclareLaunchArgument("link_camera_xyz", default_value="-0.3420864 -0.0601521 0.1400000",
@@ -73,11 +78,14 @@ def generate_launch_description():
         ),
         # publish_frequency: /tf 발행 상한(기본 20 Hz). 카메라(sim 40 Hz)보다 낮으면 촬영 시각 TF를 다음 발행까지 기다려
         # 50 ms TF 대기 한도를 넘는 프레임이 생긴다. 50 Hz에서 tf_late 0, TF 대기 즉시 100%(A 측정 #197·#198)
-        Node(package="robot_state_publisher", executable="robot_state_publisher", output="screen",
+        Node(package="robot_state_publisher", executable="robot_state_publisher", output="screen", condition=IfCondition(arm),
              parameters=[{"use_sim_time": True, "publish_frequency": 50.0}, robot_description]),
-        Node(package="ros_gz_sim", executable="create", output="screen",
+        Node(package="ros_gz_sim", executable="create", output="screen", condition=IfCondition(arm),
              arguments=["-topic", "robot_description", "-name", "ur5e_2f85"]),
-        Node(package="ros_gz_bridge", executable="parameter_bridge", output="screen",
+        # 팔을 끄면 /clock 다리만 띄운다(카메라는 팔에 붙어 있으므로 함께 뺌)
+        Node(package="ros_gz_bridge", executable="parameter_bridge", output="screen", condition=UnlessCondition(arm),
+             arguments=["/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock"]),
+        Node(package="ros_gz_bridge", executable="parameter_bridge", output="screen", condition=IfCondition(arm),
              arguments=["/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock",
                         "/link_cam/image@sensor_msgs/msg/Image[gz.msgs.Image",
                         "/link_cam/camera_info@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo",
@@ -90,5 +98,5 @@ def generate_launch_description():
         spawner("gripper_controller"),
         # Gazebo world reset recreates gz_ros2_control's controller_manager;
         # this monitor respawns controllers when the services return.
-        Node(package="robot_server_package", executable="controller_recovery", output="screen"),
+        Node(package="robot_server_package", executable="controller_recovery", output="screen", condition=IfCondition(arm)),
     ])

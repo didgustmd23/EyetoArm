@@ -49,7 +49,7 @@ D 운영 GUI는 **Windows**, A·B·C와 ROS 2·MoveIt 2·Gazebo는 **WSL2**에�
 
 ## 개발 환경
 
-A 담당 Python 의존성은 가상환경에서 `pip install -r requirements.txt`로 설치합니다(실시간 AI 실행은 저장소 `.venv`의 Python을 씁니다). ROS·Gazebo·드라이버 선행조건과 설치·확인 절차는 [A 개발환경 설치 안내](docs/setup/A_개발환경_설치.md)를 따릅니다. 새 환경은 pip OpenCV를 사용하며 기존 `.venv`는 유지합니다.
+A 담당 Python 의존성은 가상환경에서 `pip install -r requirements.txt`로 설치합니다(실시간 AI 실행은 `a_python`을 주지 않으면 저장소 `.venv`, 없으면 `.venv-a`의 Python을 찾아 씁니다. 자세한 것은 아래 설치 안내). ROS·Gazebo·드라이버 선행조건과 설치·확인 절차는 [A 개발환경 설치 안내](docs/setup/A_개발환경_설치.md)를 따릅니다. 새 환경은 pip OpenCV를 사용하며 기존 `.venv`는 유지합니다.
 
 현재 선택한 [S1-08 모델 가중치·실행 안내](models/vision/s1_08/README.md)는 저장소에 포함합니다. 학습 데이터와 전체 학습 출력은 포함하지 않습니다.
 
@@ -82,6 +82,32 @@ ros2 launch scripts/c_stack.launch.py gui:=false start_a:=true start_b:=true
 - 컨베이어를 움직이려면 `ros2 run ros_gz_bridge parameter_bridge /world/sort_cell/set_pose@ros_gz_interfaces/srv/SetEntityPose`를 따로 띄웁니다. 모든 터미널의 `ROS_DOMAIN_ID`·`GZ_PARTITION`이 같아야 합니다.
 - Windows 대시보드 실행과 외부 PC 연결은 [서버-대시보드 실행](docs/design/서버-대시보드%20실행.md)과 [대시보드 한 번에 실행](docs/design/대시보드_한번에_실행.md)을 따릅니다.
 - A 파이프라인 단독 실행(저장 영상·실시간·옵션)은 `scripts/run_pipeline.py --help`와 [A 상세설계](docs/design/A담당_비전_상세설계.md) §3·§6·§9를 봅니다.
+
+### 통합 실행(분류 셀 + 이동 로봇 + 중앙 에이전트)
+
+창고 월드에서 분류 셀, 이동 로봇(생성·Nav2·VDA 연결부), 중앙 에이전트를 한 번에 띄웁니다. 저장소 맨 위에서 실행하며, MQTT 브로커(기본 `localhost:1883`)가 떠 있어야 합니다. A 인식 Python은 저장소 `.venv`, 없으면 위 설치 안내의 `.venv-a`를 쓰고(`a_python:=<경로>`로 바꿀 수 있음), 둘 다 없으면 아무것도 띄우지 않고 멈춥니다. 인식 없이 띄우려면 `start_a:=false`를 줍니다.
+
+```bash
+source /opt/ros/jazzy/setup.bash
+source robot_ws/install/setup.bash
+ros2 launch scripts/integration_stack.launch.py
+```
+
+다 뜬 뒤(Nav2 활성화·`/c_sort_goal_receiver/start_run` 서비스 확인) 실행을 시작합니다. launch 자체는 실행을 시작하지 않습니다.
+
+```bash
+ros2 run central_agent agent_cmd START
+ros2 service call /c_sort_goal_receiver/start_run std_srvs/srv/Trigger
+```
+
+- **켜고 끄기**: `cell`(분류 셀: `c_stack.launch.py`. 시작 부품은 `start_parts:=`로 빼면 넣지 않음), `amr`(이동 로봇), `agent`(중앙 에이전트)는 기본으로 모두 켜집니다. `gui:=true`면 Gazebo 화면을 띄웁니다. `cell:=false`면 팔·인식·C 없이 월드와 `/clock`만 띄웁니다. `cell:=true`이고 `agent:=true`면 B가 중앙 에이전트의 놓을 상자 표로 놓는 점을 정하도록(`--place-table`) B 색 상자 관측기(`scripts/b_color_bin_observer.py`)도 함께 띄웁니다.
+- **인식 로그**: A 인식은 C 연결부로 넘긴 결과·영상을 약 1초에 한 줄(`[C handoff] summary …`)로 요약해 찍습니다. 예전처럼 영상 한 장마다 `[C handoff] kind=RESULT …`·`FRAME …` 줄을 보려면 `log_handoff_frames:=true`를 줍니다(`c_stack.launch.py`도 같은 인자, `run_pipeline.py`는 `--log-handoff-frames`).
+- **MQTT**: `mqtt_port`(기본 1883)가 이동 로봇 연결부 설정에 들어가며, 에이전트 설정 폴더(`agent_config_dir`)의 `agent.yaml` 포트와 다르면 아무것도 띄우지 않고 멈춥니다. 자기 PC 안에서만 시험할 때는 `broker:=true mqtt_port:=<포트>`로 127.0.0.1 전용 브로커를 함께 띄우고, 같은 포트를 쓴 에이전트 설정 폴더를 줍니다.
+- **에이전트 설정**: `agent_config_dir` 기본값은 창고 판 `robot_ws/src/central_agent/config_warehouse`(D 창고 후보 배치, 파레트 P1·P2)입니다. 강의실 판으로 띄우려면 `agent_config_dir:=robot_ws/src/central_agent/config`와 그에 맞는 월드(`world:=`)를 줍니다.
+- **격리**: 여러 사람이 한 PC에서 띄울 때는 `ros_domain_id:=<번호> gz_partition:=<이름>`을 줍니다(셸에서 export해도 같음). 시작 전 같은 도메인·파티션의 남은 Gazebo·노드 정리는 `c_stack.launch.py`의 `run_mode`를 그대로 따릅니다.
+- **실행 폴더**: `logs/integration_<시각>/`에 이번 실행에 쓴 사본(월드에서 `amr1`을 빼고 C 공급기가 첫 부품을 만들 수 있게 시작 부품을 넣은 사본, 이동 로봇·Nav2·keepout 설정 사본)과 에이전트 상태·사건 기록, C 실행 상태가 남습니다. 원본 설정은 고치지 않습니다.
+- **경로 인자**: 지도(`map`), keepout 마스크(`keepout_mask`), 도킹 위치(`docks`), Nav2 설정(`nav2_params`), AMCL 프로필(`amcl_profile`), 이동 로봇 노드 설정(`amr_params`), 연결부 설정(`connector_config`), 경로 그래프(`route_layout`), B 놓는 점 계산용 D 자리 표(`place_layout`, CELL 상자 중심이 C 상자 표 `bin_layout`과 같아야 함)를 바꿔 줄 수 있습니다. 상대 경로는 저장소 맨 위 기준이고, 없는 파일이면 시작 전에 멈춥니다. 전체 목록은 `ros2 launch scripts/integration_stack.launch.py --show-args`로 봅니다.
+- **이동 로봇 주행**: 창고 설정(`amr_nodes_warehouse.yaml`)의 길 그래프 주행(`drive_mode: graph`, D 후보 layout)과 출하 칸 내려놓기 확인을 그대로 씁니다. 설정 사본에서는 `route_layout_file`을 저장소 맨 위 기준 절대 경로로 바꿔 넣으므로 다른 폴더에서 띄워도 찾습니다.
 
 ## 팀 역할과 검증
 

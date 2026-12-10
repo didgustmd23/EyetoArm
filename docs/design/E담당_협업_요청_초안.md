@@ -37,6 +37,9 @@
 | 0.2 (ED-05) | 2026-12-09 | ED-05(창고 판 `SHIP_2` 접근점이 `SHIP_1` 파레트와 겹치는지 확인, D 요청 5건) 추가. §9 E-20 회신의 D 질문을 요청 항목으로 옮김 |
 | 0.2 (통합 실행 명령) | 2026-12-09 | [E 통합 실행 명령](E담당_통합_실행_명령.md) 0.1 추가(A 요청 E-12 1번 E 쪽 답). §9 E-20 4번에 링크 |
 | 0.2 (통합 실행 요청) | 2026-12-09 | 통합 실행 명령 정리에서 나온 확인을 요청으로 올림: EA-11(A 요청 10→11건, C 실행 관리자 `--logistics`·`--zone-lock-enabled`, 연결부 창고 판 명령·`serialNumber`, E 시뮬 시간, 분류 시작 순서), EB-02(B 요청 1→2건, 관측 노드 명령), EC-08(C 요청 7→8건, 화면에서 두 START) |
+| 0.2 (담당자 A 회신 EA-11) | 2026-12-09 | 담당자 A가 EA-11에 회신(A 결정 2026-12-09): 1번 풀림(PR #382, C 실행 관리자 `logistics`·`zone_lock` 인자, 통합 실행 파일이 켜서 넘김), 2번 통합 실행 파일이 창고 판 연결부를 띄움(`serial_number` `amr_1`·`manufacturer` `eyetoarm`, 파레트 `pallet_p1`·`pallet_p2`), 3번 동의, 4번은 12/10 각각 누름(E 먼저)에 동의하고 한 번에 시작은 A 제안으로 미결(E `START` 없이 분류 팔만 시작하면 구역 요청이 `AGENT_OFF`로 거절돼 팔이 안 움직이고 화면에 사유 없음). Gazebo에서 강의실 판·창고 판 E 설정 사본 모두 수락 확인, 창고 판은 교대 구역 `HZ_CELL_1` 잠금 허가까지. E 설정 폴더 기본값은 PR #385로 창고 판. A 인식 Python은 PR #383. 볼트가 놓이지 않는 B-25로 E 운반 order는 미확인 |
+| 0.2 (담당자 A 회신 EA-09·EA-10) | 2026-12-09 | 담당자 A가 EA-09·EA-10에 회신(A 결정 2026-12-09): EA-09는 ①(시험이 마지막 줄만 비교, A가 고침, 아직 안 고침, ②는 하지 않음), EA-10은 12/10 통합 첫날 E와 같이 ①~④를 확인하는 점검 항목으로 받음(코드로 아는 것, Gazebo에서 팔 구역 임대가 갱신 없이 만료된 것, B-25로 ③은 그날 못 볼 수 있음) |
+| 0.2 (담당자 A 회신 EA-09 보탬) | 2026-12-10 | 담당자 A: EA-09 아래 「담당자 A 회신 보탬 (2026-12-10)」 추가. ①이 PR #391(커밋 `6c1cbf1`, `main` `697f6a6`)로 들어감(시험이 마지막 줄만 비교, 인식 코드는 그대로), 로그 줄이기는 PR #388로 들어감(기본 약 1초 요약, `log_handoff_frames:=true`면 장마다). A 확인: `tests/unit/test_ai_runner.py` 28건 통과. E는 이 시험을 「기존 실패」에서 빼도 됨. 2026-12-09 블록 본문은 그대로 두고 제목 줄에 보탬 가리킴만 더함 |
 
 **표기:** 계획 §3 규칙 2에 따라 글자 A~E는 사람(담당자)을 가리킵니다. 「C 실행 관리자」·「`get_run`」처럼 1~3주차 부품 이름에 붙은 글자는 이름의 일부이며, 4~5주차에 그 부품을 고치는 쪽은 그 기능의 담당자입니다(예: C 실행 관리자 → 로봇 실행 기능 → 담당자 A). 요청 ID는 `E` + 받는 담당자 글자 + 번호입니다.
 
@@ -389,6 +392,25 @@
 - **근거:** 12/8 전체 시험 결과, `tests/unit/test_ai_runner.py` 653~667행, `scripts/run_pipeline.py` 880~881행, `src/eyetoarm/vision/c_handoff_probe.py`.
 - **참고(같은 시험에서 본 환경 문제, 요청 아님):** `PySide6`가 없으면 `test_d_*` 17개 파일이 수집 단계에서 에러가 나고, `tests/tcp/cam_test.py`는 카메라 서버가 없으면 연결 거부로 에러가 납니다. `tests/integration/test_gripper_one_third.py` 4건 에러는 원인을 아직 보지 못했습니다.
 
+**담당자 A 회신 (2026-12-09)** (2026-12-10 보탬 참조: 고침)
+
+- **판정:** ①로 합니다(A 결정 2026-12-09). 시험이 표준 출력의 마지막 줄만 `0 none`과 비교하게 A가 고칩니다. **아직 고치지 않았습니다.** ②(로그를 오류 출력으로 보냄)는 하지 않습니다. 통합 실행에서 이 로그를 화면으로 보고 있고, 출력 자리를 바꾸면 범위가 커지기 때문입니다.
+- **담당:** 인식 실행 프로그램(`scripts/run_pipeline.py`)과 결과 넘김 로그(`src/eyetoarm/vision/c_handoff_probe.py`)는 A가 고칩니다.
+- **A 확인(2026-12-09, `main` `1259ddf`):** 이 시험은 지금도 실패합니다. 표준 출력 앞에 `[C handoff]` 줄이 섞이고 마지막 줄은 `0 none`입니다(E가 적은 것과 같음).
+- **참고:** A가 이 로그를 영상 한 장마다 찍는 줄 대신 약 1초 요약 줄로 줄이는 변경을 준비하고 있습니다. 그 변경이 들어가도 시작·끝 줄과 요약 줄이 남으므로, 이 시험은 ① 없이는 통과하지 않습니다.
+- **근거:** `main` `1259ddf`. `tests/unit/test_ai_runner.py` 653행(시험 시작)·667행(`assertEqual(res.stdout.strip(), "0 none", …)`), `scripts/run_pipeline.py` 893행(`HandoffProbe()`), `src/eyetoarm/vision/c_handoff_probe.py` 209·226행(`[C handoff]`를 표준 출력에 `print`). 시험 실행: `PYTHONPATH=src python3 -m pytest tests/unit/test_ai_runner.py -k test_cli_opencv_run_imports_no_torch` → 1건 실패(667행).
+- **영향 담당:** A(시험 고침), E(「기존 실패」 표시).
+- **미결 영향:** ①을 넣기 전까지 이 시험은 계속 실패하고, E는 지금처럼 「기존 실패」로 둡니다.
+
+**담당자 A 회신 보탬 (2026-12-10)**
+
+- **①을 넣었습니다:** PR #391(커밋 `6c1cbf1`)로 `main`에 들어갔습니다(`main` `697f6a6`). 시험은 이제 표준 출력의 마지막 줄만 `0 none`과 비교하고, 표준 출력이 비어 있으면 「프로브 출력이 비어 있음」이라는 뜻이 보이는 메시지로 실패합니다. 인식 코드와 실행 프로그램(`scripts/run_pipeline.py`)은 바꾸지 않았습니다.
+- **로그 줄이기도 들어갔습니다:** 위 「참고」에 적은 변경이 PR #388(커밋 `dcaa670`)로 `main`에 들어갔습니다. 기본은 약 1초에 요약 한 줄이고, 실행 인자 `log_handoff_frames:=true`(인식 프로그램을 직접 돌릴 때는 `--log-handoff-frames`)를 주면 예전처럼 영상 한 장마다 줄을 찍습니다.
+- **A 확인(2026-12-10, `main` `697f6a6`):** `PYTHONPATH=src python3 -m pytest tests/unit/test_ai_runner.py -q` → 28건 모두 통과(`test_cli_opencv_run_imports_no_torch` 포함).
+- **E 할 일:** 이 시험을 「기존 실패」에서 빼도 됩니다.
+- **확인하지 않은 것:** 이 변경 뒤 전체 시험(`pytest tests`)은 다시 돌리지 않았습니다. 확인한 것은 위 파일 하나입니다.
+- **근거:** `main` `697f6a6`. `tests/unit/test_ai_runner.py` 653행(시험 시작)·672행(마지막 줄 비교), `scripts/run_pipeline.py` 119행(`--log-handoff-frames`)·895행(`HandoffProbe(frame_log=…)`).
+
 ### EA-10 E가 끊겼을 때 분류 팔이 멈추는지 확인하는 방법 (복구 ⑤, 2026-12-09)
 
 - **배경:** E 작업계획 12/9의 복구 시나리오 ⑤ 「E 끊김 시 분류 팔 멈춤」은 E의 시나리오 하네스(가짜 분류 팔)로는 확인할 수 없어 아직 실행하지 못했습니다(하네스의 S4·S6은 로봇 끊김·E 재시작으로 다른 장면입니다). E 쪽에서 할 수 있는 확인과 A 쪽 구현을 코드로 맞춰 보았습니다.
@@ -413,6 +435,20 @@
 - **미회신 영향:** E는 복구 ⑤를 달성으로 표시하지 않고 「표 오래됨까지 확인(양쪽 따로), 연결 확인 못 함」으로 기록합니다.
 - **근거:** E 작업계획 §5 12/9 ⑤, E 상세설계 §9, A 로봇 실행 상세설계 §5.6(2026-12-02, A 작업 기록 #538), `robot_ws/src/robot_server_package/robot_server_package/sort_manager.py` 1196~1198행.
 
+**담당자 A 회신 (2026-12-09)**
+
+- **판정:** 12/10 통합 첫날 점검 항목으로 받습니다(A 결정 2026-12-09). E 요청의 ①~④를 통합 첫날 E와 같이 확인합니다. 통합 전에 A가 따로 확인한 것은 없습니다.
+- **A가 지금 아는 것(코드를 읽은 것):**
+  - ① 물류 연동을 켠 실행은 놓을 상자 표가 3 s 넘게 오래되면 새 목표를 `PLACE_TABLE_TIMEOUT`으로 받지 않습니다. E가 적은 `sort_manager.py` 1196~1198행이 지금 `main`에서도 맞습니다.
+  - ②·③ 분류 팔은 구역을 쥔 동안 임대가 끝나기 전에 같은 `lease_id`로 다시 요청해 갱신합니다. 갱신 실패·`LEASE_MISMATCH`·`AGENT_OFF`·서비스 없음이면 새 목표를 받지 않고, 진행 중인 한 건은 든 채 멈추지 않고 끝까지 합니다.
+  - A 확인(2026-12-09, Gazebo, 통합 실행 파일): 분류 팔이 `HZ_CELL_1`을 허가받은 뒤 임대 20 s가 끝나자 E가 만료(`LEASE_EXPIRED`)로 풀었습니다. E 판단 규칙은 팔이 구역 밖이고 빈손일 때만 만료로 풀므로, 그때 E는 팔을 구역 밖·빈손으로 본 것입니다. A가 팔 위치를 따로 확인하지는 않았습니다. 갱신이 없었던 이유는 A가 아직 모릅니다. ②를 볼 때 같이 봅니다.
+  - ④ E를 다시 켠 뒤 분류 팔이 언제 새 목표를 받는지는 A도 통합에서 본 적이 없습니다. [A 협업 요청](A담당_협업_요청_초안.md) E-14(E를 다시 켜면 운전 모드가 일시 정지로 되살아남)와 이어지는 항목입니다.
+- **한계:** 12/10에는 놓을 상자 관측 문제([A 협업 요청](A담당_협업_요청_초안.md) B-25) 때문에 볼트가 놓이지 않을 수 있습니다. 그 경우 ③(팔이 든 채로 E를 끔)은 그날 볼 수 없습니다.
+- **근거:** `main` `1259ddf`. `robot_ws/src/robot_server_package/robot_server_package/sort_manager.py` 1196~1198행, `robot_ws/src/robot_server_package/robot_server_package/arm_zone_lock.py` 머리 주석 7행(임대 갱신)·12~13행(갱신 실패 등이면 새 목표 거부, 진행 중인 한 건은 끝까지), `robot_ws/src/central_agent/config_warehouse/agent.yaml` 10행(`lease_s: 20.0`), `robot_ws/src/central_agent/central_agent/planner.py` 468~473행(`arm_lease_done`: 임대가 끝났고 팔 사본이 오래되지 않았으며 구역 밖·빈손일 때만)·447~449·492~493행(그때 `LEASE_EXPIRED`로 풂).
+- **영향 담당:** A(분류 팔 실행 관리자·구역 잠금), E(중앙 에이전트 끄기·켜기).
+- **결정 시점:** 12/10 통합 첫날.
+- **미결 영향:** 확인 전까지 E 복구 ⑤는 E가 적은 대로 「양쪽 따로 확인」 상태입니다.
+
 ### EA-11 12/10 통합 실행: C 실행 관리자 설정·이동 로봇 연결부 확인 (2026-12-09)
 
 - **배경:** E 쪽 통합 실행 명령을 [E 통합 실행 명령](E담당_통합_실행_명령.md)에 정리했습니다. 정리하면서 A 협업 요청 E-11·E-12에 적힌 아래 문제가 `main`(2026-12-09)에서도 그대로인 것을 확인했습니다. 통합 날 분류 팔이 E의 표를 쓰는지가 걸려 있어 올립니다.
@@ -424,6 +460,26 @@
 - **제안 기한:** 12/10 통합 시작 전.
 - **미회신 영향:** 1번이 안 되면 통합에서 분류 팔이 E 표 없이 고정 좌표로 놓습니다(E 상자 교체가 분류에 반영되지 않음). E는 위 4번 제안대로 진행합니다.
 - **근거:** 2026-12-09 `main` 기준. `scripts/c_stack.launch.py`(두 인자 없음), `robot_ws/src/robot_server_package/robot_server_package/sort_manager.py` 1196~1198·1293~1304행, A 요청 E-11·E-12, [E 통합 실행 명령](E담당_통합_실행_명령.md) §3·§4.
+
+**담당자 A 회신 (2026-12-09)**
+
+- **판정:** 1번 풀림(PR #382로 `main` 반영), 2번 확인(따로 띄울 필요 없음), 3번 동의, 4번은 12/10 각각 누름에 동의하고 그 뒤 한 번에 시작은 A 제안(A 결정 2026-12-09). 아래는 `main`(2026-12-09, PR #382·#383·#385 병합 뒤)의 파일을 A가 읽어 확인한 것입니다.
+- **구체안:**
+
+  | # | E가 물은 것 | A 답 |
+  |---|---|---|
+  | 1 | C 실행 관리자 `--logistics`·`--zone-lock-enabled` | **풀림.** PR #382로 `scripts/c_stack.launch.py`에 `logistics`·`zone_lock`·`place_layout` 인자가 생겼고(기본 꺼짐), 켜면 C 실행 관리자에 `--logistics`·`--zone-lock-enabled`를 넘깁니다. 통합 실행 파일 `scripts/integration_stack.launch.py`는 `cell`·`agent`를 함께 켜면(둘 다 기본 켬) 이 값을 켜서 넘깁니다(`zone_lock` 기본 `true`). 이때 B 놓는 점 계산도 놓을 상자 표를 쓰고(`--place-table`), B 색 상자 관측기(`scripts/b_color_bin_observer.py`)도 같이 뜹니다. 띄우는 명령은 README 「통합 실행(분류 셀 + 이동 로봇 + 중앙 에이전트)」 절입니다. 12/10에는 A가 띄웁니다 |
+  | 2 | 연결부 창고 판 실행 명령, `serialNumber`·`manufacturer` | **따로 띄울 필요 없음.** 통합 실행 파일이 `eyetoarm_amr.launch.py`를 창고 판 설정으로 띄웁니다. 연결부 설정은 `vda_connector_warehouse.yaml` 그대로, 노드 설정은 `amr_nodes_warehouse.yaml`의 실행용 사본입니다(사본은 MQTT 포트·교대 구역 잠금·파레트 이름·도킹 방식·길 그래프 경로만 바꿈). `amr_nodes_warehouse.yaml`의 `manufacturer: eyetoarm`·`serial_number: amr_1`은 사본에서도 그대로이고, E 창고 판 `config_warehouse/agent.yaml`의 `serials: [amr_1]`·`manufacturer: eyetoarm`과 같습니다. 파레트 이름은 `pallet_p1`·`pallet_p2`로 맞췄습니다(PR #382, E `config_warehouse/slots.yaml`의 `load_id`와 같음) |
+  | 3 | E 시뮬 시간 | **동의.** 통합 실행 파일이 E `agent_node`를 `use_sim_time: True`, `restore` 기본 `false`(인자 `agent_restore`)로 띄웁니다. E는 Gazebo 월드 생성 서비스(`/world/<world_name>/create`)가 뜬 것을 확인한 뒤에 띄우므로 `/clock` 순서는 따로 맞출 필요 없습니다 |
+  | 4 | 분류 시작 순서 | **12/10은 동의, 그 뒤는 A 제안.** 12/10 통합에서는 E 제안대로 E `START` 먼저, 분류 팔 `START`(`/c_sort_goal_receiver/start_run`) 다음으로 각각 누릅니다. README 「통합 실행」 절의 시작 명령도 이 순서입니다. A 확인(2026-12-09, Gazebo, 통합 실행 파일): 이 순서로 둘 다 수락됐고 놓을 상자 표가 분류 팔에 도착했습니다. 처음 확인 때 E 설정은 강의실 판 `config` 사본이었습니다. A 확인(2026-12-09, Gazebo, 격리 실행, 시뮬 속도 실시간의 약 0.36배로 공식 측정 아님): 창고 판 `config_warehouse` 사본(포트만 바꿈)으로도 E가 창고 배치(`sort_warehouse_racks_v1`, 파레트 P1·P2, 보관 자리 없음)로 떴고, `amr_1` `ONLINE`, E `START` 수락 뒤 분류 팔 `START` 수락, 놓을 상자 표 도착, 교대 구역 `HZ_CELL_1` 잠금 허가까지 확인했습니다. 볼트 목표는 모두 `INVALID_TARGET`이었습니다(B-25). A 확인(2026-12-09, Gazebo, 통합 실행 파일, 대시보드): 분류 팔 `START`만 누르고 E `START`를 누르지 않으면 분류 실행은 시작되지만, 분류 팔의 교대 구역 요청이 `AGENT_OFF`로 거절되어 팔이 움직이지 않았고 화면에는 그 사유가 나오지 않았습니다. E `START`를 누른 뒤에는 구역이 허가됐습니다. **A 제안:** 운영자가 시작을 한 번만 눌러도 E와 분류 팔이 함께 시작되게 합니다(A 요청 E-11의 (나) E `START`가 `start_run`을 부름, 또는 화면의 시작 하나가 둘을 차례로 보냄). 어느 쪽으로 할지는 E·화면 담당이 정해 주십시오. 12/10 통합 뒤에 정해도 됩니다 |
+
+  - **E 설정 폴더:** 통합 실행 파일의 `agent_config_dir` 기본값이 PR #385로 창고 판 `robot_ws/src/central_agent/config_warehouse`로 바뀌었습니다. 인자를 따로 줄 필요 없습니다. 강의실 판으로 띄우려면 `agent_config_dir:=robot_ws/src/central_agent/config`와 그에 맞는 월드를 줍니다.
+  - **알려진 한계:** 지금은 볼트가 놓이지 않습니다. B 색 상자 관측 가운데가 밀려 놓는 점이 `INVALID_TARGET`으로 거부됩니다([A 협업 요청](A담당_협업_요청_초안.md) B-25). 그래서 상자가 차지 않아 E의 운반 order까지는 이 실행 파일로 아직 확인하지 못했습니다.
+  - **A 인식 Python:** PR #383으로 A 인식용 Python을 저장소 `.venv` → `.venv-a` 순서로 찾고, 둘 다 없으면 시작 전에 멈춥니다.
+- **근거:** `main` 2026-12-09(PR #385 병합 `c9b0092`). `scripts/c_stack.launch.py` 45~48·122행(A 인식 Python 고르기, PR #383), 156~164행(`--place-table`), 186~189행(`--logistics`·`--zone-lock-enabled`), 251~257행(`logistics`·`zone_lock`·`place_layout` 인자). `scripts/a_python_select.py` 5~7·16행(`.venv` → `.venv-a`, 없으면 멈춤). `scripts/integration_stack.launch.py` 21행(강의실 판 띄우기), 64·122행(`agent_config_dir` 기본 `config_warehouse`), 104행(`zone_lock`), 109행(`pallets`), 117~118행(창고 판 설정), 124행(`agent_restore`), 221~235행(C에 `logistics`·`zone_lock` 넘김, B 관측기), 245~249행(E `use_sim_time`·`restore`), 266~268·279~280행(노드 설정 사본, 연결부 실행), 294행 `_after_world`(월드 생성 서비스 확인 뒤 E·이동 로봇). `scripts/integration_setup.py` 100~125행(`amr_params_copy`). `robot_ws/src/eyetoarm_amr/config/amr_nodes_warehouse.yaml` 22~23행·51행. `robot_ws/src/central_agent/config_warehouse/agent.yaml` 26·36행, `slots.yaml` 37~38행. README 「통합 실행(분류 셀 + 이동 로봇 + 중앙 에이전트)」.
+- **영향 담당:** A(통합 실행 파일·분류 팔·연결부, 12/10 실행), E(시작 순서, 한 번에 시작하는 방법), 화면 담당(한 번에 시작하는 방법), B(B-25 관측 가운데).
+- **결정 시점:** 1~3번 확정(2026-12-09). 4번은 12/10 각각 누름까지 확정, 한 번에 시작하는 방법은 E·화면 담당이 정함(12/10 통합 뒤도 됨). E 설정 폴더 기본값은 PR #385로 창고 판이 됨(2026-12-09).
+- **미결 영향:** 창고 판 `config_warehouse` 사본으로는 분류 시작·놓을 상자 표·교대 구역 잠금까지 확인했고(격리 실행, 공식 측정 아님), 볼트 놓기와 E 운반 order는 아직 확인하지 못했습니다. B-25가 풀리기 전에는 통합 실행에서 볼트가 놓이지 않아 상자 개수가 늘지 않습니다. 시작을 한 번에 하는 방법은 미결입니다.
 
 ## 4. 담당자 B(인식·주행)에게 요청 (2건)
 
