@@ -7,6 +7,7 @@ import threading
 import time
 
 import rclpy
+from rclpy.executors import ExternalShutdownException
 from controller_manager_msgs.srv import ListControllers
 from rclpy.node import Node
 
@@ -84,7 +85,7 @@ def main(args=None) -> int:
     node = ControllerRecovery()
     try:
         rclpy.spin(node)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
         node.destroy_node()

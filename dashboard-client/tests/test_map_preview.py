@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QApplication
 
 from eyetoarm.gui import theme
 from eyetoarm.gui.map_view import StaticMap
+from eyetoarm.gui.route_demo import RouteDemo
 
 
 MAP_PATH = (Path(__file__).resolve().parents[2] / "evaluation" / "logistics" /
@@ -46,3 +47,40 @@ def test_mock_pose_renders_at_known_grid_point(qt_app, size, center, yaw, dx, dy
 
 def test_outside_pose_keeps_static_map(qt_app):
     assert render((424, 424), (-8.0, 0.0, 0.0)) == render((424, 424))
+
+
+def test_live_pose_moves_and_clears_overlay(qt_app):
+    widget = StaticMap(MAP_PATH)
+    widget.resize(424, 424)
+    before = widget.grab().toImage()
+    widget.set_robot_poses(((-4.975, 2.5, 0.0),))
+    assert widget.grab().toImage().pixelColor(112, 112) == MARKER
+    widget.set_robot_poses(((-3.975, 2.5, 0.0),))
+    moved = widget.grab().toImage()
+    assert moved.pixelColor(152, 112) == MARKER
+    assert moved.pixelColor(112, 112) == before.pixelColor(112, 112)
+    widget.set_robot_poses(())
+    assert widget.grab().toImage() == before
+
+
+def test_demo_path_replaces_and_clears_on_warehouse_map(qt_app):
+    demo = RouteDemo(MAP_PATH)
+    demo.resize(550, 550)
+    demo.show()
+    qt_app.processEvents()
+    background = demo.map.grab().toImage()
+
+    def advance():
+        demo.advance.click()
+        return demo.map.grab().toImage()
+
+    first = advance()
+    assert first != background
+    replanned = advance()
+    assert replanned != first
+    assert advance() == replanned
+    next_goal = advance()
+    assert next_goal != replanned
+    assert advance() == next_goal
+    assert advance() == background
+    demo.close()

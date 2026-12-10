@@ -14,6 +14,7 @@ import math
 from dataclasses import dataclass, field
 
 from central_agent import recovery, registry, tasks, zonelock
+from central_agent.advisor import WAIT
 from central_agent.config import AgentConfig
 from central_agent.model import (
     PART_CLASSES, AgentMode, Fill, Holder, Pallet, PalletState as P, Priority, SlotKind, SortPlan,
@@ -144,7 +145,7 @@ def estimate_use(world: World, serial: str, task: Task, prm: Params) -> float:
 # 로봇 작업 없이 표·파레트 상태만 바꾸는 결정(일시정지 중에도 함)
 TABLE_DECISIONS = (D.DEACTIVATE, D.ACTIVATE, D.SET_SORT_PLAN, D.NOTIFY)
 
-def decide(world: World, now_ns: int, prm: Params) -> list[Decision]:
+def decide(world: World, now_ns: int, prm: Params, advisor=None) -> list[Decision]:
     out: list[Decision] = []
     mode = world.agent.mode
 
@@ -215,7 +216,7 @@ def decide(world: World, now_ns: int, prm: Params) -> list[Decision]:
     out += _lock_decisions(world, now_ns, prm)
     # 같은 tick에 취소한 작업은 배정·보내기 후보에서 뺀다(apply가 취소를 먼저 반영하므로, #261)
     canceled = {d.task_id for d in out if d.kind == D.CANCEL_TASK}
-    out += _assign(world, avail, now_ns, prm, canceled)
+    out += _assign(world, avail, now_ns, prm, canceled, advisor)
     out += _dispatch(world, {d.task_id for d in out if d.kind == D.GRANT_LOCK}, canceled)
     return out
 
@@ -504,7 +505,7 @@ def _swap_fits_low(world: World, serial: str, t: Task, prm: Params) -> bool:
 
 
 def _assign(world: World, avail: dict[str, str], now_ns: int, prm: Params,
-            skip: set[str] = frozenset()) -> list[Decision]:
+            skip: set[str] = frozenset(), advisor=None) -> list[Decision]:
     """로봇마다 한 tick에 새 작업 최대 1건. 순위 → 생긴 순서. §6.1 ③④, §6.3.
 
     1) 충전 중이 아닌 로봇부터 배정한다. 이번 tick에 맡긴 작업은 다른 로봇에 또 주지 않는다
@@ -530,6 +531,7 @@ def _assign(world: World, avail: dict[str, str], now_ns: int, prm: Params,
             continue
         if any(p.on_robot == serial for p in world.pallets.values()):
             continue
+        cands = []
         for t in pending:
             if t.task_id in taken:
                 continue
@@ -537,9 +539,13 @@ def _assign(world: World, avail: dict[str, str], now_ns: int, prm: Params,
                     and not _swap_fits_low(world, serial, t, prm):
                 continue
             if _can_take(world, serial, t, prm):
-                out.append(Decision(D.ASSIGN, task_id=t.task_id, serial=serial))
-                taken.add(t.task_id)
-                break
+                cands.append(t)
+        if cands:
+            t, note = _choose(world, serial, cands, prm, advisor)
+            if t is None:                      # LLM 답을 기다리는 중(제한 시간 안): 이번 tick은 배정 안 함
+                continue
+            out.append(Decision(D.ASSIGN, task_id=t.task_id, serial=serial, note=note))
+            taken.add(t.task_id)
     # 「꽉 참」 운반이 남아 기다리면 충전을 멈춘다. 멈춘 뒤에는 LOW_BATTERY(회복 전)로 다음
     # tick에 그 운반을 맡는다. 회복 기준을 넘었으면 decide 처음에 이미 멈춤.
     for serial in charging:
@@ -552,6 +558,58 @@ def _assign(world: World, avail: dict[str, str], now_ns: int, prm: Params,
             out.append(Decision(D.STOP_CHARGING, serial=serial, value='SWAP_WAITING'))
             taken.add(t.task_id)                 # 다른 충전 중 로봇은 이 운반 때문에 멈추지 않음
     return out
+
+
+def _choose(world: World, serial: str, cands: list[Task], prm: Params,
+            advisor) -> tuple[Task | None, str]:
+    """맡을 수 있는 후보(순위 순) 가운데 하나. 기본은 첫 번째(규칙 순위).
+
+    LLM 조언자(E-19)는 후보가 둘 이상이고 첫 후보가 안전 작업(P0 복구·P1 교체·P2 긴급 충전)이
+    아닐 때만 부른다. 답이 없거나 후보에 없으면 규칙 순위를 쓴다. 조언자가 WAIT을 주면 이 로봇의 배정을
+    미룬다(조언자가 제한 시간 안에서만 WAIT을 준다). 판단 주기 자체는 막히지 않는다.
+    """
+    first = cands[0]
+    if advisor is None or len(cands) < 2 or first.priority <= Priority.URGENT_CHARGE:
+        return first, ''
+    options = [_describe(world, serial, t, prm) for t in cands]
+    context = _advice_context(world, serial, prm)
+    try:
+        advice = advisor.advise(serial, options, context)
+    except Exception:                       # noqa: BLE001 조언자 오류가 판단을 막지 않게
+        advice = None
+    if advice is WAIT:                      # 답을 기다림: 안 미루면 첫 후보가 바로 나가 답이 쓸모없어짐
+        return None, 'WAIT'
+    if advice is None:
+        return first, ''
+    chosen = next((t for t in cands if t.task_id == advice.task_id), None)
+    if chosen is None:
+        return first, ''
+    return chosen, f'LLM: {advice.reason}' if advice.reason else 'LLM'
+
+
+def _describe(world: World, serial: str, t: Task, prm: Params) -> dict:
+    d = {'task_id': t.task_id, 'kind': t.kind, 'priority': t.priority}
+    if t.pallet_id:
+        d['pallet_id'] = t.pallet_id
+    if t.from_slot:
+        d['from'] = t.from_slot
+    if t.to_slot:
+        d['to'] = t.to_slot
+    if t.kind == TaskKind.MOVE_PALLET:
+        d['est_battery_use_pct'] = round(estimate_use(world, serial, t, prm), 1)
+    return d
+
+
+def _advice_context(world: World, serial: str, prm: Params) -> dict:
+    v = world.amrs[serial]
+    return {
+        'battery_pct': round(v.soc, 1),
+        'battery_band': 'LOW' if v.soc < prm.battery_low else 'OK',
+        'robot_node': v.last_node_id,
+        'pallets': {p.pallet_id: {'state': p.state, 'slot': p.slot_id,
+                                  'fill': registry.pallet_fill(world, p.pallet_id)}
+                    for p in world.pallets.values()},
+    }
 
 
 def _can_take(world: World, serial: str, t: Task, prm: Params) -> bool:

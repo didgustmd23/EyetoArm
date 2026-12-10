@@ -79,10 +79,12 @@ class Proc:
 
 
 class Runner(Ctx):
-    def __init__(self, host: str, port: int, out: Path, config_dir: str = '') -> None:
+    def __init__(self, host: str, port: int, out: Path, config_dir: str = '',
+                 llm: str = '', llm_model: str = '') -> None:
         import paho.mqtt.client as mqtt
         self.out = out
         self.config_dir = config_dir          # 비우면 E 노드 기본 설정(강의실 판)
+        self.llm, self.llm_model = llm, llm_model   # 비우면 LLM 조언 끔(설정 파일 그대로)
         self.inbox: queue.Queue[tuple[str, dict]] = queue.Queue()
         self.client = mqtt.Client(client_id=f'scenario_runner_{os.getpid()}', clean_session=True)
         self.client.on_message = self._on_message
@@ -136,6 +138,10 @@ class Runner(Ctx):
                 '-p', f'state_file:={log_dir / "state.json"}']
         if self.config_dir:
             args += ['-p', f'config_dir:={self.config_dir}']
+        if self.llm:
+            args += ['-p', f'llm_backend:={self.llm}']
+            if self.llm_model:
+                args += ['-p', f'llm_model:={self.llm_model}']
         return args
 
     def restart_agent(self) -> None:
@@ -177,12 +183,26 @@ class Runner(Ctx):
         verdict = self._drive(sc)
         for p in self.procs.values():
             p.stop()
+        self._note_llm(log_dir)
         return {'scenario': sc.name, 'title': sc.title, 'expect': sc.expect,
                 'result': 'PASS' if verdict.ok else 'FAIL', 'reason': verdict.reason,
                 'seconds': round(time.monotonic() - t0, 1), 'notes': self.notes,
                 'logs': str(log_dir),
                 'event_log': next((str(x) for x in sorted(log_dir.glob('central_agent-*.jsonl'))),
                                   '')}
+
+    def _note_llm(self, log_dir: Path) -> None:
+        """LLM 조언을 켰으면 사건 기록에서 LLM이 고른 배정 수와 호출 실패 수를 notes에 적는다."""
+        if not self.llm:
+            return
+        picks = fails = 0
+        for f in sorted(log_dir.glob('central_agent-*.jsonl')):
+            for line in f.read_text(encoding='utf-8').splitlines():
+                if '"event":"llm_assign"' in line:
+                    picks += 1
+                elif '"event":"llm"' in line and '실패' in line:
+                    fails += 1
+        self.notes.append(f'LLM({self.llm}) 고른 배정 {picks}건, 호출 실패 {fails}건')
 
     def _drive(self, sc: Scenario) -> Verdict:
         ready_by = time.monotonic() + 20
@@ -239,6 +259,9 @@ def main(argv: list[str] | None = None) -> None:
                     help='E 설정 폴더(예: 창고 판 config_warehouse). 비우면 기본 설정(강의실 판)')
     ap.add_argument('--interval-s', type=float, default=0.0,
                     help='개수 하나 올리는 간격 s(시나리오 기본값 대신). 파레트가 둘뿐인 설정은 느리게')
+    ap.add_argument('--llm', default='', choices=['', 'ollama', 'claude'],
+                    help='LLM 조언을 켠다(A 요청 E-19). 비우면 끔. 설정 파일은 고치지 않음')
+    ap.add_argument('--llm-model', default='', help='--llm 모델 이름(비우면 설정 파일 값)')
     ap.add_argument('--out', default='',
                     help='결과 폴더(기본 <저장소>/outputs/central_agent/scenarios/<시각>)')
     a = ap.parse_args(argv)
@@ -250,7 +273,8 @@ def main(argv: list[str] | None = None) -> None:
         'scenarios' / stamp
     out.mkdir(parents=True, exist_ok=True)
 
-    runner = Runner(a.host, a.port, out, str(Path(a.config_dir).resolve()) if a.config_dir else '')
+    runner = Runner(a.host, a.port, out, str(Path(a.config_dir).resolve()) if a.config_dir else '',
+                    a.llm, a.llm_model)
     results = []
     try:
         for name in a.scenarios:

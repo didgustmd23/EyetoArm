@@ -16,12 +16,12 @@ from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import AppendEnvironmentVariable, DeclareLaunchArgument, IncludeLaunchDescription, SetEnvironmentVariable
+from launch.actions import AppendEnvironmentVariable, DeclareLaunchArgument, ExecuteProcess, SetEnvironmentVariable, Shutdown
 from launch.conditions import IfCondition, UnlessCondition
-from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import Command, FindExecutable, IfElseSubstitution, LaunchConfiguration
+from launch.substitutions import Command, FindExecutable, LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
+from launch_ros.substitutions import ExecutableInPackage
 
 SIM = Path(__file__).resolve().parent.parent / "simulation"
 DDS_PROFILE = Path(__file__).resolve().parent.parent / "config" / "dds" / "fastdds_large_image.xml"
@@ -72,9 +72,16 @@ def generate_launch_description():
         SetEnvironmentVariable("FASTRTPS_DEFAULT_PROFILES_FILE", str(DDS_PROFILE)),
         AppendEnvironmentVariable("GZ_SIM_RESOURCE_PATH", str(SIM / "models")),
         *[AppendEnvironmentVariable("GZ_SIM_RESOURCE_PATH", p) for p in sorted(resource_paths)],
-        IncludeLaunchDescription(
-            PythonLaunchDescriptionSource(os.path.join(get_package_share_directory("ros_gz_sim"), "launch", "gz_sim.launch.py")),
-            launch_arguments={"gz_args": IfElseSubstitution(gui, if_value=["-r --physics-engine ", physics_engine, " ", world], else_value=["-s -r --physics-engine ", physics_engine, " ", world])}.items(),
+        ExecuteProcess(
+            cmd=[ExecutableInPackage(package="ur5e_moveit_config", executable="eyetoarm_gz_server"),
+                 world, physics_engine],
+            name="gazebo_server", output="screen", sigterm_timeout="20",
+        ),
+        # ros_gz_sim의 gz_sim.launch.py는 /bin/sh -c로 감싸 띄워 SIGINT가 GUI에 닿지 않는다(SIGTERM까지 감). 직접 띄운다.
+        # 창을 닫으면 전체를 끈다(이전 on_exit_shutdown:=true와 같음)
+        ExecuteProcess(
+            cmd=["gz", "sim", "-g", "--force-version", "8"],
+            name="gazebo_gui", output="screen", condition=IfCondition(gui), on_exit=Shutdown(),
         ),
         # publish_frequency: /tf 발행 상한(기본 20 Hz). 카메라(sim 40 Hz)보다 낮으면 촬영 시각 TF를 다음 발행까지 기다려
         # 50 ms TF 대기 한도를 넘는 프레임이 생긴다. 50 Hz에서 tf_late 0, TF 대기 즉시 100%(A 측정 #197·#198)

@@ -24,9 +24,10 @@ WALL0 = 1796187600.0
 class Loop:
     """1 s마다: 가짜 분류 팔 → E 입력, 가짜 로봇 1 s 진행 → E 입력, E tick → 가짜 상대에 전달."""
 
-    def __init__(self, classes=('BOLT_A',), interval_s=1.0, sorter=None, **amr_kw):
+    def __init__(self, classes=('BOLT_A',), interval_s=1.0, sorter=None, advisor=None, log=None,
+                 **amr_kw):
         cfg = load_config(CONFIG_DIR)
-        self.core = AgentCore(cfg, build_world(cfg))
+        self.core = AgentCore(cfg, build_world(cfg), log=log, advisor=advisor)
         self.amr = FakeAmr(Settings(nodes=nodes_from_config(str(CONFIG_DIR)), drive_s=2.0,
                                     action_s=1.0, **amr_kw))
         self.sorter = FakeSorter(classes, interval_s, **(sorter or {}))

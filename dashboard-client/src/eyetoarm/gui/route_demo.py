@@ -1,12 +1,11 @@
-"""BC-01 창고 격자와 모의 경로. 목표 ID는 예제에서 직접 지정한다."""
+"""BC-01의 경로 갱신과 삭제를 창고 지도에서 재생한다."""
 
 from dataclasses import dataclass
+from pathlib import Path
 
-from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
-from eyetoarm.gui import theme
+from eyetoarm.gui.map_view import StaticMap
 from eyetoarm.gui.widgets import label, pill
 
 Point = tuple[float, float]
@@ -42,52 +41,19 @@ class DemoRouteState:
         return True
 
 
-FIRST = DemoPath("A", 10, ((1, 2), (3, 2), (3, 7), (8, 7)))
-REPLAN = DemoPath("A", 20, ((2, 2), (5, 2), (5, 7), (8, 7)))
-NEXT_GOAL = DemoPath("B", 30, ((4, 2), (6, 2), (6, 4), (9, 4)))
-
-
-class RouteGrid(QWidget):
-    def __init__(self, state: DemoRouteState) -> None:
-        super().__init__()
-        self.state = state
-        self.setMinimumHeight(230)
-        self.setAccessibleName("창고 모의 경로 격자")
-
-    def paintEvent(self, event) -> None:  # noqa: N802
-        with QPainter(self) as painter:
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-            area = QRectF(self.rect()).adjusted(12, 12, -12, -12)
-            painter.fillRect(area, QColor(theme.BG))
-            painter.setPen(QPen(QColor(theme.LINE), 1))
-
-            def point(x: float, y: float) -> QPointF:
-                return QPointF(area.left() + x * area.width() / 10, area.bottom() - y * area.height() / 10)
-
-            for index in range(11):
-                painter.drawLine(point(index, 0), point(index, 10))
-                painter.drawLine(point(0, index), point(10, index))
-            if self.state.path is None:
-                painter.setPen(QColor(theme.DIM))
-                painter.drawText(area, Qt.AlignmentFlag.AlignCenter, "표시할 계획 경로 없음")
-                return
-
-            vertices = QPolygonF([point(x, y) for x, y in self.state.path.points])
-            painter.setPen(QPen(QColor(theme.ACCENT), 3))
-            painter.drawPolyline(vertices)
-            painter.setBrush(QColor(theme.ACCENT))
-            painter.drawEllipse(vertices[0], 5, 5)
-            painter.setBrush(QColor(theme.BG))
-            painter.drawEllipse(vertices[-1], 6, 6)
+# 창고 후보 지도의 북쪽 통로를 따라 그리는 예제 좌표(m).
+FIRST = DemoPath("A", 10, ((-6.225, 2.8), (-4.0, 2.8), (-0.60, 2.8)))
+REPLAN = DemoPath("A", 20, ((-5.8, 2.8), (-4.0, 2.95), (-0.60, 2.8)))
+NEXT_GOAL = DemoPath("B", 30, ((-4.0, 2.8), (-0.60, 2.8), (-0.60, 3.8), (0.16, 3.8)))
 
 
 class RouteDemo(QWidget):
     """버튼을 누를 때마다 한 사건을 재생해 지도 갱신 결과를 보여준다."""
 
-    def __init__(self) -> None:
+    def __init__(self, map_path: Path) -> None:
         super().__init__()
         self.state = DemoRouteState()
-        self.grid = RouteGrid(self.state)
+        self.map = StaticMap(map_path)
         self.status = label("", "Caption", wrap=True)
         self.advance = pill("다음 사건", "small")
         reset = pill("처음부터", "small")
@@ -100,7 +66,7 @@ class RouteDemo(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addLayout(actions)
         layout.addWidget(self.status)
-        layout.addWidget(self.grid, 1)
+        layout.addWidget(self.map, 1)
         self.steps = (
             self._first_path, self._replan, self._late_path,
             self._new_goal, self._old_goal_ended, self._finish,
@@ -114,7 +80,7 @@ class RouteDemo(QWidget):
         self.step = 0
         self.status.setText("다음 사건을 눌러 모의 주행을 시작하세요.")
         self.advance.setEnabled(True)
-        self.grid.update()
+        self.map.set_path(())
 
     def _advance(self) -> None:
         message = self.steps[self.step]()
@@ -123,7 +89,7 @@ class RouteDemo(QWidget):
         path = self.state.path
         current = f"표시 중 · 목표 {path.goal_id} · 예제 stamp {path.stamp}" if path else "표시 중인 경로 없음"
         self.status.setText(f"{message}  |  {current}")
-        self.grid.update()
+        self.map.set_path(path.points if path else ())
 
     def _first_path(self) -> str:
         self.state.start_goal("A")

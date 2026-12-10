@@ -69,7 +69,7 @@ from PySide6.QtWidgets import (
 from eyetoarm.gui import motion, theme
 from eyetoarm.gui.client import ACK_METRIC_BOUNDARY
 from eyetoarm.gui.gz_view_relay import DEFAULT_PORT as VIEW_PORT
-from eyetoarm.gui.logistics import SCENES, LogisticsDisplay, load_example
+from eyetoarm.gui.logistics import SCENES, LogisticsDisplay, load_example, map_robot_poses
 from eyetoarm.gui.map_view import StaticMap
 from eyetoarm.gui.relay_view import DEFAULT_PORT as RELAY_PORT
 from eyetoarm.gui.widgets import (
@@ -589,13 +589,16 @@ class MainWindow(QMainWindow):
         content = QGridLayout()
         content.setSpacing(10)
         map_card = Card("창고 지도", "모의 경로" if local_demo else "후보 지도")
+        map_path = _configured_map_path()
+        self.logistics_map: StaticMap | None = None
         if local_demo:
             from eyetoarm.gui.route_demo import RouteDemo
-            map_card.body.addWidget(RouteDemo(), 1)
+            map_card.body.addWidget(RouteDemo(map_path), 1)
         else:
-            map_path = _configured_map_path()
-            map_card.body.addWidget(StaticMap(map_path), 1)
-            map_card.body.addWidget(label("정적 후보 지도 · 로봇 위치·경로 미표시 · A/B 좌표 확인 전", "Caption", wrap=True))
+            self.logistics_map = StaticMap(map_path)
+            map_card.body.addWidget(self.logistics_map, 1)
+            if mqtt_enabled:
+                map_card.body.addWidget(label("MQTT 로봇 위치 · 계획 경로 연동 전", "Caption", wrap=True))
 
         tasks_card = Card("작업 목록", data_tag)
         self.logistics_tasks = label("작업 정보 연결 후 목록을 표시합니다.", "Caption", wrap=True)
@@ -769,11 +772,16 @@ class MainWindow(QMainWindow):
         self.logistics_status_note.setText(f"{source} · 순번 {sequence}")
         self.logistics_status_note.show()
         self._render_logistics(display)
+        if self.logistics_map is not None:
+            poses = () if retained else map_robot_poses(status.get("robots", []), self.logistics_map.map_id)
+            self.logistics_map.set_robot_poses(poses)
 
     def _clear_logistics_data(self) -> None:
         for value in (self.logistics_run_value, self.logistics_tasks,
                       self.logistics_robot_status, self.logistics_bin_count, self.logistics_alerts):
             value.setText(NO_VALUE)
+        if self.logistics_map is not None:
+            self.logistics_map.set_robot_poses(())
 
     def _render_logistics(self, display: LogisticsDisplay) -> None:
         self.logistics_run_value.setText(display.mode)
@@ -1865,6 +1873,9 @@ class MainWindow(QMainWindow):
     def _update_status(self) -> None:
         """250 ms 마다와 값 수신 때 부른다. 오래된 값은 현재값처럼 남기지 않는다."""
         self._refresh_agent_controls()
+        # AgentStatus는 시뮬레이션 시간으로 발행된다. 저속 Gazebo에서도 갱신 사이에 마커가 깜빡이지 않게 한다.
+        if self.logistics_map is not None and time.monotonic() - self._agent_status_received_at > 15.0:
+            self.logistics_map.set_robot_poses(())
         link, view = self.link, self.view
         for caption in (self.bolt_caption, self.nut_caption, *self._fit_labels):   # 창 크기가 바뀌어도 폭에 다시 맞춘다
             self._fit_line(caption)

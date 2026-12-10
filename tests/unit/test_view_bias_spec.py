@@ -109,7 +109,7 @@ class SpecConfigTest(unittest.TestCase):
             AiSegConfig(**base, axis_view_bias=doc)
 
     def test_repo_legacy_config_id_unchanged(self):
-        """운영 설정(기존 형식)의 설정 ID는 #270 전 값 그대로다(#259 기록 `6af8c944…`)."""
+        """돌린 추론이 없는 설정(기존 형식, 이전 운영 기본)의 설정 ID는 #270 전 값 그대로다(#259 기록 `6af8c944…`)."""
         cfg = load_ai_config(ROOT / "config/vision/ai_s1_08_axis_m2_viewbias.json")
         self.assertTrue(cfg.axis_view_bias.legacy)
         self.assertEqual(cfg.config_sha256, "6af8c9449eee3b297e35e6034906cf00b6704129f3a15a8b1b24c2ee505ecf3f")

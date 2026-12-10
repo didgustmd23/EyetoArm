@@ -40,6 +40,7 @@ from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchD
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
 
 ROOT = Path(__file__).resolve().parent.parent
 WH = ROOT / "evaluation" / "logistics" / "map_coords" / "warehouse_slam_v1"   # D 창고 후보(통합 판)
@@ -47,12 +48,22 @@ NAV2_CFG = ROOT / "config" / "nav2"
 BT_DIR = NAV2_CFG / "bt"
 
 
-def _params_copy(params_file: Path, docks_file: Path, x: float, y: float, yaw: float, nav_scan: str = "") -> str:
+def _params_copy(params_file: Path, docks_file: Path, x: float, y: float, yaw: float, nav_scan: str = "",
+                 namespace: str = "amr1", amcl_map_topic: str = "") -> str:
     """설정 사본에 AMCL 초기 위치와 dock_database 경로를 넣어 임시 파일로 쓴다.
-    nav_scan이 있으면 충돌 감시 스캔 토픽을 그것으로 바꿈(B-19, 비우면 설정 파일 값 scan_filtered)."""
+    nav_scan이 있으면 충돌 감시 스캔 토픽을 그것으로 바꿈(B-19, 비우면 설정 파일 값 scan_filtered).
+    비용 지도 스캔 토픽이 상대 이름이면 /<namespace>/…로 바꿈(B-21: 상대 이름은 /amr1/local_costmap/scan으로 풀려 아무것도 못 받음).
+    amcl_map_topic이 있으면 AMCL이 그 지도를 받음(반 칸 보정 지도, _amcl_map_copy)."""
     data = yaml.safe_load(params_file.read_text())
     if nav_scan:
         data["collision_monitor"]["ros__parameters"]["scan"]["topic"] = nav_scan
+    ns = namespace.strip("/")
+    for cm, layer in (("local_costmap", "voxel_layer"), ("global_costmap", "obstacle_layer")):
+        src = data[cm][cm]["ros__parameters"][layer]["scan"]
+        if not src["topic"].startswith("/"):
+            src["topic"] = f"/{ns}/{src['topic']}" if ns else f"/{src['topic']}"
+    if amcl_map_topic:
+        data["amcl"]["ros__parameters"]["map_topic"] = amcl_map_topic
     data["amcl"]["ros__parameters"]["initial_pose"] = {"x": x, "y": y, "z": 0.0, "yaw": yaw}
     data["docking_server"]["ros__parameters"]["dock_database"] = str(docks_file)
     # 도착 판정이 둘이라 기본 BT도 판정 이름을 넣은 B 사본을 씀(B-16). 정밀 BT는 BT_DIR/b_nav_to_pose_precise.xml
@@ -65,12 +76,39 @@ def _params_copy(params_file: Path, docks_file: Path, x: float, y: float, yaw: f
     return path
 
 
+def _amcl_map_copy(map_yaml: Path) -> str:
+    """AMCL 전용 지도 사본: 원점만 +해상도/2(x·y), 그림은 원본 그대로.
+    nav2_amcl 1.3.14 map.hpp MAP_WXGX·MAP_GXWX는 칸 i를 origin + i·res(모서리)로 보는데, map_server·비용 지도·지도 제작은
+    칸 가운데 origin + (i+0.5)·res라 AMCL만 반 칸 어긋남(D 창고 시험 RESULT.md: 보정 없으면 PRE 3/6, 있으면 6/6)."""
+    d = yaml.safe_load(map_yaml.read_text())
+    res = float(d["resolution"])
+    d["origin"] = [d["origin"][0] + res / 2, d["origin"][1] + res / 2, d["origin"][2]]
+    d["image"] = str((map_yaml.parent / d["image"]).resolve())
+    fd, path = tempfile.mkstemp(prefix="amr_amcl_map_", suffix=".yaml")
+    with open(fd, "w") as f:
+        yaml.safe_dump(d, f, sort_keys=False)
+    return path
+
+
 def nav2(context):
     lc = lambda n: LaunchConfiguration(n).perform(context)  # noqa: E731
     x, y, yaw = float(lc("x")), float(lc("y")), float(lc("yaw"))
-    params = _params_copy(Path(lc("params_file")), Path(lc("docks")), x, y, yaw, lc("nav_scan"))
+    ns = lc("namespace").strip("/")
+    half = lc("amcl_half_cell").lower() == "true"
+    amcl_topic = (f"/{ns}/amcl_map" if ns else "/amcl_map") if half else ""
+    params = _params_copy(Path(lc("params_file")), Path(lc("docks")), x, y, yaw, lc("nav_scan"), ns, amcl_topic)
     bringup = Path(get_package_share_directory("nav2_bringup")) / "launch" / "bringup_launch.py"
-    return [IncludeLaunchDescription(
+    extra = []
+    if half:   # AMCL 전용 지도 서버(자기 수명 관리자). 비용 지도·keepout은 원래 /<ns>/map 그대로
+        extra = [
+            Node(package="nav2_map_server", executable="map_server", name="amcl_map_server", namespace=ns,
+                 output="screen", parameters=[{"yaml_filename": _amcl_map_copy(Path(lc("map"))),
+                                               "topic_name": "amcl_map", "frame_id": "map", "use_sim_time": True}]),
+            Node(package="nav2_lifecycle_manager", executable="lifecycle_manager", name="lifecycle_manager_amcl_map",
+                 namespace=ns, output="screen",
+                 parameters=[{"autostart": True, "node_names": ["amcl_map_server"], "use_sim_time": True}]),
+        ]
+    return extra + [IncludeLaunchDescription(
         PythonLaunchDescriptionSource(str(bringup)),
         launch_arguments={
             "namespace": lc("namespace"),
@@ -119,6 +157,8 @@ def generate_launch_description():
                               description="파레트 인식기 스캔 토픽(들기 전에만 돌아 원래 scan, B-19 ②)"),
         DeclareLaunchArgument("rail_scan", default_value="scan",
                               description="레일 인식기 스캔 토픽. A 다리 지우기 필터가 생기면 scan_filtered (B-19 ②)"),
+        DeclareLaunchArgument("amcl_half_cell", default_value="true",
+                              description="true면 AMCL만 원점 +해상도/2 지도 사본을 받음(nav2_amcl 칸 모서리 규약 보정, D RESULT.md)"),
         DeclareLaunchArgument("nav_scan", default_value="",
                               description="충돌 감시 스캔 토픽. 비우면 설정 파일 값 scan_filtered(A 다리 지우기 필터, "
                                           "eyetoarm_amr launch가 띄움). 필터 없이 이 launch만 띄우면 scan (B-19)"),
