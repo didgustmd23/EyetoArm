@@ -42,7 +42,7 @@ from nav_msgs.msg import Odometry
 from rclpy.action import ActionClient
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.clock import Clock, ClockType
-from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
+from rclpy.executors import ExternalShutdownException, SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import BatteryState
@@ -533,7 +533,11 @@ def main():
     """연결부 노드 실행."""
     rclpy.init()
     node = VdaConnectorNode()
-    executor = MultiThreadedExecutor()
+    # 한 스레드 실행기: 여러 스레드 실행기는 /clock·odom처럼 자주 오는 입력만으로 코어 하나 가까이 써서 바꿈(#666·#671).
+    # 전제: 실행기 콜백(구독·타이머·서비스·액션 응답) 안에서는 기다리지 않는다. 주행·동작·영역 잠금의 기다림은
+    # 모두 실행기 밖 스레드(order·instant action·잠금 갱신 스레드)에서 Event로 하고, 콜백은 결과만 넘긴다.
+    # 콜백 안에 기다림(wait_future·sleep·잠금 대기 등)을 넣으면 그 결과를 줄 콜백이 돌지 못해 멈춘다.
+    executor = SingleThreadedExecutor()
     executor.add_node(node)
     try:
         executor.spin()
