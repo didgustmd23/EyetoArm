@@ -9,6 +9,14 @@ place_table_republish_s: 1.0       # 놓을 상자 표·잠금 상태 재발행.
 zone_lock:                         # 구역 이름·자리는 D layout.yaml의 zones·slots[].zone_id(12/2 회의: 자리별 두 구역)
   lease_s: 20.0                    # 임대 시간. 임시(12/2 계약, 분류 팔 한 건 시간을 잰 뒤)
 
+llm:                               # 계획 판단에 LLM 조언(A 요청 E-19). 기본 꺼짐. 설명은 config/agent.yaml
+  enabled: false
+  backend: ollama
+  model: qwen2.5:3b
+  url: http://localhost:11434
+  timeout_s: 3.0
+  recheck_s: 30.0
+
 battery:                           # §6.3, 계획 §2.8 값 미결 참고값(ts_power)
   low_percent: 30.0
   recover_percent: 60.0

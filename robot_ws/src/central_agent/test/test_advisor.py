@@ -1,0 +1,281 @@
+"""LLM 조언자 시험 (A 요청 E-19). 모델·네트워크 없이 가짜 백엔드로 확인한다."""
+
+from pathlib import Path
+
+import pytest
+
+from central_agent import advisor as adv
+from central_agent.advisor import Advice, LlmAdvisor, parse_choice
+from central_agent.config import load_config
+from central_agent.model import AmrView, Priority, Task, TaskKind, TaskState as T
+from central_agent.planner import Params, _assign, _choose
+from central_agent.registry import build_world
+
+CONFIG_DIR = Path(__file__).resolve().parent.parent / 'config'
+PRM = Params()
+IDS = {'T1', 'T2'}
+
+
+# ---- 답 검사 ----
+
+def test_parse_accepts_valid_choice():
+    a = parse_choice('{"pick": "T2", "reason": "배터리가 낮아 충전이 먼저"}', IDS)
+    assert a == Advice('T2', '배터리가 낮아 충전이 먼저')
+
+
+@pytest.mark.parametrize('text', [
+    '', 'no json here', '{"pick": "T9", "reason": "x"}',      # 후보에 없음
+    '{"pick": 2, "reason": "x"}', '{"reason": "x"}', '[1, 2]', '{broken',
+])
+def test_parse_rejects_invalid(text):
+    assert parse_choice(text, IDS) is None
+
+
+def test_parse_handles_fences_think_and_long_reason():
+    text = '<think>음...</think>```json\n{"pick": "T1", "reason": "' + 'ㅁ' * 500 + '"}\n```'
+    a = parse_choice(text, IDS)
+    assert a.task_id == 'T1' and len(a.reason) == adv.REASON_MAX_CHARS
+
+
+def test_parse_non_string_reason_becomes_empty():
+    assert parse_choice('{"pick": "T1", "reason": ["a"]}', IDS) == Advice('T1', '')
+
+
+# ---- 조언자: 기억·제한·실패 ----
+
+class FakeBackend:
+    name = 'fake'
+
+    def __init__(self, reply='{"pick": "T2", "reason": "이유"}', error=None):
+        self.reply, self.error, self.calls = reply, error, 0
+
+    def complete(self, system, user, timeout_s):
+        self.calls += 1
+        if self.error:
+            raise self.error
+        return self.reply
+
+
+def opts(*ids):
+    return [{'task_id': i, 'kind': 'GO_TO', 'priority': 3} for i in ids]
+
+
+def make(backend, **kw):
+    clock = {'t': 0.0}
+    a = LlmAdvisor(backend, threaded=False, clock=lambda: clock['t'], **kw)
+    return a, clock
+
+
+def test_asks_once_per_candidate_list_and_remembers():
+    b = FakeBackend()
+    a, _ = make(b)
+    first = a.advise('amr_1', opts('T1', 'T2'), {})
+    assert first is None and b.calls == 1                  # 첫 호출은 답이 오기 전이라 규칙으로
+    for _ in range(5):
+        assert a.advise('amr_1', opts('T1', 'T2'), {}) == Advice('T2', '이유')
+    assert b.calls == 1                                     # 같은 목록은 다시 묻지 않음
+
+
+def test_candidate_change_asks_again():
+    b = FakeBackend()
+    a, _ = make(b)
+    a.advise('amr_1', opts('T1', 'T2'), {})
+    a.advise('amr_1', opts('T1', 'T2', 'T3'), {})
+    assert b.calls == 2
+
+
+def test_battery_band_change_asks_again():
+    b = FakeBackend()
+    a, _ = make(b)
+    a.advise('amr_1', opts('T1', 'T2'), {'battery_band': 'OK'})
+    a.advise('amr_1', opts('T1', 'T2'), {'battery_band': 'LOW'})
+    assert b.calls == 2
+
+
+def test_recheck_after_interval_keeps_old_answer_meanwhile():
+    b = FakeBackend()
+    a, clock = make(b, recheck_s=30.0)
+    a.advise('amr_1', opts('T1', 'T2'), {})
+    clock['t'] = 31.0
+    b.reply = '{"pick": "T1", "reason": "새 답"}'
+    assert a.advise('amr_1', opts('T1', 'T2'), {}) == Advice('T2', '이유')   # 예전 답을 먼저 줌
+    assert b.calls == 2
+    assert a.advise('amr_1', opts('T1', 'T2'), {}) == Advice('T1', '새 답')
+
+
+def test_backend_error_falls_back_and_backs_off():
+    b = FakeBackend(error=TimeoutError('느림'))
+    events = []
+    a, clock = make(b, on_event=events.append)
+    for _ in range(4):
+        assert a.advise('amr_1', opts('T1', 'T2'), {}) is None
+    assert b.calls == 1                                     # 실패해도 recheck_s 동안 다시 안 부름
+    assert any('실패' in e for e in events)
+    clock['t'] = 31.0
+    a.advise('amr_1', opts('T1', 'T2'), {})
+    assert b.calls == 2
+
+
+def test_invalid_answer_is_dropped():
+    a, _ = make(FakeBackend(reply='{"pick": "T9", "reason": "x"}'))
+    a.advise('amr_1', opts('T1', 'T2'), {})
+    assert a.advise('amr_1', opts('T1', 'T2'), {}) is None
+
+
+def test_does_not_block_with_threaded_backend():
+    import threading
+    gate, started = threading.Event(), threading.Event()
+
+    class Slow(FakeBackend):
+        def complete(self, system, user, timeout_s):
+            started.set()
+            gate.wait(5)
+            return super().complete(system, user, timeout_s)
+
+    a = LlmAdvisor(Slow(), threaded=True)
+    assert a.advise('amr_1', opts('T1', 'T2'), {}) is None   # 바로 돌아옴
+    assert started.wait(2)
+    assert a.advise('amr_1', opts('T1', 'T2', 'T3'), {}) is None   # 호출 중이면 다른 목록은 규칙으로
+    gate.set()
+
+
+def test_from_config_off_by_default():
+    assert adv.from_config({}) is None
+    assert adv.from_config({'enabled': False}) is None
+    assert isinstance(adv.from_config({'enabled': True}), LlmAdvisor)
+
+
+def test_make_backend_rejects_unknown():
+    with pytest.raises(ValueError):
+        adv.make_backend({'backend': 'gpt'})
+
+
+def test_claude_backend_uses_sdk_and_checks_refusal():
+    class Block:
+        type = 'text'
+        text = '{"pick": "T1", "reason": "r"}'
+
+    class Resp:
+        stop_reason = 'end_turn'
+        content = [Block()]
+
+    seen = {}
+
+    class Client:
+        def with_options(self, **kw):
+            seen['opts'] = kw
+            return self
+
+        class messages:
+            @staticmethod
+            def create(**kw):
+                seen['req'] = kw
+                return Resp()
+
+    b = adv.ClaudeBackend('claude-haiku-5-5', client=Client())
+    assert parse_choice(b.complete('sys', 'user', 2.0), IDS).task_id == 'T1'
+    assert seen['opts'] == {'timeout': 2.0, 'max_retries': 0}
+    assert seen['req']['model'] == 'claude-haiku-5-5' and 'temperature' not in seen['req']
+    Resp.stop_reason = 'refusal'
+    with pytest.raises(RuntimeError):
+        b.complete('sys', 'user', 2.0)
+
+
+# ---- planner 연결 ----
+
+@pytest.fixture
+def world():
+    w = build_world(load_config(CONFIG_DIR))
+    w.amrs['amr_1'] = AmrView('amr_1')
+    w.amrs['amr_1'].soc = 80.0
+    return w
+
+
+def task(tid, priority, kind=TaskKind.GO_TO, created=0):
+    return Task(task_id=tid, kind=kind, priority=priority, created_ns=created, to_slot='PARK')
+
+
+class Spy:
+    def __init__(self, pick=None, reason='이유', error=False):
+        self.pick, self.reason, self.error, self.calls = pick, reason, error, []
+
+    def advise(self, serial, options, context):
+        self.calls.append((serial, options, context))
+        if self.error:
+            raise RuntimeError('boom')
+        return Advice(self.pick, self.reason) if self.pick else None
+
+
+def test_choose_without_advisor_is_rule_order(world):
+    c = [task('T1', Priority.CHARGE), task('T2', Priority.PARK)]
+    assert _choose(world, 'amr_1', c, PRM, None) == (c[0], '')
+
+
+def test_choose_uses_advice_with_reason(world):
+    c = [task('T1', Priority.STAGE_EMPTY), task('T2', Priority.CHARGE)]
+    spy = Spy('T2', '배터리 여유')
+    t, note = _choose(world, 'amr_1', c, PRM, spy)
+    assert t.task_id == 'T2' and note == 'LLM: 배터리 여유'
+    serial, options, ctx = spy.calls[0]
+    assert [o['task_id'] for o in options] == ['T1', 'T2'] and ctx['battery_pct'] == 80.0
+
+
+@pytest.mark.parametrize('spy', [Spy(None), Spy('T9'), Spy(error=True)])
+def test_choose_falls_back_to_rules(world, spy):
+    c = [task('T1', Priority.STAGE_EMPTY), task('T2', Priority.CHARGE)]
+    assert _choose(world, 'amr_1', c, PRM, spy) == (c[0], '')
+
+
+@pytest.mark.parametrize('top', [Priority.RECOVERY, Priority.SWAP, Priority.URGENT_CHARGE])
+def test_safety_tasks_never_go_to_llm(world, top):
+    spy = Spy('T2')
+    c = [task('T1', top), task('T2', Priority.PARK)]
+    assert _choose(world, 'amr_1', c, PRM, spy) == (c[0], '')
+    assert spy.calls == []
+
+
+def test_single_candidate_never_asks(world):
+    spy = Spy('T1')
+    c = [task('T1', Priority.CHARGE)]
+    assert _choose(world, 'amr_1', c, PRM, spy) == (c[0], '')
+    assert spy.calls == []
+
+
+def test_assign_with_llm_picks_other_task_and_still_one_per_robot(world):
+    t1, t2 = task('T1', Priority.STAGE_EMPTY), task('T2', Priority.PARK, created=1)
+    world.tasks.update({'T1': t1, 'T2': t2})
+    avail = {'amr_1': 'IDLE'}
+    out = _assign(world, avail, 10, PRM, advisor=Spy('T2', '대기가 낫다'))
+    assert [(d.task_id, d.note) for d in out] == [('T2', 'LLM: 대기가 낫다')]
+    out = _assign(world, avail, 10, PRM, advisor=None)
+    assert [(d.task_id, d.note) for d in out] == [('T1', '')]
+
+
+def test_core_advisor_is_off_by_default():
+    from central_agent.core import AgentCore
+    cfg = load_config(CONFIG_DIR)
+    assert cfg.agent['llm']['enabled'] is False
+    assert AgentCore(cfg, build_world(cfg)).advisor is None
+    on = AgentCore(cfg, build_world(cfg), advisor=Spy())
+    assert on.advisor is not None
+
+
+def test_warmup_runs_backend_warmup_once_and_swallows_errors():
+    import threading
+    done = threading.Event()
+    events = []
+
+    class B(FakeBackend):
+        def warmup(self):
+            done.set()
+            raise TimeoutError('로딩 중')
+
+    a = LlmAdvisor(B(), threaded=False, on_event=events.append)
+    a.warmup()
+    assert done.wait(2)
+    for _ in range(50):
+        if events:
+            break
+        threading.Event().wait(0.02)
+    assert any('준비 실패' in e for e in events)
+    LlmAdvisor(FakeBackend(), threaded=False).warmup()        # warmup이 없는 백엔드는 그냥 넘김

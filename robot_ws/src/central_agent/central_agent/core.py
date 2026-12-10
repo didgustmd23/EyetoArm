@@ -15,11 +15,13 @@ agent_node.py는 받은 메시지를 사전(dict)으로 바꿔 여기 on_*에 �
 
 from __future__ import annotations
 
+import collections
 import datetime as dt
 import uuid
 from collections import OrderedDict
 from dataclasses import dataclass, field
 
+from central_agent import advisor as advisor_mod
 from central_agent import persistence, planner, recovery, registry, tasks, vda, zonelock
 from central_agent.config import AgentConfig
 from central_agent.eventlog import EventLog
@@ -55,8 +57,9 @@ class Outbox:
 
 class AgentCore:
     def __init__(self, cfg: AgentConfig, world: World, log: EventLog | None = None,
-                 store: persistence.Store | None = None) -> None:
+                 store: persistence.Store | None = None, advisor=None) -> None:
         self.cfg, self.world = cfg, world
+        self._advisor_events: collections.deque[str] = collections.deque()   # 조언자 스레드가 채움
         self.log = log or EventLog()                 # 없으면 기록하지 않음
         self.store = store                           # 없으면 상태 파일을 쓰지 않음
         self._reconcile: set[str] = set()            # 재시작 뒤 아직 맞춰 보지 않은 로봇
@@ -66,6 +69,9 @@ class AgentCore:
         self._now_ns = 0
         self.params = planner.Params.from_config(cfg)
         a = cfg.agent
+        # LLM 조언자(E-19). 꺼져 있으면 None이고, 그러면 판단은 규칙 순위만 쓴다.
+        self.advisor = advisor if advisor is not None else advisor_mod.from_config(
+            a.get('llm') or {}, on_event=self._advisor_event, warmup=True)
         for serial in a['amr']['serials']:
             world.amrs.setdefault(serial, AmrView(serial))
         self.accept_timeout_ns = int(float(a['amr']['order_accept_timeout_s']) * 1e9)
@@ -92,6 +98,10 @@ class AgentCore:
         # instant action id 앞에 붙이는 켤 때마다 다른 값(#353). 로봇 연결부는 받은 actionId를 기억해
         # 같은 id를 거부하므로, 중앙 에이전트만 다시 켜도 cancelOrder/1이 옛 것과 겹치지 않게 한다.
         self._boot_tag = uuid.uuid4().hex[:8]
+
+    def _advisor_event(self, text: str) -> None:
+        """LLM 조언자 스레드에서 부름. 기록은 다음 tick에 판단 스레드가 내보낸다."""
+        self._advisor_events.append(text)
 
     # ---- 토픽 이름 ----
 
@@ -331,7 +341,9 @@ class AgentCore:
             out.events.append(f'작업 {e.task_id} {e.kind} {e.reason}'.rstrip())
         self._send_cancel_orders(out, now_ns, ts)
         self._log_tasks(now_ns, 'ROBOT_STATE')
-        decisions = planner.decide(w, now_ns, self.params)
+        decisions = planner.decide(w, now_ns, self.params, self.advisor)
+        while self._advisor_events:
+            out.events.append(self._advisor_events.popleft())
         planner.apply(w, decisions, now_ns, self.params)
         plan: dict[str, dict] = {}
         for d in decisions:
@@ -345,6 +357,8 @@ class AgentCore:
             elif d.kind == D.SET_SORT_PLAN:
                 plan[d.part_class] = {'part_class': d.part_class, 'action': d.value,
                                       'place_table_generation': d.generation}
+            if d.kind == D.ASSIGN and d.note:           # LLM이 고른 배정(E-19)은 이유와 함께 남김
+                out.events.append(f'배정 {d.task_id} {d.serial} {d.note}')
             if d.kind not in (D.ASSIGN, D.DISPATCH, D.SET_LOW_BATTERY):
                 what = d.task_id or d.pallet_id or d.part_class or d.zone_id
                 out.events.append(f'결정 {d.kind} {what} {d.serial} {d.value} {d.note}'.rstrip())
