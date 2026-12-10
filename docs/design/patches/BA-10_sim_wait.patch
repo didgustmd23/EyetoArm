@@ -1,0 +1,326 @@
+diff --git a/robot_ws/src/eyetoarm_amr/eyetoarm_amr/graph_drive.py b/robot_ws/src/eyetoarm_amr/eyetoarm_amr/graph_drive.py
+index 675844e..4b4685b 100644
+--- a/robot_ws/src/eyetoarm_amr/eyetoarm_amr/graph_drive.py
++++ b/robot_ws/src/eyetoarm_amr/eyetoarm_amr/graph_drive.py
+@@ -29,6 +29,7 @@ from dataclasses import dataclass
+ from typing import Callable
+ 
+ from eyetoarm_amr.order_runner import NavTarget, Outcome
++from eyetoarm_amr.sim_wait import Deadline
+ from eyetoarm_amr.route_graph import BACKUP, DRIVE, GraphEdge, RouteGraph, Step, wrap_angle
+ 
+ DRIVE_MODES = ('direct', 'graph')
+@@ -346,9 +347,11 @@ class PoseSettler:
+     """
+ 
+     def __init__(self, request_update: Callable[[], str], config: SettleConfig | None = None,
+-                 monotonic: Callable[[], float] = time.monotonic):
+-        """request_update: AMCL 갱신 요청(성공이면 '', 실패면 설명). monotonic: 상한용 벽시계(시험에서 바꿈)."""
++                 monotonic: Callable[[], float] = time.monotonic, sim_now: Callable[[], float] | None = None):
++        """request_update: AMCL 갱신 요청(성공이면 '', 실패면 설명). monotonic: 상한용 벽시계(시험에서 바꿈).
++        sim_now: 있으면 상한을 시뮬 시계로 셈(벽시계는 × WALL_FACTOR 안전 상한, BA-10)."""
+         self._request_update = request_update
++        self._sim_now = sim_now
+         self._config = config or SettleConfig()
+         self._monotonic = monotonic
+         self._cond = threading.Condition()
+@@ -387,13 +390,13 @@ class PoseSettler:
+ 
+     def wait(self, timeout_s: float) -> tuple[tuple[float, float, float] | None, str]:
+         """멈춤 확인 → 갱신 요청 → 멈춤 시작 뒤 stamp의 AMCL 위치. 상한 안에 못 받으면 (None, 설명)."""
+-        deadline = self._monotonic() + timeout_s
++        deadline = Deadline(timeout_s, self._sim_now, wall=self._monotonic)
+ 
+         # 1) 멈출 때까지(새 odom으로 판정)
+         with self._cond:
+             start_seq = self._odom_seq
+             while not self._stopped(start_seq):
+-                remaining = deadline - self._monotonic()
++                remaining = deadline.remaining()
+                 if remaining <= 0:
+                     if self._odom_seq == start_seq:
+                         return None, f'{timeout_s:.1f} s 동안 새 odom 없음(멈춤 확인 못 함)'
+@@ -414,7 +417,7 @@ class PoseSettler:
+         # 3) 멈춘 뒤(멈춤 시작 stamp 이후) 스캔으로 낸 위치가 올 때까지. 도는 중의 위치는 받지 않음
+         with self._cond:
+             while self._pose_stamp is None or self._pose_stamp < still_since:
+-                remaining = deadline - self._monotonic()
++                remaining = deadline.remaining()
+                 if remaining <= 0:
+                     return None, (f'{timeout_s:.1f} s 안에 멈춘 뒤 AMCL 위치가 안 옴(멈춤 시작 {still_since:.2f} s, '
+                                   f'마지막 위치 stamp {self._pose_stamp})')
+diff --git a/robot_ws/src/eyetoarm_amr/eyetoarm_amr/nav2_dock_client.py b/robot_ws/src/eyetoarm_amr/eyetoarm_amr/nav2_dock_client.py
+index 0d697c4..577215c 100644
+--- a/robot_ws/src/eyetoarm_amr/eyetoarm_amr/nav2_dock_client.py
++++ b/robot_ws/src/eyetoarm_amr/eyetoarm_amr/nav2_dock_client.py
+@@ -14,7 +14,6 @@
+ from __future__ import annotations
+ 
+ import math
+-import threading
+ 
+ from action_msgs.msg import GoalStatus
+ from nav2_msgs.action import DockRobot, UndockRobot
+@@ -22,13 +21,9 @@ from rclpy.action import ActionClient
+ 
+ from eyetoarm_amr.docking import PlacePose
+ from eyetoarm_amr.order_runner import Outcome
++from eyetoarm_amr.sim_wait import node_sim_now, wait_future
+ 
+ 
+-def _wait(future, timeout_s: float) -> bool:
+-    """rclpy Future가 끝날 때까지 부른 스레드에서 기다린다(실행기는 다른 스레드에서 돈다)."""
+-    done = threading.Event()
+-    future.add_done_callback(lambda _f: done.set())
+-    return done.wait(timeout_s)
+ 
+ 
+ def describe_result(name: str, status: int, success: bool, error_code: int, error_msg: str) -> Outcome:
+@@ -51,6 +46,7 @@ class Nav2DockClient:
+         self._undock = ActionClient(node, UndockRobot, undock_action, callback_group=callback_group)
+         self._dock_name, self._undock_name = dock_action, undock_action
+         self._wait_s = server_wait_s
++        self._sim_now = node_sim_now(node)   # 결과는 Nav2와 같은 시계로 기다림(BA-10)
+         self._dock_timeout = dock_timeout_s
+         self._undock_timeout = undock_timeout_s
+ 
+@@ -94,7 +90,7 @@ class Nav2DockClient:
+ 
+         # 2) 보내고 받아들여졌는지
+         send = client.send_goal_async(goal)
+-        if not _wait(send, self._wait_s) or send.result() is None:
++        if not wait_future(send, self._wait_s) or send.result() is None:
+             return Outcome(False, f'{name} 목표 전송 응답 없음')
+         handle = send.result()
+         if not handle.accepted:
+@@ -102,7 +98,7 @@ class Nav2DockClient:
+ 
+         # 3) 결과(한도 넘으면 취소)
+         result = handle.get_result_async()
+-        if not _wait(result, timeout_s):
++        if not wait_future(result, timeout_s, self._sim_now):
+             handle.cancel_goal_async()
+             return Outcome(False, f'{name} 시간 초과({timeout_s} s), 취소 요청')
+         wrapped = result.result()
+diff --git a/robot_ws/src/eyetoarm_amr/eyetoarm_amr/nav2_motion.py b/robot_ws/src/eyetoarm_amr/eyetoarm_amr/nav2_motion.py
+index dacfd14..187b009 100644
+--- a/robot_ws/src/eyetoarm_amr/eyetoarm_amr/nav2_motion.py
++++ b/robot_ws/src/eyetoarm_amr/eyetoarm_amr/nav2_motion.py
+@@ -19,17 +19,11 @@ from nav2_msgs.action import BackUp, DriveOnHeading, Spin
+ from rclpy.action import ActionClient
+ 
+ from eyetoarm_amr.order_runner import Outcome
++from eyetoarm_amr.sim_wait import node_sim_now, wait_future
+ 
+ RESULT_MARGIN_S = 10.0       # 결과 기다림 = time_allowance + 이만큼(서버가 시간 초과를 먼저 내게)
+ 
+ 
+-def _wait(future, timeout_s: float) -> bool:
+-    """rclpy Future가 끝날 때까지 부른 스레드에서 기다린다(실행기는 다른 스레드에서 돈다)."""
+-    done = threading.Event()
+-    future.add_done_callback(lambda _f: done.set())
+-    return done.wait(timeout_s)
+-
+-
+ def error_names(action_type) -> dict[int, str]:
+     """액션 결과의 error_code 상수 → 이름(예: 714 → COLLISION_AHEAD)."""
+     result = action_type.Result
+@@ -69,6 +63,7 @@ class Nav2Motion:
+         }
+         self._names = {kind: error_names(action) for kind, (_c, action, _n) in self._clients.items()}
+         self._wait_s = server_wait_s
++        self._sim_now = node_sim_now(node)   # 결과는 Nav2와 같은 시계로 기다림(BA-10)
+         self._cancelled = cancelled
+         self._lock = threading.Lock()
+         self._handle = None
+@@ -112,7 +107,7 @@ class Nav2Motion:
+ 
+         # 2) 보내고 받아들여졌는지
+         send = client.send_goal_async(goal)
+-        if not _wait(send, self._wait_s) or send.result() is None:
++        if not wait_future(send, self._wait_s) or send.result() is None:
+             return Outcome(False, f'{label} 목표 전송 응답 없음')
+         handle = send.result()
+         if not handle.accepted:
+@@ -128,7 +123,7 @@ class Nav2Motion:
+         try:
+             result = handle.get_result_async()
+             limit = time_s + RESULT_MARGIN_S
+-            if not _wait(result, limit):
++            if not wait_future(result, limit, self._sim_now):
+                 handle.cancel_goal_async()
+                 return Outcome(False, f'{label} 결과 없음({limit:g} s), 취소 요청')
+         finally:
+diff --git a/robot_ws/src/eyetoarm_amr/eyetoarm_amr/sim_wait.py b/robot_ws/src/eyetoarm_amr/eyetoarm_amr/sim_wait.py
+new file mode 100644
+index 0000000..4a48876
+--- /dev/null
++++ b/robot_ws/src/eyetoarm_amr/eyetoarm_amr/sim_wait.py
+@@ -0,0 +1,53 @@
++"""시뮬 시계 기준 기다림(BA-10). 시뮬이 실시간보다 느려도(RTF < 1) Nav2 결과를 Nav2와 같은 시계로 기다린다.
++
++sim_now가 None이면(실제 로봇·use_sim_time 꺼짐) 예전처럼 벽시계 timeout_s. sim_now가 있으면 시뮬 시계로 timeout_s를 세고,
++/clock이 멈추거나 오지 않을 때를 대비해 벽시계 timeout_s × WALL_FACTOR에서 끝낸다.
++부르는 스레드에서 기다린다: 실행기 콜백 안에서 부르면 /clock·결과가 처리되지 않아 벽시계 상한까지 막힌다.
++"""
++from __future__ import annotations
++
++import threading
++import time
++from typing import Callable
++
++WALL_FACTOR = 20.0   # 안전 상한: RTF 0.05까지 시뮬 한도가 먼저 끝남
++POLL_S = 0.1         # 시뮬 시계는 벽시계로 못 기다리므로 이 간격으로 다시 봄
++
++
++class Deadline:
++    """한 번의 기다림 한도. remaining(): 다음 확인까지 기다릴 벽시계 초(0 이하면 끝)."""
++
++    def __init__(self, timeout_s: float, sim_now: Callable[[], float] | None = None,
++                 wall: Callable[[], float] = time.monotonic, factor: float = WALL_FACTOR):
++        self._sim, self._wall = sim_now, wall
++        self._sim_end = None if sim_now is None else sim_now() + timeout_s
++        self._wall_end = wall() + timeout_s * (1.0 if sim_now is None else factor)
++
++    def remaining(self) -> float:
++        wall_left = self._wall_end - self._wall()
++        if self._sim is None or wall_left <= 0:
++            return wall_left
++        if self._sim() >= self._sim_end:
++            return 0.0
++        return min(wall_left, POLL_S)
++
++
++def wait_future(future, timeout_s: float, sim_now: Callable[[], float] | None = None, **deadline_kw) -> bool:
++    """rclpy Future가 끝날 때까지 부른 스레드에서 기다린다. 한도 안에 끝나면 True."""
++    done = threading.Event()
++    future.add_done_callback(lambda _f: done.set())
++    deadline = Deadline(timeout_s, sim_now, **deadline_kw)
++    while True:
++        left = deadline.remaining()
++        if left <= 0:
++            return done.is_set()
++        if done.wait(left):
++            return True
++
++
++def node_sim_now(node) -> Callable[[], float] | None:
++    """use_sim_time이면 노드 시계(초)를 읽는 함수, 아니면 None(벽시계 그대로)."""
++    if not node.get_parameter('use_sim_time').value:
++        return None
++    clock = node.get_clock()
++    return lambda: clock.now().nanoseconds / 1e9
+diff --git a/robot_ws/src/eyetoarm_amr/eyetoarm_amr/vda_connector_node.py b/robot_ws/src/eyetoarm_amr/eyetoarm_amr/vda_connector_node.py
+index 6c2229a..74b38ac 100644
+--- a/robot_ws/src/eyetoarm_amr/eyetoarm_amr/vda_connector_node.py
++++ b/robot_ws/src/eyetoarm_amr/eyetoarm_amr/vda_connector_node.py
+@@ -58,18 +58,12 @@ from eyetoarm_amr.nav2_dock_client import Nav2DockClient
+ from eyetoarm_amr.order_runner import NavTarget, NoZoneLock, OrderRunner, Outcome, Ports
+ from eyetoarm_amr.settings import load_settings, make_precise_arrival
+ from eyetoarm_amr.route_graph import load_layout_graph
++from eyetoarm_amr.sim_wait import node_sim_now, wait_future
+ from eyetoarm_amr.zone_lock_client import DEFAULT_SERVICE, RosZoneLockCall, ZoneLockClient, ZoneLockTiming
+ 
+ LATCHED = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+ 
+ 
+-def wait_future(future, timeout_s: float) -> bool:
+-    """rclpy Future가 끝날 때까지 실행 스레드에서 기다린다(실행기는 다른 스레드에서 돈다)."""
+-    done = threading.Event()
+-    future.add_done_callback(lambda _f: done.set())
+-    return done.wait(timeout_s)
+-
+-
+ class VdaConnectorNode(Node):
+     """MQTT ↔ OrderRunner ↔ Nav2·동작 서비스."""
+ 
+@@ -121,7 +115,7 @@ class VdaConnectorNode(Node):
+             # #612: spin 각을 세기 전 「멈춤(odom) → AMCL 갱신 요청 → 새 위치」 기다림(graph일 때만 씀)
+             'odom_topic': 'odom',
+             'amcl_update_service': 'request_nomotion_update',   # nav2_amcl std_srvs/Empty
+-            'settle_timeout_s': 10.0,         # 가안: 기다림 상한(벽시계). 넘기면 spin 안 하고 그 edge 실패
++            'settle_timeout_s': 10.0,         # 가안: 기다림 상한(use_sim_time이면 시뮬 시계, BA-10). 넘기면 spin 안 하고 그 edge 실패
+             'settle_linear_tolerance_mps': 0.01,    # 가안: 멈춤으로 보는 odom 선속도
+             'settle_angular_tolerance_radps': 0.02,  # 가안: 멈춤으로 보는 odom 각속도
+             'settle_hold_s': 0.5,             # 가안: 멈춤 조건이 이어져야 하는 시간(메시지 stamp 기준)
+@@ -256,7 +250,8 @@ class VdaConnectorNode(Node):
+         settle_cfg = SettleConfig(float(g('settle_linear_tolerance_mps')), float(g('settle_angular_tolerance_radps')),
+                                   float(g('settle_hold_s')))
+         update_client = self.create_client(Empty, g('amcl_update_service'), callback_group=group)
+-        self._settler = PoseSettler(lambda: self._request_amcl_update(update_client), settle_cfg)
++        self._settler = PoseSettler(lambda: self._request_amcl_update(update_client), settle_cfg,
++                                    sim_now=node_sim_now(self))
+         self.create_subscription(Odometry, g('odom_topic'), self._on_odom, 10, callback_group=group)
+ 
+         # 3) 주행 함수
+@@ -482,7 +477,7 @@ class VdaConnectorNode(Node):
+         # 4) 결과(한도 넘으면 취소)
+         try:
+             result = handle.get_result_async()
+-            if not wait_future(result, self._nav_timeout):
++            if not wait_future(result, self._nav_timeout, node_sim_now(self)):
+                 handle.cancel_goal_async()
+                 return Outcome(False, f'Nav2 시간 초과({self._nav_timeout} s), 취소 요청' + why_bt)
+         finally:
+diff --git a/robot_ws/src/eyetoarm_amr/test/test_sim_wait.py b/robot_ws/src/eyetoarm_amr/test/test_sim_wait.py
+new file mode 100644
+index 0000000..884f2ea
+--- /dev/null
++++ b/robot_ws/src/eyetoarm_amr/test/test_sim_wait.py
+@@ -0,0 +1,56 @@
++"""BA-10: 시뮬 시계 기다림 — RTF 0.1 흉내(가짜 시계)."""
++import threading
++
++from eyetoarm_amr.sim_wait import Deadline, wait_future
++
++
++class FakeClocks:
++    """벽시계 1 s에 시뮬 시계 rtf s가 가는 가짜 시계(잠자지 않고 시각만 앞당김)."""
++
++    def __init__(self, rtf):
++        self.wall, self.rtf = 0.0, rtf
++
++    def sim(self):
++        return self.wall * self.rtf
++
++
++class FakeFuture:
++    def add_done_callback(self, cb):
++        self.cb = cb
++
++
++def test_deadline_counts_sim_time_at_rtf_0_1():
++    c = FakeClocks(0.1)
++    d = Deadline(10.0, c.sim, wall=lambda: c.wall)
++    c.wall = 50.0            # 벽시계 50 s = 시뮬 5 s: 벽시계 한도(예전 10 s)는 지났지만 아직 기다림
++    assert d.remaining() > 0
++    c.wall = 100.0           # 시뮬 10 s: 끝
++    assert d.remaining() <= 0
++
++
++def test_deadline_wall_cap_when_clock_stops():
++    c = FakeClocks(0.0)      # /clock 멈춤
++    d = Deadline(10.0, c.sim, wall=lambda: c.wall, factor=20.0)
++    c.wall = 199.0
++    assert d.remaining() > 0
++    c.wall = 200.0
++    assert d.remaining() <= 0
++
++
++def test_deadline_without_sim_is_wall_clock():
++    c = FakeClocks(0.1)
++    d = Deadline(10.0, None, wall=lambda: c.wall)
++    c.wall = 10.0
++    assert d.remaining() <= 0
++
++
++def test_wait_future_returns_when_done_from_other_thread():
++    f = FakeFuture()
++    box = []
++    t = threading.Thread(target=lambda: box.append(wait_future(f, 5.0, lambda: 0.0)))
++    t.start()
++    while not hasattr(f, 'cb'):
++        pass
++    f.cb(f)
++    t.join(2.0)
++    assert box == [True]
