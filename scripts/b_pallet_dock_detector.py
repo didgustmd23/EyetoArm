@@ -347,6 +347,10 @@ class Tracker:
             self.est, self.seen_t = base, t
             return None
         lidar = _compose(base, (LIDAR_X_M, 0.0, 0.0))
+        if not moving and not self.is_under(base):
+            # B-23: 파레트 밖에 멈춰 있으면 매 출력 검사. 요청 전 출력도 도킹 서버가 첫 인식으로 씀
+            # (external_detection_timeout 1.0 s 안, Gazebo 12/11: 준비 자세 정지 → 요청에서 4/10 우회)
+            self.gate_pending = True
         last = None
         if self.est is not None:
             under = math.hypot(self.est[0] - base[0], self.est[1] - base[1]) <= UNDER_PALLET_M
