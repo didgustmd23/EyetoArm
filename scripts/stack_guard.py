@@ -33,7 +33,7 @@ MARKER_ENV = "EYETOARM_STACK_RUN"
 # 이 묶음이 띄우는 실행 파일 이름(cmdline 앞쪽 인자의 basename으로 맞춘다)
 STACK_EXECUTABLES = frozenset({
     "parameter_bridge", "robot_state_publisher", "controller_recovery", "spawner", "create",
-    "move_group", "tcp_server", "display_relay", "sort_goal_receiver",
+    "move_group", "tcp_server", "display_relay", "sort_goal_receiver", "eyetoarm_gz_server",
     "run_pipeline.py", "run_pipeline_supervisor.py",
 })
 _SH_GZ = re.compile(r"^ruby\s+\S*/gz\s+sim(\s|$)")   # ros_gz_sim launch의 /bin/sh -c "ruby …/gz sim …" 감싸개

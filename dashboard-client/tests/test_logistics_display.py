@@ -1,7 +1,16 @@
 import json
 from pathlib import Path
 
-from eyetoarm.gui.logistics import LogisticsDisplay, SCENES, load_example
+from eyetoarm.gui.logistics import LogisticsDisplay, SCENES, load_example, map_robot_poses
+
+
+def test_map_pose_requires_current_localization_and_matching_map():
+    robot = {"connection": "ONLINE", "stale": False, "localized": True,
+             "map_id": "warehouse", "x": 1.0, "y": 2.0, "theta": 0.5}
+    invalid = [dict(robot, stale=True), dict(robot, localized=False),
+               dict(robot, connection="OFFLINE"), dict(robot, map_id="classroom"),
+               dict(robot, x=float("nan")), dict(robot, theta=True), dict(robot, y=10**400)]
+    assert map_robot_poses([*invalid, robot], "warehouse") == ((1.0, 2.0, 0.5),)
 
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "docs" / "protocol" / "examples" / "agent_status"

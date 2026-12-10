@@ -974,6 +974,10 @@ def main():
         rclpy.spin(node)
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
+    except RuntimeError:
+        # 종료 신호로 컨텍스트가 내려간 직후 수신 중이던 메시지를 꺼내면 rclpy가 RuntimeError를 낸다. 종료 중일 때만 무시
+        if rclpy.ok():
+            raise
     finally:
         node.destroy_timer(subscription_control_timer)
         node.destroy_timer(fallback_timer)

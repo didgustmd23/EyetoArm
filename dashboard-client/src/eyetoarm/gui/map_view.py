@@ -1,4 +1,4 @@
-"""정적 Nav2 점유 지도를 대시보드에 표시한다."""
+"""Nav2 점유 지도에 로봇 자세와 계획 경로를 표시한다."""
 
 from __future__ import annotations
 
@@ -60,9 +60,21 @@ class StaticMap(QWidget):
         """preview_pose는 지도 좌표(m·rad)를 사용한 모의 렌더 확인용이다."""
         super().__init__(parent)
         self.image, self.description, self._resolution, self._origin = _load_map(yaml_path)
-        self._preview_pose = preview_pose
+        self.map_id = yaml_path.stem
+        self._robot_poses = (preview_pose,) if preview_pose is not None else ()
+        self._path: tuple[tuple[float, float], ...] = ()
         self.setMinimumHeight(300)
-        self.setAccessibleName("창고 후보 정적 지도" if preview_pose is None else "창고 후보 지도와 모의 위치")
+        self.setAccessibleName("창고 후보 지도")
+
+    def set_robot_poses(self, poses: tuple[tuple[float, float, float], ...]) -> None:
+        if poses != self._robot_poses:
+            self._robot_poses = poses
+            self.update()
+
+    def set_path(self, points: tuple[tuple[float, float], ...]) -> None:
+        if points != self._path:
+            self._path = points
+            self.update()
 
     def paintEvent(self, event) -> None:  # noqa: N802
         with QPainter(self) as painter:
@@ -78,28 +90,36 @@ class StaticMap(QWidget):
             target = QRectF(0, 0, size.width(), size.height())
             target.moveCenter(area.center())
             painter.drawImage(target, self.image)
-            if self._preview_pose is not None:
-                self._draw_preview_pose(painter, target, self.image)
+            painter.setClipRect(target)
+            if self._path:
+                vertices = QPolygonF([self._map_point(x, y, target) for x, y in self._path])
+                painter.setPen(QPen(QColor(theme.ACCENT), 3))
+                painter.drawPolyline(vertices)
+                painter.setBrush(QColor(theme.ACCENT))
+                painter.drawEllipse(vertices[0], 4, 4)
+                painter.setBrush(QColor(theme.BG))
+                painter.drawEllipse(vertices[-1], 5, 5)
+            for x, y, yaw in self._robot_poses:
+                center = self._map_point(x, y, target)
+                if target.contains(center):
+                    self._draw_robot(painter, center, yaw)
 
-    def _draw_preview_pose(self, painter: QPainter, target: QRectF, image: QImage) -> None:
-        assert self._preview_pose is not None
-        x, y, yaw = self._preview_pose
+    def _map_point(self, x: float, y: float, target: QRectF) -> QPointF:
         origin_x, origin_y, origin_yaw = self._origin
         dx, dy = x - origin_x, y - origin_y
         c, s = cos(origin_yaw), sin(origin_yaw)
         column = (c * dx + s * dy) / self._resolution
         row_from_bottom = (-s * dx + c * dy) / self._resolution
-        if not (0 <= column < image.width() and 0 <= row_from_bottom < image.height()):
-            return
+        return QPointF(target.left() + column * target.width() / self.image.width(),
+                       target.bottom() - row_from_bottom * target.height() / self.image.height())
 
-        center = QPointF(target.left() + column * target.width() / image.width(),
-                         target.bottom() - row_from_bottom * target.height() / image.height())
-        direction = QPointF(cos(yaw - origin_yaw), -sin(yaw - origin_yaw))
+    def _draw_robot(self, painter: QPainter, center: QPointF, yaw: float) -> None:
+        heading = yaw - self._origin[2]
+        direction = QPointF(cos(heading), -sin(heading))
         side = QPointF(-direction.y(), direction.x())
         tip = center + 18 * direction
         base = center + 10 * direction
         color = QColor("#075bd7")
-        painter.setClipRect(target)
         painter.setPen(QPen(color, 3))
         painter.setBrush(color)
         painter.drawLine(center, base)

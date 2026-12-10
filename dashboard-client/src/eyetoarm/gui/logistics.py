@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from math import isfinite
 from pathlib import Path
 
 EXAMPLE_DIR = Path(__file__).resolve().parents[4] / "docs" / "protocol" / "examples" / "agent_status"
@@ -27,6 +28,24 @@ ROBOT_CONNECTION_LABELS = {
     "CONNECTION_BROKEN": "연결 끊김",
     "CONNECTIONBROKEN": "연결 끊김",
 }
+
+
+def map_robot_poses(robots: list[dict], map_id: str) -> tuple[tuple[float, float, float], ...]:
+    """현재 지도와 좌표 기준이 일치하는 로봇의 유효한 자세를 반환한다."""
+    poses = []
+    for robot in robots:
+        if (robot.get("stale") is not False or robot.get("connection") != "ONLINE"
+                or robot.get("localized") is not True or robot.get("map_id") != map_id):
+            continue
+        x, y, yaw = (robot.get(key) for key in ("x", "y", "theta"))
+        if not all(type(value) in (int, float) for value in (x, y, yaw)):
+            continue
+        try:
+            if all(isfinite(value) for value in (x, y, yaw)):
+                poses.append((float(x), float(y), float(yaw)))
+        except OverflowError:
+            continue
+    return tuple(poses)
 
 
 def _robot_line(robot: dict) -> str:
