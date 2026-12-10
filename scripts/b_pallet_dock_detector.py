@@ -25,6 +25,10 @@ opennav_docking의 SimpleNonChargingDock이 `use_external_detection_pose: true`�
      「가운데 = 로봇 자신」을 내던 문제). 그동안 추정은 「파레트 가운데 = 로봇 가운데」(D §6.3)로 따라 옮겨 둠 → 내려놓고
      뗀 직후(로봇이 파레트 밑)에도 맞는 추정에서 이어짐(지워 두면 뗀 직후 0.46 m 착각 — Gazebo에서 확인). 새 도킹 요청이 오면 추정을 지움 — 단 로봇이 이미 파레트 밑이면
      지우지 않음(그 자리 재시도에서 처음 규칙을 쓰면 #275의 0.45 m 착각이 다시 생김)
+  7. 새 도킹 요청(파레트 밖)의 첫 출력 전에, 파레트 기준 로봇 옆 벗어남·방향을 봄(B-23). 한계(staging_check) 밖이면
+     내지 않음 → 도킹 서버가 initial_perception_timeout 뒤 재시도하다 실패(904). 그대로 들어가면 몸체 앞 모서리가 가까운
+     앞 다리를 쳐 파레트를 밂(A 시험 12/7 5회 중 2회 0.10·0.15 m, opennav_docking 1.3.14 제어 계산으로 같은 결과).
+     한 번 통과하면 그 요청 동안은 다시 보지 않음(들어가는 중에는 방향이 크게 틀어짐)
 입력 추가  /amr1/odom                        nav_msgs/Odometry (추정을 로봇 움직임만큼 옮김)
           /amr1/lift/load_state             std_msgs/String JSON {"attached", "pallet_id", "lifted"} (A, TRANSIENT_LOCAL)
           /amr1/dock_robot/_action/status   action_msgs/GoalStatusArray (새 도킹 요청 알기)
@@ -78,6 +82,14 @@ TRACK_HOLD_S = 3.0           # 파레트 밖에서 이만큼 못 보면 추정�
 UNDER_PALLET_M = 0.35        # base_link가 추정 가운데에서 이 안이면 「파레트 밑」(가안: 다리 줄 0.225 + 몸체 반 길이 0.20 − 여유)
 TRACK_GATE_YAW_RAD = math.radians(20)    # 그 뒤: 방향도 이 안. 파레트가 정사각이라 옆 다리 짝(앞·뒤 다리)도 간격 0.45 m로
                                          # 가운데는 맞고 방향만 90° 틀린 가설이 나오기 때문(합성 스캔 시험에서 확인)
+# B-23 도킹 시작 검사(가안). opennav_docking 1.3.14 approachDock·SmoothControlLaw를 지금 설정(k_phi 8, k_delta 2,
+# v 0.08~0.1, w_max 0.75, 목표 = 가운데 너머 0.25 m)으로 계산해 몸체 0.40×0.30이 다리 0.03 사각(±0.225)에 안 닿는
+# 시작 옆 벗어남(준비 자세 0.65 m 앞에서): 머리가 바깥(중심선에서 멀어지는 쪽)으로 0°·4°·8°·12°·16°·20°일 때
+# 0.19·0.17·0.15·0.13·0.12·0.11 m, 안쪽이면 −12°에서 0.25 m까지 됨. A 시험의 밀린 2회(옆 0.19 m·12°, 0.17 m·11°)도
+# 계산에서 닿음. Gazebo 확인 전 → 인식 오차·계산 밖 요인 여유 0.03 m를 빼고, 안쪽 방향은 넓히지 않음
+GATE_LAT_M = 0.16            # 머리가 바깥 0°일 때 허용 옆 벗어남(계산 0.19 − 여유 0.03)
+GATE_LAT_PER_RAD = 0.29      # 바깥 방향 1 rad마다 줄이는 옆 허용(계산 약 0.005 m/°)
+GATE_MAX_YAW_RAD = math.radians(20)   # 이 방향 넘게 틀어져 있으면 막음(계산한 범위 ±20°)
 
 
 def scan_points(ranges, angle_min, angle_inc, range_min, range_max):
@@ -266,6 +278,18 @@ def choose(hyps, last):
     return min(near, key=lambda h: math.hypot(h[0] - last[0], h[1] - last[1]), default=None)
 
 
+def staging_check(h):
+    """라이다 기준 가설 h = (x, y, yaw, ...)로 본 지금 로봇 자세가 도킹을 시작해도 다리에 안 닿는지(B-23).
+    (통과, 옆 벗어남 m, 바깥 방향 rad). 옆 = 파레트 기준 base_link의 옆 자리, 바깥 방향 = 머리가 중심선에서
+    멀어지는 쪽으로 틀어진 각(안쪽이면 음수)."""
+    rel = _inverse(_compose((LIDAR_X_M, 0.0, 0.0), h[:3]))     # 파레트 기준 base_link
+    lat = rel[1]
+    yaw = math.atan2(math.sin(rel[2]), math.cos(rel[2]))
+    yaw_out = yaw if lat >= 0 else -yaw
+    limit = GATE_LAT_M - GATE_LAT_PER_RAD * max(0.0, yaw_out)
+    return abs(lat) <= limit and abs(yaw) <= GATE_MAX_YAW_RAD, lat, yaw_out
+
+
 def _compose(a, b):
     """2D 자세 a∘b. 자세 = (x, y, yaw)."""
     c, s_ = math.cos(a[2]), math.sin(a[2])
@@ -284,6 +308,9 @@ class Tracker:
         self.est = None      # odom 기준 파레트 가운데 (x, y, yaw)
         self.seen_t = None   # 마지막으로 본 시각 (s)
         self.last_scan = None  # (시각, 라이다 기준 점들, 그때 라이다의 odom 자세, 멈춰 있었는지, 광선 각)
+        self.gate_pending = False  # 새 도킹 요청의 첫 출력 전 검사가 남았는지(B-23)
+        self.gate_blocked = 0      # 이번 요청에서 검사로 막은 스캔 수
+        self.gate_last = None      # 마지막 검사 (통과, 옆 m, 바깥 방향 rad)
 
     def reset(self):
         self.est, self.seen_t = None, None
@@ -302,6 +329,7 @@ class Tracker:
         if self.is_under(odom):
             return
         self.reset()
+        self.gate_pending, self.gate_blocked, self.gate_last = True, 0, None
         if self.last_scan is None or t is None:
             return
         st, pts, lidar, still, inc = self.last_scan
@@ -338,6 +366,12 @@ class Tracker:
         h = choose(hypotheses(leg_candidates(pts, angle_inc)), last)
         if h is not None:
             self.est, self.seen_t = _compose(lidar, h[:3]), t
+            if self.gate_pending:
+                self.gate_last = staging_check(h)
+                if not self.gate_last[0]:
+                    self.gate_blocked += 1
+                    return None        # 추정은 들고 있되 내지 않음(B-23)
+                self.gate_pending = False
         return h
 
 
@@ -636,8 +670,15 @@ def run_ros(ns, scan_topic="scan"):
             if h is not None and not had:
                 e = self.tracker.est
                 self.get_logger().info(f"파레트 새로 잡음: 라이다 기준 ({h[0]:.2f}, {h[1]:.2f}) m, odom 기준 ({e[0]:.2f}, {e[1]:.2f}) m")
+            g = self.tracker.gate_blocked
+            if h is None and self.tracker.gate_last is not None and g and (g == 1 or g % 20 == 0):
+                _, lat, yo = self.tracker.gate_last
+                self.get_logger().warn(
+                    f"도킹 시작 검사로 막음(B-23, {g}번째 스캔): 파레트 기준 옆 {lat:+.3f} m, 바깥 방향 {math.degrees(yo):+.1f}° "
+                    f"→ 허용 옆 {GATE_LAT_M - GATE_LAT_PER_RAD * max(0.0, yo):.3f} m·방향 ±{math.degrees(GATE_MAX_YAW_RAD):.0f}°. "
+                    "들어가면 앞 다리를 밀 수 있어 내지 않음 → 준비 자세를 다시 잡아야 함")
             if h is None:
-                return                    # 놓쳤거나 들고 있는 중: 내지 않음(#275·#277)
+                return                    # 놓쳤거나 들고 있는 중이거나 도킹 시작 검사로 막음: 내지 않음(#275·#277·B-23)
             out = PoseStamped()
             out.header = msg.header
             out.pose.position.x, out.pose.position.y = h[0], h[1]

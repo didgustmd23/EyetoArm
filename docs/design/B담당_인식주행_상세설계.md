@@ -212,6 +212,10 @@ VDA 5050은 A의 로봇 쪽 연결부가 받습니다. B는 VDA 메시지를 직
 | 3·4 | `scripts/b_dock_trials.py` | `dock_robot` N번. 앞뒤·옆·각도 오차, D §6.4 허용 안 여부, 파레트 밀림(`--pallet-model`이면 실제 파레트 기준) | `tests/unit/test_b_dock_trials.py` |
 | 5 | `scripts/b_color_bin_observer.py --selftest` | 투영 영상으로 색 찾기·좌표 | `tests/unit/test_b_color_bin_observer.py` |
 
+**통합 실행 중 AMCL·TF − 정답 기록(2026-12-10 추가):** `integration_stack.launch.py`를 띄운 셸과 같은 `ROS_DOMAIN_ID`·`GZ_PARTITION`(launch 인자로 줬으면 그 값을 export)으로 옆 터미널에서 order 전에 켜고, 끝나면 Ctrl-C(그때까지 표본을 CSV로 씀, 2026-12-10 확인):
+`source /opt/ros/jazzy/setup.bash && python3 scripts/b_amcl_accuracy.py --duration 3600 --period 0.5 --csv logs/<실행 폴더>/amcl_truth_$(date +%H%M%S).csv`
+열은 정답 x·y·yaw와 TF·`amcl_pose`의 앞뒤·옆·거리·방향 오차, `still`(멈춤 표본), 공분산. 시각 열 `t_s`는 시작부터 지난 벽시계 초라서, 파일 이름의 시작 시각을 더해 연결부·Nav2 로그 시각과 맞춤.
+
 ### 7.1 실측 기록 (2026-12-02, B 임시 시험 월드 — 저장소에 넣지 않음, 파레트 (3.0, 1.0, 0))
 
 | 시험 | 결과 | 비고 |
