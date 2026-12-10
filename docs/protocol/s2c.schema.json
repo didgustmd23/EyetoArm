@@ -2,10 +2,10 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://eyetoarm.local/tcp/s2c.schema.json",
   "title": "EyetoArm TCP 1.1·1.2 — server to client",
-  "description": "1.1: STATUS(정의서 §4.6·§4.7·§6). 1.2: RUN_STATUS, E_STOP_STATUS, 무ID STATUS(정의서 §14). 줄마다 version으로 나눠 검사한다.",
+  "description": "1.1: STATUS(정의서 §4.6·§4.7·§6). 1.2: RUN_STATUS, E_STOP_STATUS, 무ID STATUS, ARM_STATUS(정의서 §14). 줄마다 version으로 나눠 검사한다.",
   "type": "object",
   "required": ["version", "type"],
-  "properties": {"version": {"enum": ["1.1", "1.2"]}, "type": {"enum": ["STATUS", "RUN_STATUS", "E_STOP_STATUS"]}},
+  "properties": {"version": {"enum": ["1.1", "1.2"]}, "type": {"enum": ["STATUS", "RUN_STATUS", "E_STOP_STATUS", "ARM_STATUS"]}},
   "allOf": [
     {
       "if": {"properties": {"version": {"const": "1.1"}}, "required": ["version"]},
@@ -24,6 +24,13 @@
         "required": ["version", "type"]
       },
       "then": {"$ref": "#/$defs/e_stop_status"}
+    },
+    {
+      "if": {
+        "properties": {"version": {"const": "1.2"}, "type": {"const": "ARM_STATUS"}},
+        "required": ["version", "type"]
+      },
+      "then": {"$ref": "#/$defs/arm_status"}
     },
     {
       "if": {"properties": {"version": {"const": "1.2"}, "type": {"const": "STATUS"}}, "required": ["version", "type"]},
@@ -537,6 +544,92 @@
           "then": {"properties": {"code": {"enum": ["RUN_SERVICE_TIMEOUT", "RUN_UNEXPECTED_REPLY"]}}}
         }
       ]
+    },
+    "arm_status": {
+      "$comment": "1.2 ARM_STATUS(§14.11). 분류 팔 진행 알림. 서버 설정 tcp.arm_status_messages 켬일 때만 보낸다(서버 구현 전)",
+      "type": "object",
+      "required": ["version", "type", "c_session_id", "arm_seq", "available", "goal", "last_result", "zone", "server_time_ms"],
+      "additionalProperties": false,
+      "properties": {
+        "version": {"const": "1.2"},
+        "type": {"const": "ARM_STATUS"},
+        "c_session_id": {"$ref": "#/$defs/uuid_v4"},
+        "arm_seq": {"$ref": "#/$defs/ms"},
+        "available": {"type": "boolean"},
+        "goal": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/arm_goal"}]},
+        "last_result": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/arm_result"}]},
+        "zone": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/arm_zone"}]},
+        "server_time_ms": {"$ref": "#/$defs/ms"}
+      },
+      "if": {"properties": {"available": {"const": false}}},
+      "then": {"properties": {"goal": {"type": "null"}, "zone": {"type": "null"}}}
+    },
+    "arm_goal": {
+      "$comment": "진행 중인 볼트 목표 하나(§14.11). 너트 통과 목표는 싣지 않는다",
+      "type": "object",
+      "required": ["goal_id", "part_class", "stage", "since_ms"],
+      "additionalProperties": false,
+      "properties": {
+        "goal_id": {"$ref": "#/$defs/uuid_v4"},
+        "part_class": {"enum": ["BOLT_A", "BOLT_B"]},
+        "stage": {"enum": ["ACCEPTED", "PLANNING", "EXECUTING", "PLACING", "PAUSED"]},
+        "since_ms": {"$ref": "#/$defs/ms"}
+      }
+    },
+    "arm_result": {
+      "$comment": "마지막으로 끝난 볼트 목표(§14.11). reason은 열린 코드: 모르는 값도 형식이 맞으면 받는다",
+      "type": "object",
+      "required": ["goal_id", "part_class", "status", "reason", "detail", "bin_id", "ended_ms"],
+      "additionalProperties": false,
+      "properties": {
+        "goal_id": {"$ref": "#/$defs/uuid_v4"},
+        "part_class": {"enum": ["BOLT_A", "BOLT_B"]},
+        "status": {"enum": ["SUCCEEDED", "FAILED", "CANCELED", "EXPIRED"]},
+        "reason": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/arm_code"}]},
+        "detail": {"$ref": "#/$defs/detail_12"},
+        "bin_id": {"anyOf": [{"type": "null"}, {"type": "string", "minLength": 1, "maxLength": 64}]},
+        "ended_ms": {"$ref": "#/$defs/ms"}
+      },
+      "if": {"properties": {"status": {"const": "SUCCEEDED"}}},
+      "then": {"properties": {"reason": {"type": "null"}}},
+      "else": {"properties": {"reason": {"$ref": "#/$defs/arm_code"}, "bin_id": {"type": "null"}}}
+    },
+    "arm_zone": {
+      "$comment": "분류 팔의 교대 구역 잠금(§14.11). zone_id는 지금 목표에 필요한 구역, held_zone_id는 실제로 쥔 구역. 구역 잠금이 꺼져 있으면 zone 자체가 null",
+      "type": "object",
+      "required": ["state", "zone_id", "held_zone_id", "reason", "detail", "since_ms"],
+      "additionalProperties": false,
+      "properties": {
+        "state": {"enum": ["FREE", "WAITING", "HELD", "REFUSED"]},
+        "zone_id": {"anyOf": [{"type": "null"}, {"type": "string", "minLength": 1, "maxLength": 64}]},
+        "held_zone_id": {"anyOf": [{"type": "null"}, {"type": "string", "minLength": 1, "maxLength": 64}]},
+        "reason": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/arm_code"}]},
+        "detail": {"$ref": "#/$defs/detail_12"},
+        "since_ms": {"$ref": "#/$defs/ms"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"state": {"const": "FREE"}}},
+          "then": {"properties": {"zone_id": {"type": "null"}, "held_zone_id": {"type": "null"}, "reason": {"type": "null"}}}
+        },
+        {
+          "if": {"properties": {"state": {"const": "HELD"}}},
+          "then": {"properties": {"zone_id": {"type": "string"}, "held_zone_id": {"type": "string"}, "reason": {"type": "null"}}}
+        },
+        {
+          "if": {"properties": {"state": {"const": "WAITING"}}},
+          "then": {"properties": {"held_zone_id": {"type": "null"}, "reason": {"$ref": "#/$defs/arm_code"}}}
+        },
+        {
+          "if": {"properties": {"state": {"const": "REFUSED"}}},
+          "then": {"properties": {"reason": {"$ref": "#/$defs/arm_code"}}}
+        }
+      ]
+    },
+    "arm_code": {
+      "$comment": "§14.11 사유 코드. reason_code와 같은 형식이고 목록은 닫지 않는다",
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
     }
   }
 }
