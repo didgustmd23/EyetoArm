@@ -39,6 +39,7 @@
 | 0.2 (통합 실행 요청) | 2026-12-09 | 통합 실행 명령 정리에서 나온 확인을 요청으로 올림: EA-11(A 요청 10→11건, C 실행 관리자 `--logistics`·`--zone-lock-enabled`, 연결부 창고 판 명령·`serialNumber`, E 시뮬 시간, 분류 시작 순서), EB-02(B 요청 1→2건, 관측 노드 명령), EC-08(C 요청 7→8건, 화면에서 두 START) |
 | 0.2 (담당자 A 회신 EA-11) | 2026-12-09 | 담당자 A가 EA-11에 회신(A 결정 2026-12-09): 1번 풀림(PR #382, C 실행 관리자 `logistics`·`zone_lock` 인자, 통합 실행 파일이 켜서 넘김), 2번 통합 실행 파일이 창고 판 연결부를 띄움(`serial_number` `amr_1`·`manufacturer` `eyetoarm`, 파레트 `pallet_p1`·`pallet_p2`), 3번 동의, 4번은 12/10 각각 누름(E 먼저)에 동의하고 한 번에 시작은 A 제안으로 미결(E `START` 없이 분류 팔만 시작하면 구역 요청이 `AGENT_OFF`로 거절돼 팔이 안 움직이고 화면에 사유 없음). Gazebo에서 강의실 판·창고 판 E 설정 사본 모두 수락 확인, 창고 판은 교대 구역 `HZ_CELL_1` 잠금 허가까지. E 설정 폴더 기본값은 PR #385로 창고 판. A 인식 Python은 PR #383. 볼트가 놓이지 않는 B-25로 E 운반 order는 미확인 |
 | 0.2 (담당자 A 회신 EA-09·EA-10) | 2026-12-09 | 담당자 A가 EA-09·EA-10에 회신(A 결정 2026-12-09): EA-09는 ①(시험이 마지막 줄만 비교, A가 고침, 아직 안 고침, ②는 하지 않음), EA-10은 12/10 통합 첫날 E와 같이 ①~④를 확인하는 점검 항목으로 받음(코드로 아는 것, Gazebo에서 팔 구역 임대가 갱신 없이 만료된 것, B-25로 ③은 그날 못 볼 수 있음) |
+| 0.2 (담당자 A 회신 EA-09 보탬) | 2026-12-10 | 담당자 A: EA-09 아래 「담당자 A 회신 보탬 (2026-12-10)」 추가. ①이 PR #391(커밋 `6c1cbf1`, `main` `697f6a6`)로 들어감(시험이 마지막 줄만 비교, 인식 코드는 그대로), 로그 줄이기는 PR #388로 들어감(기본 약 1초 요약, `log_handoff_frames:=true`면 장마다). A 확인: `tests/unit/test_ai_runner.py` 28건 통과. E는 이 시험을 「기존 실패」에서 빼도 됨. 2026-12-09 블록 본문은 그대로 두고 제목 줄에 보탬 가리킴만 더함 |
 
 **표기:** 계획 §3 규칙 2에 따라 글자 A~E는 사람(담당자)을 가리킵니다. 「C 실행 관리자」·「`get_run`」처럼 1~3주차 부품 이름에 붙은 글자는 이름의 일부이며, 4~5주차에 그 부품을 고치는 쪽은 그 기능의 담당자입니다(예: C 실행 관리자 → 로봇 실행 기능 → 담당자 A). 요청 ID는 `E` + 받는 담당자 글자 + 번호입니다.
 
@@ -391,7 +392,7 @@
 - **근거:** 12/8 전체 시험 결과, `tests/unit/test_ai_runner.py` 653~667행, `scripts/run_pipeline.py` 880~881행, `src/eyetoarm/vision/c_handoff_probe.py`.
 - **참고(같은 시험에서 본 환경 문제, 요청 아님):** `PySide6`가 없으면 `test_d_*` 17개 파일이 수집 단계에서 에러가 나고, `tests/tcp/cam_test.py`는 카메라 서버가 없으면 연결 거부로 에러가 납니다. `tests/integration/test_gripper_one_third.py` 4건 에러는 원인을 아직 보지 못했습니다.
 
-**담당자 A 회신 (2026-12-09)**
+**담당자 A 회신 (2026-12-09)** (2026-12-10 보탬 참조: 고침)
 
 - **판정:** ①로 합니다(A 결정 2026-12-09). 시험이 표준 출력의 마지막 줄만 `0 none`과 비교하게 A가 고칩니다. **아직 고치지 않았습니다.** ②(로그를 오류 출력으로 보냄)는 하지 않습니다. 통합 실행에서 이 로그를 화면으로 보고 있고, 출력 자리를 바꾸면 범위가 커지기 때문입니다.
 - **담당:** 인식 실행 프로그램(`scripts/run_pipeline.py`)과 결과 넘김 로그(`src/eyetoarm/vision/c_handoff_probe.py`)는 A가 고칩니다.
@@ -400,6 +401,15 @@
 - **근거:** `main` `1259ddf`. `tests/unit/test_ai_runner.py` 653행(시험 시작)·667행(`assertEqual(res.stdout.strip(), "0 none", …)`), `scripts/run_pipeline.py` 893행(`HandoffProbe()`), `src/eyetoarm/vision/c_handoff_probe.py` 209·226행(`[C handoff]`를 표준 출력에 `print`). 시험 실행: `PYTHONPATH=src python3 -m pytest tests/unit/test_ai_runner.py -k test_cli_opencv_run_imports_no_torch` → 1건 실패(667행).
 - **영향 담당:** A(시험 고침), E(「기존 실패」 표시).
 - **미결 영향:** ①을 넣기 전까지 이 시험은 계속 실패하고, E는 지금처럼 「기존 실패」로 둡니다.
+
+**담당자 A 회신 보탬 (2026-12-10)**
+
+- **①을 넣었습니다:** PR #391(커밋 `6c1cbf1`)로 `main`에 들어갔습니다(`main` `697f6a6`). 시험은 이제 표준 출력의 마지막 줄만 `0 none`과 비교하고, 표준 출력이 비어 있으면 「프로브 출력이 비어 있음」이라는 뜻이 보이는 메시지로 실패합니다. 인식 코드와 실행 프로그램(`scripts/run_pipeline.py`)은 바꾸지 않았습니다.
+- **로그 줄이기도 들어갔습니다:** 위 「참고」에 적은 변경이 PR #388(커밋 `dcaa670`)로 `main`에 들어갔습니다. 기본은 약 1초에 요약 한 줄이고, 실행 인자 `log_handoff_frames:=true`(인식 프로그램을 직접 돌릴 때는 `--log-handoff-frames`)를 주면 예전처럼 영상 한 장마다 줄을 찍습니다.
+- **A 확인(2026-12-10, `main` `697f6a6`):** `PYTHONPATH=src python3 -m pytest tests/unit/test_ai_runner.py -q` → 28건 모두 통과(`test_cli_opencv_run_imports_no_torch` 포함).
+- **E 할 일:** 이 시험을 「기존 실패」에서 빼도 됩니다.
+- **확인하지 않은 것:** 이 변경 뒤 전체 시험(`pytest tests`)은 다시 돌리지 않았습니다. 확인한 것은 위 파일 하나입니다.
+- **근거:** `main` `697f6a6`. `tests/unit/test_ai_runner.py` 653행(시험 시작)·672행(마지막 줄 비교), `scripts/run_pipeline.py` 119행(`--log-handoff-frames`)·895행(`HandoffProbe(frame_log=…)`).
 
 ### EA-10 E가 끊겼을 때 분류 팔이 멈추는지 확인하는 방법 (복구 ⑤, 2026-12-09)
 
