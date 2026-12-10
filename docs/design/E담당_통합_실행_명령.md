@@ -22,6 +22,8 @@ ros2 run central_agent agent_node --ros-args \
 
 **확인한 것:** 위 명령으로 노드가 떠서 창고 판 배치(`sort_warehouse_racks_v1`, 자리 7개, 구역 `HZ_CELL_1`·`HZ_CELL_2`, 파레트 3개)를 읽고, MQTT에 붙어 `eyetoarm/agent/command`와 `vda5050/v3/eyetoarm/amr_1/state`·`connection`을 구독하고, 첫 tick에서 운전 상태 `OFF`로 시작했습니다(`use_sim_time` 없이 확인).
 
+**2026-12-10 추가 확인:** 가짜 `/clock` 발행기(ROS 2 `rosgraph_msgs/Clock`)로 `/clock`이 없을 때는 대기, 있을 때는 정상 시작해 `OFF`로 도는 것을 확인했습니다. 진짜 Gazebo `/clock`으로는 아직 못 봤습니다.
+
 **주의 — `use_sim_time:=true`는 `/clock`이 와야 시작합니다.** `/clock` 없이 띄우면 「use_sim_time: /clock을 받은 뒤 복원·시작」이라는 한 줄만 찍고 기다립니다(고장이 아님). 그래서 Gazebo(시뮬 시간)를 먼저 띄운 뒤 E를 띄웁니다. 이 경우(`/clock` 받은 뒤 정상 시작)는 이 컴퓨터에 Gazebo가 없어 E가 직접 확인하지 못했습니다.
 
 ## 2. 같이 맞출 값
