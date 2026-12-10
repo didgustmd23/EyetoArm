@@ -14,7 +14,7 @@ from action_msgs.msg import GoalStatus
 from sensor_msgs.msg import JointState
 
 from .bin_layout import FIXED_LAYOUT, BinLayout, BinSpot
-from .contact_closer import CLOSE_LIMIT_NS, CLOSE_REAL_FACTOR, CLOSE_TARGET, ContactCloser
+from .contact_closer import CLOSE_LIMIT_NS, CLOSE_REAL_FACTOR, CLOSE_TARGET, ContactCloser, k_min_for
 from .stop_detector import STOP_LIMIT_NS, STOP_REAL_FACTOR, StopDetector
 from .track_stream_tracker import STILL_M, SimExecutionFeedback, SimTruthLog, TrackStreamTracker
 
@@ -398,6 +398,8 @@ class GazeboSortExecutor:
             self._confirm_stopped()
             raise SortCanceled()
 
+    _goal_part = None   # 실행 중인 목표의 부품 종류(#700). 목표 밖(재시작·복구)에서는 None
+
     def _finish_grip(self):
         self._grip_watch = None
         if self.active_grip is None:
@@ -416,9 +418,30 @@ class GazeboSortExecutor:
                                        or self._closed_short(self._active_grip_target)
                                        or self._closing_contact(self._active_grip_target))
             else:
-                self.holding_object = (self.arm is not None and
-                                       self.arm.state.get(self.demo.GRIPPER_JOINT, self.demo.GRIP_OPEN)
-                                       > self.demo.GRIP_OPEN + .05)
+                self.holding_object = self._holding_after_unfinished_grip(reply)
+
+    def _holding_after_unfinished_grip(self, reply):
+        """성공으로 끝나지 않은(취소 등) 그리퍼 명령 뒤에 쥐고 있다고 볼지.
+
+        관절이 열림 + 0.05 rad를 넘으면 쥠으로 보되, 실행 중인 목표의 부품 종류를 알고 접촉이 한 번도 없었으며(결과의
+        stalled·접촉 감시 모두) 관절이 그 볼트의 접촉 하한(`k_min_for`) 아래이면 쥠이 아니다. 손가락이 아직 볼트보다
+        넓게 벌어져 있다. 이동 집기는 접근 전에 이미 좁혀 두므로(PICK_WIDTH_RAD 0.62·0.55) 관절값만 보면 닫는 도중의
+        취소는 빈손이어도 늘 쥠이 되어 E-STOP이 걸렸다(#699·#700, A 결정 2026-12-10).
+        """
+        if self.arm is None:
+            return False
+        joint = self.arm.state.get(self.demo.GRIPPER_JOINT, self.demo.GRIP_OPEN)
+        if joint <= self.demo.GRIP_OPEN + .05:
+            return False
+        part = self._goal_part
+        if part is None or self._contact_seen or getattr(getattr(reply, "result", None), "stalled", False):
+            return True
+        k_min = k_min_for(PARTS[part][1] * 2000.)
+        if joint >= k_min:
+            return True
+        self.node.get_logger().info(f"SortPart grip canceled before contact part={part} joint={joint:.3f} "
+                                    f"below={k_min:.3f}: not holding")
+        return False
 
     def _grip(self, position, settle=0.5):
         """Command the gripper and retain its controller's stalled/holding indication."""
@@ -650,6 +673,7 @@ class GazeboSortExecutor:
         else:
             tracker = PoseTracker("sort_cell", name)
         self._goal_tracker = tracker
+        self._goal_part = goal.part_class
         try:
             return self._pick_and_place(goal, feedback, tracker, observed,
                                         place, place_rotation, heights, radius, bin_spot, wait_for_resume)
@@ -658,7 +682,10 @@ class GazeboSortExecutor:
             self._track = None
             self.place_table_current = lambda: True
             tracker.close()
-            self._finish_grip()
+            try:
+                self._finish_grip()
+            finally:
+                self._goal_part = None
 
     def _deadline(self, goal, grace_ns=0):
         """GOAL_EXPIRED when the SIM clock reached valid_until_ns (+ grace_ns, #380 (b))."""
