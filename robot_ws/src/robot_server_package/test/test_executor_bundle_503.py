@@ -401,6 +401,8 @@ def bare_feeder(monkeypatch, fail):
     feeder.run, feeder.index, feeder.previous, feeder.next_spawn = "r", 0, None, 0.
     feeder.interval, feeder.bin_entered, feeder.spawn_failures = 20., {}, 0
     feeder.spawned, feeder.nut_counted, feeder.nut_arrivals = {}, set(), []   # #515 너트 개수 상태
+    feeder.inlet.sim_now_ns = lambda: 0             # #690 공급 시계: 시뮬 시각 0에 멈춰 있음
+    feeder.last_sim_s, feeder.waiting_for_clock = None, False
 
     def gz(*args):
         if fail[0]:
