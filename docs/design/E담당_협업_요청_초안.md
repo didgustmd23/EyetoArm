@@ -40,6 +40,7 @@
 | 0.2 (담당자 A 회신 EA-11) | 2026-12-09 | 담당자 A가 EA-11에 회신(A 결정 2026-12-09): 1번 풀림(PR #382, C 실행 관리자 `logistics`·`zone_lock` 인자, 통합 실행 파일이 켜서 넘김), 2번 통합 실행 파일이 창고 판 연결부를 띄움(`serial_number` `amr_1`·`manufacturer` `eyetoarm`, 파레트 `pallet_p1`·`pallet_p2`), 3번 동의, 4번은 12/10 각각 누름(E 먼저)에 동의하고 한 번에 시작은 A 제안으로 미결(E `START` 없이 분류 팔만 시작하면 구역 요청이 `AGENT_OFF`로 거절돼 팔이 안 움직이고 화면에 사유 없음). Gazebo에서 강의실 판·창고 판 E 설정 사본 모두 수락 확인, 창고 판은 교대 구역 `HZ_CELL_1` 잠금 허가까지. E 설정 폴더 기본값은 PR #385로 창고 판. A 인식 Python은 PR #383. 볼트가 놓이지 않는 B-25로 E 운반 order는 미확인 |
 | 0.2 (담당자 A 회신 EA-09·EA-10) | 2026-12-09 | 담당자 A가 EA-09·EA-10에 회신(A 결정 2026-12-09): EA-09는 ①(시험이 마지막 줄만 비교, A가 고침, 아직 안 고침, ②는 하지 않음), EA-10은 12/10 통합 첫날 E와 같이 ①~④를 확인하는 점검 항목으로 받음(코드로 아는 것, Gazebo에서 팔 구역 임대가 갱신 없이 만료된 것, B-25로 ③은 그날 못 볼 수 있음) |
 | 0.2 (담당자 A 회신 EA-09 보탬) | 2026-12-10 | 담당자 A: EA-09 아래 「담당자 A 회신 보탬 (2026-12-10)」 추가. ①이 PR #391(커밋 `6c1cbf1`, `main` `697f6a6`)로 들어감(시험이 마지막 줄만 비교, 인식 코드는 그대로), 로그 줄이기는 PR #388로 들어감(기본 약 1초 요약, `log_handoff_frames:=true`면 장마다). A 확인: `tests/unit/test_ai_runner.py` 28건 통과. E는 이 시험을 「기존 실패」에서 빼도 됨. 2026-12-09 블록 본문은 그대로 두고 제목 줄에 보탬 가리킴만 더함 |
+| 0.2 (ED-06) | 2026-12-10 | ED-06(D 시험 `test_d_client_day3.py` 30건이 전체 실행에서만 실패하는 시험 격리 문제, D 요청 6건) 추가. main 병합 전 커밋에서도 같음 |
 
 **표기:** 계획 §3 규칙 2에 따라 글자 A~E는 사람(담당자)을 가리킵니다. 「C 실행 관리자」·「`get_run`」처럼 1~3주차 부품 이름에 붙은 글자는 이름의 일부이며, 4~5주차에 그 부품을 고치는 쪽은 그 기능의 담당자입니다(예: C 실행 관리자 → 로봇 실행 기능 → 담당자 A). 요청 ID는 `E` + 받는 담당자 글자 + 번호입니다.
 
@@ -719,7 +720,7 @@ E가 공유한 예제 기준으로 새 최대 개수가 현재 개수 이하이�
 - **미회신 영향:** E는 지금 모양대로 둡니다. 통합 날 운영자가 두 `START`를 각각 누르는 방식으로 진행하고, 화면에서 안 보이는 것은 `agent_cmd status --watch`로 E 쪽을 확인합니다.
 - **근거:** A 요청 E-11, EC-01·EC-07, [E 통합 실행 명령](E담당_통합_실행_명령.md) §4.
 
-## 6. 담당자 D(지도·좌표)에게 요청 (5건)
+## 6. 담당자 D(지도·좌표)에게 요청 (6건)
 
 ### ED-01 자리 목록과 예비(`STAGE`) 자리
 
@@ -852,6 +853,21 @@ E가 D `layout.yaml` v0을 직접 읽도록 코드를 바꾸면서 D의 질문([
 - **제안 기한:** 12/10 통합 전.
 - **미회신 영향:** E는 `SHIP_2` 규칙을 그대로 둡니다. 창고 판에서 규칙이 불필요해도 동작에는 문제가 없고, 순서가 보수적일 뿐입니다.
 - **근거:** `evaluation/logistics/map_coords/warehouse_slam_v1/nav2/candidate_graph.yaml` 13행(`passes_slots` 없음), `robot_ws/src/central_agent/config/slots.yaml` 18~21행.
+
+### ED-06 `test_d_client_day3.py` 30건이 전체 실행에서만 실패함 — 시험 격리 (2026-12-10)
+
+- **현상:** `PYTHONPATH=src`로 `tests/unit` 전체를 돌리면(PySide6 설치, `QT_QPA_PLATFORM=offscreen`) `tests/unit/test_d_client_day3.py` 30건이 `AttributeError: module 'eyetoarm.tcp.protocol' has no attribute 'VERSION_12'`로 실패합니다(`StatusLink.__init__`, `dashboard-client/src/eyetoarm/gui/client.py` 205행). D 시험 파일(`tests/unit/test_d_*.py`)만 따로 돌리면 198건 모두 통과합니다.
+- **E 확인:** 이 실패는 `main` 병합(`a34fd4d`)과 무관합니다. 병합 전 커밋 `a4f64d3`에서도 같은 30건이 실패합니다(전체 2594 통과·32 실패, 병합 후 2633 통과·30 실패. 나머지 2건은 병합 전에만 실패한 `test_ai_runner.py`·`test_b_layout_clearance.py`로 main 수정으로 풀림).
+- **원인(E 추정):** `eyetoarm`이 `__init__.py` 없는 이름공간 패키지이고, `eyetoarm/tcp/protocol.py`가 두 곳에 있습니다.
+  - `src/eyetoarm/tcp/protocol.py`: `VERSION = "1.1"`만 있음.
+  - `dashboard-client/src/eyetoarm/tcp/protocol.py`: `VERSION_12 = "1.2"`(299행)도 있음.
+  - D 시험은 파일 맨 위에서 `sys.path.insert(0, ".../dashboard-client/src")`를 하지만, 같은 프로세스에서 다른 시험이 `src/` 쪽 `eyetoarm.tcp.protocol`을 먼저 불러오면 `sys.modules`에 그쪽이 남아 D 시험이 그것을 받습니다. 어느 시험이 먼저 불러오는지까지는 E가 확인하지 못했습니다.
+- **요청:** D 시험이 항상 `dashboard-client/src`의 모듈을 쓰도록 격리해 주세요. 방법은 D가 고르면 됩니다(예: `tests/unit/conftest.py`에서 경로·`sys.modules` 정리, 또는 D 시험을 `dashboard-client/tests`로 옮겨 따로 실행). 아래 둘 중 어느 쪽이든 괜찮습니다.
+  1. 전체 실행(`PYTHONPATH=src python -m pytest tests/unit`)에서도 `test_d_*.py`가 통과하게 한다.
+  2. 전체 실행에서 D 시험을 빼기로 하고 D 시험의 정식 실행 명령을 [D 통합시험 결과](D담당_통합시험_결과.md)에 적는다.
+- **재현:** `QT_QPA_PLATFORM=offscreen PYTHONPATH=src python -m pytest tests/unit -q` → `test_d_client_day3.py` 30건 실패. `... -m pytest tests/unit/test_d_*.py -q` → 198건 통과.
+- **제안 기한:** 12/10 통합 전(급하지 않으면 통합 뒤).
+- **미회신 영향:** E 전체 시험에 기존 실패 30건이 계속 남아, 새 실패를 가려내기 어렵습니다. 동작에는 영향 없습니다.
 
 ## 7. 공통 (여러 담당) 요청 (2건)
 
