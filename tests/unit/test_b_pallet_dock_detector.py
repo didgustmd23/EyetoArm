@@ -144,5 +144,83 @@ class NoFakeLegsTest(unittest.TestCase):
         self.assertEqual(pd.occluding_pieces(np.vstack([face, behind])), [])
 
 
+class DockStartGateTest(unittest.TestCase):
+    """B-23: 새 도킹 요청의 첫 출력 전에 파레트 기준 옆·방향이 한계 밖이면 내지 않음."""
+
+    def scan(self, robot, segs):
+        r, amin, ainc = cast(robot, segs)
+        return pd.scan_points(r, amin, ainc, 0.05, 8.0), ainc
+
+    def first_output(self, robot, n=5):
+        """준비 자세에 멈춘 채 새 도킹 요청 → n 스캔 동안 낸 출력 수와 마지막 검사."""
+        segs = scene(None)
+        tr = pd.Tracker()
+        pts, ainc = self.scan(robot, segs)
+        tr.update(pts, robot, 0.0, angle_inc=ainc)
+        tr.new_dock_request(robot, 0.05)
+        outs = [tr.update(pts, robot, 0.1 * (k + 1), angle_inc=ainc) for k in range(n)]
+        return sum(o is not None for o in outs), tr
+
+    def staging(self, lat, yaw_deg):
+        return (PALLET[0] - 0.65, PALLET[1] + lat, math.radians(yaw_deg))
+
+    def test_signs(self):
+        """옆 +0.10 m에서 머리가 +y(바깥)면 바깥 방향 +, −y(안쪽)면 −. 옆 −0.10 m는 반대."""
+        lidar = pd._compose(self.staging(0.10, 8), (pd.LIDAR_X_M, 0.0, 0.0))
+        h = pd._compose(pd._inverse(lidar), PALLET)
+        ok, lat, yo = pd.staging_check(h)
+        self.assertAlmostEqual(lat, 0.10, places=6)
+        self.assertAlmostEqual(math.degrees(yo), 8.0, places=6)
+        lidar = pd._compose(self.staging(-0.10, 8), (pd.LIDAR_X_M, 0.0, 0.0))
+        _, lat, yo = pd.staging_check(pd._compose(pd._inverse(lidar), PALLET))
+        self.assertAlmostEqual(lat, -0.10, places=6)
+        self.assertAlmostEqual(math.degrees(yo), -8.0, places=6)
+
+    def test_blocks_a_pushed_cases(self):
+        """A 시험(12/7)에서 파레트가 밀린 시작 자세(옆 0.19 m·12°, 0.17 m·11°, 바깥 방향)는 내지 않음."""
+        for lat, yaw in ((0.19, 12), (0.17, 11), (-0.19, -12), (-0.17, -11)):
+            with self.subTest(lat=lat, yaw=yaw):
+                n, tr = self.first_output(self.staging(lat, yaw))
+                self.assertEqual(n, 0)
+                self.assertEqual(tr.gate_blocked, 5)
+                self.assertIsNotNone(tr.est)          # 추정은 들고 있음(내지만 않음)
+
+    def test_passes_good_staging(self):
+        for lat, yaw in ((0.0, 0), (0.05, 4), (0.10, -8), (-0.12, 3), (0.15, -10)):
+            with self.subTest(lat=lat, yaw=yaw):
+                n, tr = self.first_output(self.staging(lat, yaw))
+                self.assertEqual(n, 5)
+                self.assertFalse(tr.gate_pending)
+
+    def test_outward_yaw_shrinks_limit(self):
+        """같은 옆 0.12 m라도 바깥 4°는 통과, 바깥 16°는 막음(허용 0.16 − 0.29·rad)."""
+        self.assertEqual(self.first_output(self.staging(0.12, 4))[0], 5)
+        self.assertEqual(self.first_output(self.staging(0.12, 16))[0], 0)
+
+    def test_no_check_after_first_pass(self):
+        """한 번 통과하면 들어가는 동안 크게 틀어져도 계속 냄."""
+        segs = scene(None)
+        robot = self.staging(0.05, 0)
+        tr = pd.Tracker()
+        pts, ainc = self.scan(robot, segs)
+        tr.update(pts, robot, 0.0, angle_inc=ainc)
+        tr.new_dock_request(robot, 0.05)
+        self.assertIsNotNone(tr.update(pts, robot, 0.1, angle_inc=ainc))
+        turned = (PALLET[0] - 0.45, 0.12, math.radians(-20))  # 들어가며 안쪽으로 크게 돈 자세
+        pts, ainc = self.scan(turned, segs)
+        self.assertIsNotNone(tr.update(pts, turned, 0.2, angle_inc=ainc))
+
+    def test_no_check_without_request_or_under_pallet(self):
+        """도킹 요청 없이(지금 시험·selftest 방식) 또는 파레트 밑 재시도 요청이면 검사하지 않음."""
+        segs = scene(None)
+        robot = self.staging(0.19, 12)
+        tr = pd.Tracker()
+        pts, ainc = self.scan(robot, segs)
+        self.assertIsNotNone(tr.update(pts, robot, 0.0, angle_inc=ainc))
+        tr.est, tr.seen_t = PALLET, 0.0
+        tr.new_dock_request((PALLET[0] - 0.05, 0.0, 0.0), 0.1)
+        self.assertFalse(tr.gate_pending)
+
+
 if __name__ == "__main__":
     unittest.main()

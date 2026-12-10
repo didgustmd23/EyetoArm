@@ -36,7 +36,7 @@ from pathlib import Path
 import yaml
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription, OpaqueFunction, TimerAction
+from launch.actions import AppendEnvironmentVariable, DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription, OpaqueFunction, TimerAction
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
@@ -137,6 +137,8 @@ def generate_launch_description():
         condition=IfCondition(LaunchConfiguration("spawn")),
     )
     return LaunchDescription([
+        # 창고 월드의 랙·벨트 모델(model://conveyor_belt_compact_6m 등) — integration_stack과 같은 경로
+        AppendEnvironmentVariable("GZ_SIM_RESOURCE_PATH", str(ROOT / "simulation" / "rack_preview" / "models")),
         DeclareLaunchArgument("namespace", default_value="amr1"),
         DeclareLaunchArgument("spawn", default_value="true", description="true면 amr_spawn.launch.py로 로봇 생성"),
         DeclareLaunchArgument("start_world", default_value="true", description="true면 월드도 새로 띄움(헤드리스)"),
