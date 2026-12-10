@@ -34,7 +34,8 @@ ROOT = Path(__file__).resolve().parent.parent
 SIM_LAUNCH = ROOT / "scripts" / "sim_sort_cell.launch.py"
 # M2 live A input feeds the B list consumer; B publishes center overlays from this same process.
 # 운영 모델(S1-08) 설정. ai_config 런처 옵션의 기본값이다.
-AI_CONFIG = ROOT / "config" / "vision" / "ai_s1_08_axis_m2_viewbias.json"
+# 90° 돌린 추론을 매 사진 돌리는 설정(rotate90_pass every_n 1)이 운영 기본이다(A 결정 2026-12-10, #694 Gazebo 합격 시험).
+AI_CONFIG = ROOT / "config" / "vision" / "ai_s1_08_axis_m2_viewbias_rot90.json"
 LIVE_CONFIG = ROOT / "config" / "vision" / "live_observation_test.json"
 GUARD_SCRIPT = ROOT / "scripts" / "stack_guard.py"
 _spec = importlib.util.spec_from_file_location("eyetoarm_stack_guard", GUARD_SCRIPT)
@@ -240,7 +241,7 @@ def generate_launch_description():
         DeclareLaunchArgument("moveit_gui", default_value="false",
                               description="MoveIt RViz GUI 실행 여부 (start_moveit:=true일 때만 적용)"),
         DeclareLaunchArgument("ai_config", default_value=str(AI_CONFIG),
-                              description="A AI 설정 JSON(기본: 운영 모델 S1-08). 상대 경로는 저장소 맨 위 기준, "
+                              description="A AI 설정 JSON(기본: 운영 모델 S1-08, 90° 돌린 추론 켬). 상대 경로는 저장소 맨 위 기준, "
                                           "start_a:=true일 때 파일이 없으면 아무것도 띄우지 않고 멈춤"),
         DeclareLaunchArgument("a_python", default_value="",
                               description="A 파이프라인에 사용할 Python 실행 파일. 비우면 저장소 .venv/bin/python, 없으면 "

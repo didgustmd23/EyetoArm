@@ -26,7 +26,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 OPS = os.path.join(ROOT, "config", "vision", "ai_s1_08_axis_m2_viewbias.json")
 OPS_ROT = os.path.join(ROOT, "config", "vision", "ai_s1_08_axis_m2_viewbias_rot90.json")
 OPS_ROT_N2 = os.path.join(ROOT, "config", "vision", "ai_s1_08_axis_m2_viewbias_rot90_n2.json")
-OPS_ID = "6af8c9449eee3b297e35e6034906cf00b6704129f3a15a8b1b24c2ee505ecf3f"   # #259 기록·test_view_bias_spec와 같은 값
+OPS_ID = "6af8c9449eee3b297e35e6034906cf00b6704129f3a15a8b1b24c2ee505ecf3f"   # 돌린 추론 없는 설정의 ID(#259 기록·test_view_bias_spec와 같은 값)
 ROT = {"direction": "cw", "every_n": 1, "nms_iou": 0.5, "nut_veto_iou": 0.1}
 NAMES = {0: "bolt", 1: "nut"}
 CW, CH = 200, 120   # 시험 crop (폭, 높이)
@@ -100,7 +100,7 @@ class ConfigTest(unittest.TestCase):
         self.assertIsNotNone(ai_config(axis_extractor=None, rotate90_pass=ROT).rotate90_pass)
 
     def test_operational_rot90_files_differ_only_by_key(self):
-        """새 설정 파일은 운영 설정과 rotate90_pass 키만 다르고, ID가 서로 다르다."""
+        """돌린 추론 설정 파일은 돌린 추론 없는 설정과 rotate90_pass 키만 다르고, ID가 서로 다르다."""
         with open(OPS, encoding="utf-8") as f:
             ops = json.load(f)
 
