@@ -32,6 +32,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 MODELS = ROOT / "simulation" / "models"
+MODELS_EXTRA = ROOT / "simulation" / "rack_preview" / "models"   # 창고 월드 전용 모델(벨트 6 m 등)
 RES = 0.05
 LIDAR_Z = 0.06       # A #309: 0.08 → 0.04 m, B-19 A 확정(2026-12-04, main 반영 PR #362): 0.06 m (amr_lowdeck/model.sdf lidar)
 # footprint_padding: 설정 파일에 없어 Nav2 기본 0.01이나,
@@ -147,6 +148,8 @@ def resolve_uri(uri):
     if not m:
         return None
     base = MODELS / m.group(1)
+    if not base.exists() and (MODELS_EXTRA / m.group(1)).exists():
+        base = MODELS_EXTRA / m.group(1)
     if m.group(2) and m.group(2) != "/":
         return base / m.group(2).lstrip("/")
     cfg = base / "model.config"
