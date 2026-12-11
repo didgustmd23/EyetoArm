@@ -133,6 +133,7 @@ def generate_launch_description():
             "x": LaunchConfiguration("x"),
             "y": LaunchConfiguration("y"),
             "yaw": LaunchConfiguration("yaw"),
+            "pallets": LaunchConfiguration("pallets"),
         }.items(),
         condition=IfCondition(LaunchConfiguration("spawn")),
     )
@@ -151,6 +152,8 @@ def generate_launch_description():
         DeclareLaunchArgument("x", default_value="-6.225"),   # AISLE_B_L(D 창고 후보)
         DeclareLaunchArgument("y", default_value="2.80"),
         DeclareLaunchArgument("yaw", default_value="1.5708"),
+        DeclareLaunchArgument("pallets", default_value="pallet_p1,pallet_p2",
+                              description="붙이기 토픽 브리지를 만들 파레트 모델 이름(쉼표, amr_spawn으로 넘김). integration_stack 기본과 같음"),
         DeclareLaunchArgument("dock_detector", default_value="true",
                               description="true면 파레트 다리 인식기(detected_dock_pose)를 함께 띄움"),
         DeclareLaunchArgument("rail_detector", default_value="true",
