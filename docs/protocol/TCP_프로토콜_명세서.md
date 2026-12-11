@@ -1,6 +1,6 @@
 # EyetoArm — TCP 패킷 정의서
 
-문서 버전 1.4 · 프로토콜 버전 `"1.1"`·`"1.2"` · 2026-12-10
+문서 버전 1.5 · 프로토콜 버전 `"1.1"`·`"1.2"` · 2026-12-11
 
 | 항목 | 내용 |
 |---|---|
@@ -25,6 +25,7 @@
 | 1.2 (1.2 수동 이동 결정) | A 결정 2026-12-02(A 협업 요청 C-22): 프로토콜 1.2에서는 수동 `MOVE`·`CANCEL`을 지원하지 않고, 수동 이동은 1.1로 다시 접속해 쓰는 것을 운영 절차로 둠(§14.2). 1.2 연결에서 받은 `MOVE`·`CANCEL`에 지금 서버가 보내는 응답을 §14.2에 적음. 서버 동작·스키마·시험 벡터와 1.1 동작은 바꾸지 않음 |
 | 1.3 (두 단계 최종 결과 상한) | A 결정 2026-12-02(C PR #280 검토, A 작업 기록 #552): §14.4 「두 단계」 4에 클라이언트가 최종 결과 기다림을 끝내는 조건(last_request·스냅샷 나아감·상한 시간·연결 끊김)과 끝나지 않은 STOP이 있어도 allowed의 STOP은 막지 않음을 더함. A.6.11 「바뀜」 문단과 §14 정리 표를 맞춤. 메시지 형식·프로토콜 버전은 그대로 |
 | 1.4 (분류 팔 진행 알림) | A 결정 2026-12-10(A 작업 기록 #667·#669): §14.11에 서버 → 클라이언트 알림 `ARM_STATUS`(진행 중인 볼트 목표의 단계, 마지막 목표 결과, 교대 구역 잠금)를 더함. 서버 설정 `arm_status_messages`(기본 끔, §9)를 켰을 때만 보냄. §14.2 표·§14.9·§14.10 P-04를 맞춤. 기존 1.2 메시지 형식과 프로토콜 버전은 그대로. 서버 구현은 아직 없음 |
+| 1.5 (분류 팔 목표 좌표) | A 결정 2026-12-10: §14.11 `ARM_STATUS`의 `goal`에 필수 키 `target`(팔이 향하는 집기 좌표, 없으면 `null`)을 더함. 화면이 집을 때까지 목표 위치를 보이기 위해서. 다른 메시지와 프로토콜 버전은 그대로. |
 
 ## 0. 이 문서의 위치
 
@@ -998,7 +999,7 @@ sequenceDiagram
 **켜는 법.** 서버 설정 `arm_status_messages`(§9, 기본 `false`)를 켰을 때만 보냅니다. 꺼져 있으면 한 줄도 보내지 않고, 다른 1.2 메시지(§14.4~§14.6)는 켜고 끄는 것과 상관없이 한 글자도 바뀌지 않습니다. 지금 GUI는 이 `type`을 모르므로 형식 오류로 그 줄만 버리고 연결은 유지합니다(A 작업 기록 #667). GUI가 반영한 뒤([A 협업 요청 C-28](../design/A담당_협업_요청_초안.md)) 켭니다.
 
 ```json
-{"version":"1.2","type":"ARM_STATUS","c_session_id":"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f","arm_seq":2,"available":true,"goal":{"goal_id":"7e1f2a3b-4c5d-4e6f-8a7b-9c0d1e2f3a4b","part_class":"BOLT_A","stage":"EXECUTING","since_ms":5527100},"last_result":null,"zone":{"state":"HELD","zone_id":"HZ_CELL_1","held_zone_id":"HZ_CELL_1","reason":null,"detail":null,"since_ms":5520000},"server_time_ms":5527310}
+{"version":"1.2","type":"ARM_STATUS","c_session_id":"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f","arm_seq":2,"available":true,"goal":{"goal_id":"7e1f2a3b-4c5d-4e6f-8a7b-9c0d1e2f3a4b","part_class":"BOLT_A","stage":"EXECUTING","since_ms":5527100,"target":{"x_mm":553.5,"y_mm":-171.2,"theta_deg":92.6,"source":"GRIPPER","since_ms":5527100}},"last_result":null,"zone":{"state":"HELD","zone_id":"HZ_CELL_1","held_zone_id":"HZ_CELL_1","reason":null,"detail":null,"since_ms":5520000},"server_time_ms":5527310}
 {"version":"1.2","type":"ARM_STATUS","c_session_id":"c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f","arm_seq":5,"available":true,"goal":null,"last_result":{"goal_id":"2b3c4d5e-6f70-4182-93a4-b5c6d7e8f901","part_class":"BOLT_A","status":"FAILED","reason":"ZONE_LOCK_NOT_GRANTED","detail":"WAIT_TIMEOUT 2 s, 마지막 HELD_BY_OTHER (구역 HZ_CELL_1)","bin_id":null,"ended_ms":5541000},"zone":{"state":"REFUSED","zone_id":"HZ_CELL_1","held_zone_id":null,"reason":"WAIT_TIMEOUT","detail":"마지막 HELD_BY_OTHER","since_ms":5541000},"server_time_ms":5541020}
 ```
 
@@ -1009,12 +1010,20 @@ sequenceDiagram
 | `c_session_id` | 스냅샷(§14.4)의 `c_session_id`와 같은 값 |
 | `arm_seq` | 정수. 상태 번호: 같은 `c_session_id`에서 내용(`available`·`goal`·`last_result`·`zone`)이 바뀔 때마다 1 증가, 처음 1. 접속 직후 줄은 지금 번호 그대로 |
 | `available` | 서버가 분류 팔 진행을 읽고 있으면 `true`. `false`이면 `goal`·`zone`은 `null` |
-| `goal` | 진행 중인 볼트 목표 또는 `null`: `goal_id`(UUID), `part_class`(`BOLT_A`·`BOLT_B`), `stage`(아래), `since_ms`(그 단계가 된 때) |
+| `goal` | 진행 중인 볼트 목표 또는 `null`: `goal_id`(UUID), `part_class`(`BOLT_A`·`BOLT_B`), `stage`(아래), `since_ms`(그 단계가 된 때), `target`(아래, 없으면 `null`) |
 | `last_result` | 마지막으로 끝난 볼트 목표 또는 `null`: `goal_id`, `part_class`, `status`(`SUCCEEDED`·`FAILED`·`CANCELED`·`EXPIRED`), `reason`(코드, `SUCCEEDED`이면 `null`), `detail`(256자 이하 또는 `null`), `bin_id`(`SUCCEEDED`일 때 놓은 상자 이름 1~64자, 아니면 `null`), `ended_ms`. 다음 목표가 끝날 때까지 유지 |
 | `zone` | 교대 구역 잠금 또는 `null`(서버가 구역 잠금을 쓰지 않음): `state`(아래), `zone_id`(지금 목표에 필요한 구역, 1~64자 또는 `null`), `held_zone_id`(실제로 쥔 구역, 1~64자 또는 `null`), `reason`(코드 또는 `null`), `detail`, `since_ms` |
 | `server_time_ms` | 보낸 때 |
 
 **`goal.stage`.** `ACCEPTED`(목표를 받음) · `PLANNING`(경로 계산) · `EXECUTING`(집으러 움직임) · `PLACING`(상자로 옮겨 놓음) · `PAUSED`(비상 정지로 멈추고 재개 기다림). 값은 C `SortPart` 피드백과 같습니다. 복귀는 목표의 단계가 아니어서 넣지 않았습니다(벨트가 움직이는 실행에서는 결과를 먼저 보내고 복귀가 뒤따름). 상자 도착은 `last_result.status = SUCCEEDED`로 압니다. 너트 통과 목표는 싣지 않습니다(너트는 팔이 집지 않음).
+
+**`goal.target`.** 팔이 향하는 집기 좌표 `{"x_mm","y_mm","theta_deg","source","since_ms"}` 또는 `null`입니다.
+
+- `x_mm`·`y_mm`: 작업 좌표 W(= `base_link`)의 집는 점(mm).
+- `theta_deg`: 볼트 긴 축의 각도, `0 ≤ θ < 180`(§4.2 `theta_deg`와 같은 범위·정의). B 목표의 닫는 방향 각도(`closing_yaw_deg` = θ + 90°)에서 구합니다.
+- `source`: `B`(목표를 받을 때 B가 준 좌표, 촬영 시각 위치) 또는 `GRIPPER`(그리퍼 카메라 관측을 반영해 실행기가 실제로 향하는 좌표). `GRIPPER`가 된 뒤에는 같은 목표에서 `B`로 돌아가지 않습니다.
+- `since_ms`: 서버가 이 값을 안 때. 같은 목표에서 좌표만 바뀌면 최대 5 Hz(200 ms)로 묶어 마지막 값을 보냅니다. `arm_seq`는 보낼 때마다 오릅니다.
+- `last_result`에는 좌표를 싣지 않습니다.
 
 **`zone.state`.** `FREE`(쥔 구역 없음, `zone_id`·`held_zone_id`·`reason`은 `null`) · `WAITING`(E가 기다리라고 함, `held_zone_id`는 `null`, `reason`은 `QUEUED` 또는 `HELD_BY_OTHER`) · `HELD`(쥠, `zone_id`·`held_zone_id`는 쥔 구역, `reason`은 `null`) · `REFUSED`(마지막 요청이 거절됨, 다음 구역 요청의 결과가 나올 때까지 유지. 쥔 채 거절되면 `held_zone_id`에 그 구역).
 
@@ -1028,6 +1037,8 @@ sequenceDiagram
 4. 형식 오류인 `ARM_STATUS`는 그 줄만 버리고 연결은 유지합니다.
 5. `ARM_STATUS`는 스냅샷과 `run_revision`을 바꾸지 않습니다. 버튼(`allowed`)은 지금처럼 스냅샷만 봅니다.
 6. 상자 개수는 싣지 않습니다(§14.10 P-04).
+
+**주의(A 결정 2026-12-11).** C가 대시보드 쪽 스키마 사본(`dashboard-client/docs/protocol/s2c.schema.json`)을 이 판(1.5, `goal.target` 포함)에 맞게 고친 뒤에 서버 설정 `arm_status_messages`를 켭니다.
 
 
 ---
