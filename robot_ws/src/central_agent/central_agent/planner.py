@@ -520,9 +520,17 @@ def _assign(world: World, avail: dict[str, str], now_ns: int, prm: Params,
     blocked_robots = {t.robot for t in world.open_tasks() if t.state == T.BLOCKED and t.robot}
     taken: set[str] = set()
     charging = []
+    # 든 채 실패한 뒤 다시 하는 운반: 파레트를 든 그 로봇만 맡는다(다른 로봇·다른 작업에 안 줌)
+    holding = set()
+    for t in pending:
+        if t.attached and t.robot and t.robot not in blocked_robots:
+            holding.add(t.robot)
+            if avail.get(t.robot) in (Avail.IDLE, Avail.LOW_BATTERY):
+                out.append(Decision(D.ASSIGN, task_id=t.task_id, serial=t.robot))
+                taken.add(t.task_id)
     for serial in sorted(world.amrs):
         a = avail[serial]
-        if serial in blocked_robots:
+        if serial in blocked_robots or serial in holding:
             continue
         if a == Avail.CHARGING:
             charging.append(serial)
@@ -533,7 +541,7 @@ def _assign(world: World, avail: dict[str, str], now_ns: int, prm: Params,
             continue
         cands = []
         for t in pending:
-            if t.task_id in taken:
+            if t.task_id in taken or t.attached:
                 continue
             if a == Avail.LOW_BATTERY and t.kind != TaskKind.CHARGE \
                     and not _swap_fits_low(world, serial, t, prm):
@@ -551,7 +559,7 @@ def _assign(world: World, avail: dict[str, str], now_ns: int, prm: Params,
     for serial in charging:
         if world.amrs[serial].soc >= prm.battery_recover:
             continue
-        t = next((t for t in pending if t.task_id not in taken
+        t = next((t for t in pending if t.task_id not in taken and not t.attached
                   and _can_take(world, serial, t, prm) and _swap_fits_low(world, serial, t, prm)),
                  None)
         if t is not None:

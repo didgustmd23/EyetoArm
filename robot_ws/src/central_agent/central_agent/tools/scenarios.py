@@ -148,20 +148,27 @@ class S2(Scenario):
 class S3(Scenario):
     def __init__(self) -> None:
         super().__init__('S3', '가짜 로봇이 붙인 뒤 실패(주행)',
-                         '파레트를 로봇 위로 기록, BLOCKED(NODE_UNREACHABLE), 자동 재시도 없음·RETRY 거절',
+                         '파레트를 로봇 위로 기록, BLOCKED(NODE_UNREACHABLE) → 사용자 RETRY → 같은 로봇이 drop만 해서 교체 끝까지',
                          amr={'fail': 'drive', 'fail_count': 1})
+        self.retried, self.retried_attempts = '', 0
 
     def check(self, snap, ctx):
         for b in blocked(snap):
+            if self.retried:
+                if b['task_id'] == self.retried and b['attempts'] <= self.retried_attempts:
+                    continue        # RETRY 전에 만든 스냅샷이 늦게 옴
+                return _fail(f'재시도 뒤 다시 막힘 {b["task_id"]}({b["fail_reason"]})')
             if b['fail_reason'] != 'NODE_UNREACHABLE':
                 return _fail(f'실패 이유가 {b["fail_reason"]}')
             p = pallet(snap, b['pallet_id'])
             if (p.get('state'), p.get('on_robot_serial')) != ('IN_TRANSIT', 'amr_1'):
                 return _fail(f'{b["pallet_id"]} 상태 {p.get("state")}/{p.get("on_robot_serial")}')
             reply = ctx.send('RETRY', task_id=b['task_id'])
-            if reply.get('accepted') or reply.get('reason') != 'BAD_STATE':
-                return _fail(f'든 채 실패한 작업의 RETRY 응답 {reply}')
-            ctx.note(f'{b["task_id"]}: {b["pallet_id"]} 로봇 위, RETRY → BAD_STATE')
+            if not reply.get('accepted'):
+                return _fail(f'든 채 실패한 작업의 RETRY 거절 {reply.get("reason")}')
+            self.retried, self.retried_attempts = b['task_id'], b['attempts']
+            ctx.note(f'{b["task_id"]}: {b["pallet_id"]} 로봇 위, RETRY 받아들임(drop만 다시)')
+        if self.retried and self.swap_done(snap):
             return PASS
         return None
 

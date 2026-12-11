@@ -130,14 +130,12 @@ def block(task: Task, now_ns: int, reason: str = '') -> None:
 def retry(world: World, task: Task, now_ns: int) -> None:
     """FAILED·BLOCKED → PENDING(자동 재시도 또는 사용자 RETRY).
 
-    붙인 뒤 실패한 작업은 출발 자리가 이미 비었으므로 그대로 다시 할 수 없다 → 사용자 복구.
-    CHARGE·GO_TO는 그 로봇을 위한 작업이라 로봇을 그대로 둔다(비우면 그 로봇에 CHARGE가 하나
+    붙인 뒤 실패한 작업은 파레트가 그 로봇 위에 있으므로 로봇을 그대로 두고, 다시 보낼 때는 도착 자리
+    `drop`만 보낸다(vda.build_order, 2026-12-11). CHARGE·GO_TO는 그 로봇을 위한 작업이라 로봇을 그대로 둔다(비우면 그 로봇에 CHARGE가 하나
     더 생기고, 남은 작업이 다른 로봇에게 갈 수 있음, #267). MOVE_PALLET만 아무 로봇이나 맡게 비운다.
     """
-    if task.attached:
-        raise TaskError(f'{task.task_id}: 파레트를 붙인 뒤 실패한 작업은 다시 할 수 없음(사용자 복구)')
     _move(task, T.PENDING, now_ns)
-    if task.kind == TaskKind.MOVE_PALLET:
+    if task.kind == TaskKind.MOVE_PALLET and not task.attached:
         task.robot = ''
 
 

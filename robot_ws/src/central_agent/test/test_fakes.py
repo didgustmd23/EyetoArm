@@ -174,15 +174,19 @@ def test_s2_pick_fails_once_then_user_retry_finishes_swap():
     assert t.state == T.SUCCEEDED and t.attempts == 2
 
 
-def test_s3_failure_after_attach_keeps_pallet_on_robot_and_retry_refused():
-    """S3: 든 뒤 주행 실패 → 파레트는 로봇 위, BLOCKED, RETRY는 거절(사용자 복구)."""
+def test_s3_failure_after_attach_keeps_pallet_on_robot_and_retry_drops():
+    """S3: 든 뒤 주행 실패 → 파레트는 로봇 위, BLOCKED(자동 복구 끔), 사용자 RETRY → 같은 로봇이 drop만 해서 끝냄(2026-12-11)."""
     loop = Loop(fail='drive', fail_count=1)
     loop.cmd('START')
     loop.run(60, until=lambda lp: any(t.state == T.BLOCKED for t in lp.world.tasks.values()))
     t = next(t for t in loop.world.tasks.values() if t.state == T.BLOCKED)
     assert t.fail_reason == 'NODE_UNREACHABLE' and t.attached
     assert loop.world.pallets[t.pallet_id].on_robot == 'amr_1'
-    assert loop.cmd('RETRY', task_id=t.task_id)['reason'] == 'BAD_STATE'
+    assert loop.cmd('RETRY', task_id=t.task_id)['accepted']
+    loop.run(150, until=lambda lp: t.state == T.SUCCEEDED)
+    assert t.state == T.SUCCEEDED and t.robot == 'amr_1' and t.attempts == 2
+    p = loop.world.pallets[t.pallet_id]
+    assert p.on_robot is None and p.slot_id == t.to_slot
 
 
 @pytest.mark.parametrize('soc', [45.0])

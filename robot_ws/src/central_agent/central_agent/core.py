@@ -32,7 +32,7 @@ from central_agent.planner import D
 
 COMMANDS = ('START', 'PAUSE', 'RESUME', 'STOP', 'SET_AUTO_RECOVERY', 'RETRY', 'CANCEL',
             'SET_MAX_COUNT', 'EMPTY_BIN')
-MAX_ATTEMPTS = recovery.MAX_ATTEMPTS   # 첫 시도 + 자동 재시도 1회(계획 §2.1)
+MAX_ATTEMPTS = recovery.MAX_ATTEMPTS   # 첫 시도 + 자동 재시도 3회(2026-12-11 E 결정)
 RECENT_DONE_NS = 10 * 10**9      # 상태 스냅샷에 끝난 작업을 남겨 두는 시간
 STOP_CHARGING_RESEND_NS = 3 * 10**9
 CANCEL_TIMEOUT_S = 30.0          # config amr.cancel_timeout_s 기본값(EA-08)
@@ -177,7 +177,7 @@ class AgentCore:
                 else:
                     tasks.cancel(w, task, now_ns, 'USER_CANCEL')
             except tasks.TaskError:
-                return 'BAD_STATE'          # 파레트를 든 채 실패: 사용자 복구(12/6 recovery)
+                return 'BAD_STATE'          # 파레트를 든 작업 CANCEL: 사용자 복구
         elif cmd == 'SET_MAX_COUNT':
             n = msg.get('max_count')
             if not isinstance(n, int) or isinstance(n, bool):

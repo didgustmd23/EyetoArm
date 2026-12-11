@@ -95,11 +95,11 @@ def test_fail_after_attach_keeps_pallet_on_robot(world):
     p = world.pallets['P1']
     assert (p.state, p.on_robot, p.slot_id) == (P.IN_TRANSIT, 'amr_1', None)
     assert world.slots['SHIP_1'].reserved_by is None
-    with pytest.raises(TaskError, match='사용자 복구'):
-        tasks.retry(world, t, 5)
     tasks.block(t, 5)
     with pytest.raises(TaskError, match='취소할 수 없음'):
         tasks.cancel(world, t, 6)
+    tasks.retry(world, t, 7)                 # 2026-12-11: 든 채 실패도 다시 함, 로봇은 그대로
+    assert (t.state, t.robot, t.attached) == (T.PENDING, 'amr_1', True)
 
 
 def test_unassign_and_cancel_release_reservation(world):

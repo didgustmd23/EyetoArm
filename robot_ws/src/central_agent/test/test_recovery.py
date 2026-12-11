@@ -1,6 +1,6 @@
 """복구 판단 시험 (E 상세설계 §8, 작업계획 12/6 recovery.py).
 
-이동 로봇: 붙이기 전 실패만 자동 재시도 1회, 나머지는 사용자.
+이동 로봇: 주행·동작 실패는 자동 재시도 3회(든 뒤 실패도, 같은 로봇에 drop만), 나머지는 사용자.
 분류 팔: 스위치·C 판정·잠금당 1회·실행 전체 상한·교대 구역에 로봇 없음일 때만 ~/recover_run 1회.
 """
 
@@ -53,7 +53,7 @@ def sim():
 # ---- 이동 로봇 (§8.2) ----
 
 @pytest.mark.parametrize('reason', ['ACTION_FAILED', 'NODE_UNREACHABLE'])
-def test_failure_before_attach_is_retried_once(sim, reason):
+def test_failure_before_attach_is_retried(sim, reason):
     t = failed_task(sim, reason)
     ds = decisions(sim)
     assert one(ds, t.task_id).kind == D.AUTO_RETRY
@@ -62,16 +62,38 @@ def test_failure_before_attach_is_retried_once(sim, reason):
 
 
 @pytest.mark.parametrize('setup,why', [
-    (dict(attach=True, reason='NODE_UNREACHABLE'), recovery.USER_ATTACHED),
     (dict(reason='CONNECTION_LOST'), recovery.USER_REASON),
     (dict(reason='ACCEPT_TIMEOUT'), recovery.USER_REASON),
     (dict(reason='INVALID_ORDER_ACTION'), recovery.USER_REASON),
-    (dict(attempts_before=1), recovery.USER_SECOND),
+    (dict(attempts_before=3), recovery.USER_SECOND),             # 재시도 3회를 다 씀
 ])
 def test_user_only_failures(sim, setup, why):
     t = failed_task(sim, **setup)
     d = one(decisions(sim), t.task_id)
     assert (d.kind, d.note, d.value) == (D.BLOCK_TASK, why, t.fail_reason)
+
+
+def test_third_retry_is_allowed(sim):
+    t = failed_task(sim, attempts_before=2)                      # 첫 시도 + 재시도 2회 실패
+    assert one(decisions(sim), t.task_id).kind == D.AUTO_RETRY
+
+
+def test_failure_after_attach_is_retried_on_same_robot_with_drop_only(sim):
+    """2026-12-11: 든 채 주행 실패 → 자동 재시도, 파레트를 든 그 로봇에 도착 자리 drop만 보냄."""
+    from central_agent import vda
+    from test_vda import HEADER
+    t = failed_task(sim, 'NODE_UNREACHABLE', attach=True)
+    ds = decisions(sim)
+    assert one(ds, t.task_id).kind == D.AUTO_RETRY
+    apply(sim.world, ds, sim.now, PRM)
+    assert (t.state, t.robot, t.attached) == (T.PENDING, 'amr_1', True)
+    assign = [d for d in decisions(sim) if d.kind == D.ASSIGN and d.task_id == t.task_id]
+    assert [d.serial for d in assign] == ['amr_1']
+    apply(sim.world, assign, sim.now, PRM)
+    tasks.dispatch(t, sim.now)
+    order = vda.build_order(sim.world, t, HEADER, 1, 'ts')
+    assert [n['nodeId'] for n in order['nodes']] == ['SHIP_2'] and order['edges'] == []
+    assert [a['actionType'] for a in order['nodes'][0]['actions']] == ['drop']
 
 
 def test_switch_off_goes_to_user(sim):
