@@ -53,3 +53,25 @@ def test_will_and_shutdown_clear_retained_status(tmp_path, monkeypatch):
     finally:
         if rclpy.ok():
             rclpy.shutdown()
+
+
+def test_status_also_published_on_wall_clock(tmp_path, monkeypatch):
+    # CE-01: 시뮬이 느리거나 멈춰도 화면용 상태가 실제 시간 5 s마다 나감
+    rclpy = pytest.importorskip('rclpy')
+    from rclpy.clock import ClockType
+    from central_agent import agent_node
+    monkeypatch.setattr(agent_node.mqtt, 'Client', FakeClient)
+    os.environ['ROS_DOMAIN_ID'] = str(100 + os.getpid() % 100)
+    rclpy.init(args=['--ros-args', '-p', f'config_dir:={CONFIG_DIR}', '-p', f'event_log_dir:={tmp_path}',
+                     '-p', f'state_file:={tmp_path / "state.json"}', '-p', 'restore:=false'])
+    try:
+        node = agent_node.CentralAgentNode()
+        wall = [t for t in node.timers if t.clock.clock_type == ClockType.STEADY_TIME]
+        assert len(wall) == 1 and wall[0].timer_period_ns == 5_000_000_000
+        before = len(node._mqtt.published)
+        wall[0].callback()
+        assert node._mqtt.published[before][0] == node.core.status_topic
+        node.destroy_node()
+    finally:
+        if rclpy.ok():
+            rclpy.shutdown()
