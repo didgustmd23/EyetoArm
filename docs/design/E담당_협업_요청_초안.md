@@ -55,6 +55,7 @@
 | 0.2 (담당자 C 회신 E-16) | 2026-12-11 | E-16 사람 복구를 D GUI의 RECOVER로 수행하고 C 잠금 해제를 확인. 같은 USER 복구 경로와 직접 `~/recover_run` 터미널 대안을 기록 |
 | 0.2 (E 보탬 EA-13) | 2026-12-11 | EA-13 아래 「E 보탬」: B BA-10 패치를 E PC에만 적용해 다시 돌리니 주행·도킹은 통과, `pick`이 들기 판 올림 시간 초과(벽시계 5 s, `lift_sequence.py`)로 실패. A 수정에 들기 순서가 들어가는지·브랜치 이름·`UNDER_PALLET` 뒤 이어 가는 방법 요청(E 결함 EF-06) |
 | 0.2 (담당자 B 회신 EB-03·E 회신 E-22) | 2026-12-11 | EB-03 아래 「담당자 B 회신」을 B 협업 요청 §9에서 옮기고 12/11 E 확인(B 패치 로컬 적용 시 주행·도킹 통과)을 붙임. §9에 담당자 A 요청 E-22(주문 길 토픽, 0.62)에 E 회신: 통합 실행 명령 표에 넣음, E는 쓰지 않음, 형식 의견 없음 |
+| 0.2 (E 요청 EB-04) | 2026-12-11 | §4에 EB-04: 12/11 반복 시험 2번 모두 파레트를 든 채 정밀 도착 주행이 `compute_path_to_pose` 접수 기다림 시간 초과로 실패(EF-07). `default_server_timeout` 200 ms가 느린 실행에 맞는지, 접수 실패 다시 시도 여부 확인 요청 |
 
 **표기:** 계획 §3 규칙 2에 따라 글자 A~E는 사람(담당자)을 가리킵니다. 「C 실행 관리자」·「`get_run`」처럼 1~3주차 부품 이름에 붙은 글자는 이름의 일부이며, 4~5주차에 그 부품을 고치는 쪽은 그 기능의 담당자입니다(예: C 실행 관리자 → 로봇 실행 기능 → 담당자 A). 요청 ID는 `E` + 받는 담당자 글자 + 번호입니다.
 
@@ -589,7 +590,7 @@
   3. 이번 실행 뒤 로봇이 P1 밑에 붙은 채(`UNDER_PALLET`)입니다. 시험을 이어 가려면 `clear_under_pallet` 뒤 E `RETRY`로 되는지, 통합 실행을 다시 띄워야 하는지 알려 주세요.
 - **근거(로그, 이 PC):** E 사건 기록 `logs/integration_20261211_114321/agent_events/central_agent-20261211-114325.jsonl`(`"task_id":"T1"`), VDA `state` `errors`(12:00 받은 값). 통합 실행 기록은 [E 통합시험 결과](E담당_통합시험_결과.md) §4, 결함 EF-06.
 
-## 4. 담당자 B(인식·주행)에게 요청 (3건)
+## 4. 담당자 B(인식·주행)에게 요청 (4건)
 
 ### EB-01 놓을 상자 표에 맞춘 색 상자 관측
 
@@ -652,6 +653,28 @@
 - B 패치를 E PC에만 적용해 EB-03과 같은 순서로 다시 돌리니 주행·정밀 도착·셀 직선·도킹이 통과했습니다(12/10 `NODE_UNREACHABLE` 안 나옴). B 회신의 원인과 맞습니다. 그다음 `pick`은 들기 판 올림 시간 초과로 실패했고(E 결함 EF-06), A 수정을 기다립니다([EA-13 E 보탬](#ea-13-통합-실행에서-첫-운반이-node_unreachable로-실패-이동-로봇-연결부-2026-12-10)).
 - 요청한 로그 `logs/integration_20261210_123013/integration_stack.log`(약 0.8 MB)는 E PC에 있습니다. `logs/`는 Git에 안 올라가니 E가 따로 전달합니다.
 - E 쪽으로는 이 항목을 닫습니다. 한 번 운반 달성 여부는 EA-13에서 이어 봅니다.
+
+### EB-04 파레트를 든 채 정밀 도착 주행이 `compute_path_to_pose` 접수 기다림 시간 초과로 실패 (주행, 2026-12-11)
+
+- **배경:** A 시뮬 시계 수정(#421) 뒤 12/11 반복 시험 두 번에서 운반은 처음 끝까지 됐지만(시도 5, 성공 3), 실패 2건이 모두 같은 모양입니다. `pick` `FINISHED` 뒤 파레트를 든 채 정밀 도착 BT(`config/nav2/bt/b_nav_to_pose_precise.xml`)로 가다가 `bt_navigator`가 「Timed out while waiting for action server to acknowledge goal request for compute_path_to_pose」를 내고 멈추고, 연결부가 `NODE_UNREACHABLE`(「Nav2 상태 6, error_code=0, 정밀 도착 BT」)을 보냅니다(E 결함 EF-07).
+- **E 추정(확인 안 함):** `amr_nav2_params.yaml` `bt_navigator.default_server_timeout: 200`(ms)이 벽시계로 재는 것 같습니다. 통합 실행은 rtf 약 0.12~0.16이라 B 단독 시험(12/03, 200으로 고침)보다 부하가 큽니다. 빈 로봇일 때는 안 나고 든 채에서만 났는데, 든 외곽(0.48 × 0.48)으로 계획이 무거워진 탓인지는 모릅니다.
+- **재현 방법(E PC, `e/central-agent` = `origin/main` + E 커밋):**
+  1. `ros2 launch scripts/integration_stack.launch.py gui:=true amr_params:=<lift gz_timeout_s: 30.0 넣은 amr_nodes_warehouse.yaml 사본>`
+  2. Nav2 활성화 뒤 `agent_cmd SET_MAX_COUNT BOLT_A 3`, `SET_MAX_COUNT BOLT_B 3`, `agent_cmd START`, `start_run`.
+  3. 두 번째·세 번째 운반(파레트를 든 채 `AISLE_*`→`TP_*` 정밀 도착)에서 남. 2번 중 2번.
+- **확인할 내용:**
+  1. `default_server_timeout`이 벽시계인지, 느린 실행에서 얼마가 맞는지(예: 1000~2000 ms로 올려도 되는지).
+  2. `ComputePathToPose`를 감싼 `RecoveryNode number_of_retries="1"`이 접수 시간 초과에도 다시 시도하는지. 안 한다면 접수 실패를 다시 시도하게 할 수 있는지.
+- **근거(로그, E PC, `logs/`는 Git에 안 올라감 → 필요하면 E가 전달):**
+  - 1회차 `T2` 16:43, P2를 든 채 `AISLE_B_L`→`TP_SHIP_1`: `logs/integration_run1_gui.log` `bt_navigator` 줄.
+  - 2회차 `T3` 17:41, 빈 P2를 든 채 `AISLE_R_F`→`TP_CELL_1`: `logs/integration_run2_gui.log` `bt_navigator` 줄.
+  - 기록: [통합시험 결과](E담당_통합시험_결과.md) §5·§6, EF-07.
+- **E 쪽 대응:** E는 12/11부터 든 채 실패도 같은 로봇에 `drop`만 다시 보내 작업당 3회까지 자동 재시도합니다(자동 복구 켤 때). 그래도 실패하면 사람 확인으로 넘깁니다. 근본 원인은 B 확인이 필요합니다.
+- **제안 기한:** 12/14(다음 통합 전).
+- **미회신 영향:** 반복 시험에서 운반 약 40%가 막힘. 자동 재시도로 줄어들 수는 있으나 확인 안 함.
+- **근거:** E 결함 목록 EF-07.
+- **영향 담당:** B(Nav2 BT·설정), A(연결부 오류 글), E.
+- **결정 시점:** 다음 통합.
 
 ## 5. 담당자 C(통신·화면)에게 요청 (8건)
 
