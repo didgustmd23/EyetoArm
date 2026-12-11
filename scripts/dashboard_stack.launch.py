@@ -56,6 +56,11 @@ stack_guard = importlib.util.module_from_spec(_spec)
 sys.modules[_spec.name] = stack_guard          # dataclass가 모듈을 찾을 수 있게
 _spec.loader.exec_module(stack_guard)
 
+# 명령 로그 초기화 인자(init_command_log, #719): TCP 서버를 띄우는 launch가 같이 쓴다
+_spec = importlib.util.spec_from_file_location("eyetoarm_command_log_launch", REPO / "scripts" / "command_log_launch.py")
+command_log_launch = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(command_log_launch)
+
 
 def _guard_and_watch(context, marker, stamp):
     """시작 전 처리(run_mode)와 종료 정리 감시 프로세스 실행(c_stack.launch.py `_guard_and_watch`와 같은 동작).
@@ -174,6 +179,7 @@ def generate_launch_description():
         DeclareLaunchArgument("yolo", default_value="false", description="A 실시간 YOLO 검출(detect 영상)도 켤지"),
         DeclareLaunchArgument("yolo_config", default_value=YOLO_CONFIG, description="A AI 설정 JSON"),
         DeclareLaunchArgument("relay_delay_s", default_value="8.0", description="Gazebo 카메라가 뜰 때까지 기다림"),
+        command_log_launch.declare_argument(),
         DeclareLaunchArgument("run_mode", default_value="single",
                               description="single(기본): 같은 ROS_DOMAIN_ID·GZ_PARTITION의 남은 Gazebo·노드를 정리 후 시작, "
                                           "기본 포트를 남이 쓰면 거부 / multi: 경고만 하고 시작"),
@@ -184,7 +190,9 @@ def generate_launch_description():
 
         # 1) C TCP 서버 (저장소 루트에서 실행 → config/gui/client.json 사용)
         # Node 대신 ros2 run: Node는 '--ros-args'를 붙이는데 tcp_server·display_relay의 argparse가 이를 거부함
-        ExecuteProcess(cmd=["ros2", "run", "robot_server_package", "tcp_server"], cwd=str(REPO), output="screen"),
+        # init_command_log:=true면 명령 로그가 없을 때만 먼저 초기화한 뒤 서버를 띄운다(scripts/command_log_launch.py)
+        command_log_launch.tcp_server_action(["ros2", "run", "robot_server_package", "tcp_server"], cwd=str(REPO),
+                                             output="screen"),
 
         # 2) Gazebo (DDS 대용량 영상 설정은 sim_sort_cell 이 모든 노드에 넣어 줌)
         IncludeLaunchDescription(PythonLaunchDescriptionSource(str(SIM_LAUNCH)),

@@ -93,6 +93,8 @@ ARGUMENTS = [
     ("world_name", "sort_cell", "월드 SDF의 <world name>"),
     ("run_mode", "single", "c_stack 시작 전 정리: single(같은 도메인·파티션 정리) / multi(경고만)"),
     ("auto_sort", "true", "C 분류 실행기(sort_goal_receiver)"),
+    ("init_command_log", "false",
+     "true면 C TCP 서버보다 먼저 명령 로그가 없을 때만 빈 로그를 만듦(이미 있으면 손상 포함 건드리지 않음). 새 작업 폴더·새 PC 최초 실행용"),
     ("start_parts", "simulation/worlds/sort_cell_pallets.sdf",
      "공급기 첫 부품용 시작 부품(part_*)을 가져올 월드. 월드에 part_ 모형이 없을 때만 사본에 넣음. 비우면 넣지 않음"),
     ("start_a", "true", "A AI 검출·영상 handoff"),
@@ -222,7 +224,8 @@ def plan(context, run_dir):
     if cell:
         actions.append(_include(C_STACK, {
             "world": world, "gui": _value(context, "gui"), "run_mode": _value(context, "run_mode"),
-            "auto_sort": _value(context, "auto_sort"), "start_a": _value(context, "start_a"),
+            "auto_sort": _value(context, "auto_sort"), "init_command_log": _value(context, "init_command_log"),
+            "start_a": _value(context, "start_a"),
             "start_b": _value(context, "start_b"), "a_python": a_python,
             "log_handoff_frames": _value(context, "log_handoff_frames"),
             "bin_layout": _value(context, "bin_layout"),
