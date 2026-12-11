@@ -135,6 +135,7 @@ class Boundaries(unittest.TestCase):
         self.assertTrue(resolve(tbl=table(stamp=NOW)).ok)
 
     def test_obs_age_exactly_ttl_ok_and_1ns_more_dropped(self):
+        self.assertEqual(P.T_OBS_TTL_NS, 500_000_000)
         self.assertTrue(resolve(observations=[obs(stamp_ns=NOW - P.T_OBS_TTL_NS)]).ok)
         self.assertEqual(resolve(observations=[obs(stamp_ns=NOW - P.T_OBS_TTL_NS - 1)]).reason,
                          P.PLACE_OBS_MISSING)

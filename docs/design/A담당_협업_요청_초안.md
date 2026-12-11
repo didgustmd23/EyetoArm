@@ -1192,6 +1192,9 @@ D에서 각 콜백 호출 시 예외를 잡아 기록하도록 보완하겠습�
   - `simulation/rack_preview/worlds/sort_warehouse_racks.sdf` 272~273행(파레트 모델은 `pallet_p1`·`pallet_p2`만), 688행(월드에 들어 있는 `amr1`).
   - `robot_ws/src/eyetoarm_amr/config/vda_connector_warehouse.yaml` 21~23행(`action_map` `pick: lift/{loadId}/pick`·`drop: lift/{loadId}/drop`).
   - `robot_ws/src/eyetoarm_amr/config/amr_nodes_warehouse.yaml` 35행 `route_layout_file`.
+- **D 회신 (2026-12-12):**
+  - ①·② 12/10~12/11 통합 시험 결과를 반영해 12/14 시연본 고정 전까지 `STORE_1`·`STORE_2`와 `pallet_p3`·`pallet_p4`는 추가하지 않고 **파레트 2개(`pallet_p1`·`pallet_p2`, 셀↔출하장 순환)**로 고정합니다(A `E-21` 제안 동의). 통합 실행 파일이 월드 사본에서 `amr1` 제거와 Sensors 구성을 처리하므로 원본 월드는 그대로 유지합니다.
+  - ③ 운영 `config/logistics/layout.yaml` 전환은 `+x` 진입(`theta=0.0`)과 `test_graph_tools.py`의 상자 오프셋 계약 정합 전까지 보류하고, 공통 배치 경로는 `evaluation/logistics/map_coords/warehouse_slam_v1/nav2/candidate_layout.yaml`로 유지합니다. 아울러 `scripts/integration_stack.launch.py` 105행 `place_layout` 기본값이 아직 강의실 판 `config/logistics/layout.yaml`(`CELL_NUT` y `4.87`)이므로 창고 판 통합에서는 `candidate_layout.yaml`(`CELL_NUT` y `3.07`)로 맞추는 것을 제안합니다.
 
 #### D-20 셀 진입을 서쪽 통로 쪽(+x, 벨트에 수직)으로 바꾸기 (0.57 추가)
 
@@ -1237,6 +1240,10 @@ D에서 각 콜백 호출 시 예외를 잡아 기록하도록 보완하겠습�
   - `evaluation/logistics/map_coords/warehouse_slam_v1/nav2/candidate_graph.yaml` 9·11행, 27~28·33~35·41행, 44~47·56~63행, 72~75행(자리 ↔ 접근점 0.650 m, 바뀌지 않음).
   - `robot_ws/src/eyetoarm_amr/config/vda_connector_warehouse.yaml` 15~16·31~32행, 41·49행(그래프 node 좌표와 셀 줄은 D 배치 파일에서 읽음), 52~53·58~59행.
   - A Gazebo 확인(2026-12-09, 창고 판 시험 사본, 셀 1 → 출하 2 한 회, 성공, 123 s, RTF 평균 0.893 — 기준 0.90 미달이라 시간은 정식 값 아님).
+- **D 회신 (2026-12-12):**
+  - ①·② PR #423(`4841266`)으로 반영된 `+x` 진입 후보에 대해 D `wh_nav2_v1.py check`·`align` 통과(`RESULT OK`)를 확인했습니다(`TP_CELL_1·2` `(−0.90, ∓0.50)` 여유 `0.545 m` / 지도 정렬 `0.582·0.589 m` > 든 회전 필요 `0.354 m`, 직선 `0.41 m` 여유 `0.375 m` > 든 직진 필요 `0.255 m`).
+  - ③ **파레트 교차 투입 시 상자 방향 180° 반전 주의:** 초기 월드(`pallet_p1` yaw `0`, `pallet_p2` yaw `π`)는 네 상자 기준이 기존과 같고 B-25 `fit_center`도 통과하나, `+x` 진입(두 셀 모두 로봇 `theta=0.0`)에서는 `P1`은 로봇 왼쪽(`+y`), `P2`는 오른쪽(`-y`)에 상자가 고정됩니다. 출하 후 반대 셀 교차 투입(`P2 → CELL_1`, `P1 → CELL_2`) 시 상자가 팔 반대편(`y = ∓0.65`, 기준에서 `0.30 m` 이탈)을 향하므로 같은 셀 복귀(`P1 ↔ CELL_1`, `P2 ↔ CELL_2`) 또는 초기 파레트 방향 일치가 필요합니다.
+  - ④ `BA-15` 벨트 앞 띠 keepout을 넣을 때는 새 `+x` 셀 줄(`y = ∓0.50`)이 막히지 않도록 두 줄 사이 **중앙 분리 띠(예: `x −1.30~+0.40, y −0.15~+0.15`, 줄 중심까지 `0.35 m` > 든 반폭 `0.24 m`)**로 좁혀야 합니다.
 
 ## 6. 공통 대조 (B·C·D 전원, 3건)
 

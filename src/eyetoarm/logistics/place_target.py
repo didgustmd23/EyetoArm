@@ -27,7 +27,7 @@ from typing import Any, Iterable, Mapping
 INT64_MAX = (1 << 63) - 1
 
 T_TABLE_STALE_NS = 3_000_000_000   # §7.2 T_table_stale 3 s (SIM_TIME, 임시안)
-T_OBS_TTL_NS = 250_000_000         # §7.2 T_obs_ttl 0.25 s (SIM_TIME, B 제안)
+T_OBS_TTL_NS = 500_000_000         # §7.2 T_obs_ttl 0.50 s (SIM_TIME, DB-10 D·B 합의)
 R_MATCH_M = 0.10                   # §7.2 r_match (평면 거리)
 
 SUPPORTED_CLASSES = ("BOLT_A", "BOLT_B")   # §7.1: 팔이 상자에 놓는 것은 볼트뿐. NUT 는 PASS_THROUGH
