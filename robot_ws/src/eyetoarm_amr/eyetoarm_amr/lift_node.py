@@ -37,6 +37,7 @@ from std_srvs.srv import Trigger
 from eyetoarm_amr import gz_attach
 from eyetoarm_amr.docking import check_lift_dock_mode
 from eyetoarm_amr.lift_sequence import LiftConfig, LiftIO, LiftSequencer
+from eyetoarm_amr.sim_wait import CLOCK_STALL_S, node_wait_clock
 
 LATCHED = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 
@@ -55,7 +56,8 @@ class LiftNode(Node):
                  'robot_model': '', 'gz_timeout_s': 5.0,
                  'dock_check': 'distance', 'dock_tolerance_m': gz_attach.DOCK_TOLERANCE_M,   # 가안
                  'dock_topic': 'dock/state',                                                  # 가안(형식 미정)
-                 'dock_mode': 'none'}                                  # #522: nav2이면 dock_check는 topic이어야 함
+                 'dock_mode': 'none',                                  # #522: nav2이면 dock_check는 topic이어야 함
+                 'clock_stall_timeout_s': CLOCK_STALL_S}               # #710: 시뮬 시계가 이 벽시계 초 동안 안 흐르면 「시계 멈춤」
         for name, value in extra.items():
             self.declare_parameter(name, value)
         values = {k: self.get_parameter(k).value for k in defaults.__dict__}
@@ -100,7 +102,9 @@ class LiftNode(Node):
                     publish_detach=lambda p: self._pub_detach[p].publish(Empty()),
                     publish_lift=lambda pos: self._pub_lift.publish(Float64(data=float(pos))),
                     dock_check=dock_check)
-        self._seq = LiftSequencer(cfg, io, on_load_change=lambda _p: self._publish_load())
+        # 시간 한도는 use_sim_time이면 노드 시계(시뮬 초), 아니면 벽시계(#710)
+        self._seq = LiftSequencer(cfg, io, on_load_change=lambda _p: self._publish_load(),
+                                  clock=node_wait_clock(self, float(g('clock_stall_timeout_s'))))
 
         # 6) 구독(서비스가 기다리는 동안에도 받도록 다른 그룹)
         for p in cfg.pallets:

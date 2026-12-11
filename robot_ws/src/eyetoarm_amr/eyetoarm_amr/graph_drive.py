@@ -30,6 +30,7 @@ from typing import Callable
 
 from eyetoarm_amr.order_runner import NavTarget, Outcome
 from eyetoarm_amr.route_graph import BACKUP, DRIVE, GraphEdge, RouteGraph, Step, wrap_angle
+from eyetoarm_amr.sim_wait import STALLED, WaitClock, stall_text
 
 DRIVE_MODES = ('direct', 'graph')
 
@@ -50,7 +51,7 @@ class GraphDriveConfig:
     spin_time_allowance_s: float = 20.0     # spin 시간 여유
     cell_lane_tolerance_m: float = 0.30     # 위치 모를 때 「직선 줄 위」로 보는 옆 거리
     departure_tolerance_rad: float = 0.35   # 회전 금지 node에서 떠날 때 허용하는 방향 차이(약 20°)
-    settle_timeout_s: float = 10.0          # spin 전 「멈춤 + 새 위치 추정」 기다림 상한(벽시계, #612)
+    settle_timeout_s: float = 10.0          # spin 전 「멈춤 + 새 위치 추정」 기다림 상한(#612). 시뮬이면 시뮬 초(#710)
 
     def __post_init__(self):
         """0 이하·유한하지 않은 값 거부."""
@@ -346,11 +347,12 @@ class PoseSettler:
     """
 
     def __init__(self, request_update: Callable[[], str], config: SettleConfig | None = None,
-                 monotonic: Callable[[], float] = time.monotonic):
-        """request_update: AMCL 갱신 요청(성공이면 '', 실패면 설명). monotonic: 상한용 벽시계(시험에서 바꿈)."""
+                 monotonic: Callable[[], float] = time.monotonic, clock: WaitClock | None = None):
+        """request_update: AMCL 갱신 요청(성공이면 '', 실패면 설명).
+        clock: 상한 시계(#710, 시뮬이면 노드 시계 + 멈춤 검사). 없으면 monotonic(벽시계, 시험에서 바꿈)으로 전과 같게."""
         self._request_update = request_update
         self._config = config or SettleConfig()
-        self._monotonic = monotonic
+        self._clock = clock if clock is not None else WaitClock(monotonic)
         self._cond = threading.Condition()
         self._odom_seq = 0                     # 받은 odom 수(기다림 시작 뒤 새 odom이 왔는지 보려고)
         self._odom_stamp: float | None = None  # 마지막 odom stamp
@@ -387,20 +389,22 @@ class PoseSettler:
 
     def wait(self, timeout_s: float) -> tuple[tuple[float, float, float] | None, str]:
         """멈춤 확인 → 갱신 요청 → 멈춤 시작 뒤 stamp의 AMCL 위치. 상한 안에 못 받으면 (None, 설명)."""
-        deadline = self._monotonic() + timeout_s
+        deadline = self._clock.deadline(timeout_s)
 
         # 1) 멈출 때까지(새 odom으로 판정)
         with self._cond:
             start_seq = self._odom_seq
             while not self._stopped(start_seq):
-                remaining = deadline - self._monotonic()
-                if remaining <= 0:
+                why = deadline.status()
+                if why == STALLED:
+                    return None, f'{timeout_s:.1f} s 기다리는 중 {stall_text(self._clock)}(멈춤 확인 못 함)'
+                if why:
                     if self._odom_seq == start_seq:
                         return None, f'{timeout_s:.1f} s 동안 새 odom 없음(멈춤 확인 못 함)'
                     linear, angular = self._odom_speed
                     return None, (f'{timeout_s:.1f} s 안에 멈추지 않음(마지막 odom 선속도 {linear:.3f} m/s, '
                                   f'각속도 {angular:.3f} rad/s)')
-                self._cond.wait(remaining)
+                self._cond.wait(deadline.slice())
             # 받아들이는 위치 = 멈춤 조건이 이어지기 시작한 뒤의 스캔(#612 r1 결함 1). 그때부터 로봇이 움직이지 않았으므로
             # 그 방향은 지금 방향과 같다. 마지막 odom 시각을 기준으로 하면 그보다 조금 앞선 스캔(스캔은 odom보다 드물고
             # 늦게 옴)의 위치를 버리고, nomotion 갱신은 한 번뿐이라 상한까지 기다리다 실패한다
@@ -414,9 +418,11 @@ class PoseSettler:
         # 3) 멈춘 뒤(멈춤 시작 stamp 이후) 스캔으로 낸 위치가 올 때까지. 도는 중의 위치는 받지 않음
         with self._cond:
             while self._pose_stamp is None or self._pose_stamp < still_since:
-                remaining = deadline - self._monotonic()
-                if remaining <= 0:
+                why = deadline.status()
+                if why == STALLED:
+                    return None, f'{timeout_s:.1f} s 기다리는 중 {stall_text(self._clock)}(멈춘 뒤 AMCL 위치 못 받음)'
+                if why:
                     return None, (f'{timeout_s:.1f} s 안에 멈춘 뒤 AMCL 위치가 안 옴(멈춤 시작 {still_since:.2f} s, '
                                   f'마지막 위치 stamp {self._pose_stamp})')
-                self._cond.wait(remaining)
+                self._cond.wait(deadline.slice())
             return self._pose, ''

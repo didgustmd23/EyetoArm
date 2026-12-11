@@ -24,6 +24,11 @@ ROS   Nav2 액션 navigate_to_pose(nav2_msgs/NavigateToPose), 동작 서비스(s
 셀은 회전 지점 TP_CELL_n(뒤 직선 4.15 m는 drive_on_heading 그대로), 출하장은 TP_SHIP, 충전소는 PRE_CHARGER_1. 통로 중간
 node·위치 모를 때 가까운 통로 node로 가는 목표는 기본 BT.
 
+기다림 시계(#710, #708 EA-13): Nav2 결과(nav_timeout_s)·동작 서비스 응답(action_timeout_s)·도킹(dock_timeout_s·
+undock_timeout_s)·Nav2 동작(time_allowance + 10 s)·spin 전 멈춤(settle_timeout_s) 한도는 use_sim_time이면 노드 시계(시뮬 초)로
+센다. 시뮬 시계가 clock_stall_timeout_s(벽시계) 동안 전혀 안 흐르면 「시계 멈춤」으로 실패. use_sim_time이 꺼진 실제 로봇은
+전과 같은 벽시계. 서버 기다림·목표 전송 응답·교대 구역 잠금 호출은 중간 계층 응답이라 벽시계 그대로.
+
 교대 구역 잠금: 기본은 꺼짐(`zone_lock_enabled: false`, 지금 동작 그대로). 켜면 E `ZoneLock` 서비스를 부르는
 zone_lock_client.ZoneLockClient를 쓴다(설정 파일 `zone_lock.zones` 표가 비면 시작하지 않음, §6.3).
 """
@@ -57,6 +62,8 @@ from eyetoarm_amr.nav2_motion import Nav2Motion
 from eyetoarm_amr.nav2_dock_client import Nav2DockClient
 from eyetoarm_amr.order_runner import NavTarget, NoZoneLock, OrderRunner, Outcome, Ports
 from eyetoarm_amr.settings import load_settings, make_precise_arrival
+from eyetoarm_amr.sim_wait import CLOCK_STALL_S, DONE, STALLED, node_wait_clock, stall_text
+from eyetoarm_amr.sim_wait import wait_future as wait_future_on
 from eyetoarm_amr.route_graph import load_layout_graph
 from eyetoarm_amr.zone_lock_client import DEFAULT_SERVICE, RosZoneLockCall, ZoneLockClient, ZoneLockTiming
 
@@ -64,10 +71,8 @@ LATCHED = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability
 
 
 def wait_future(future, timeout_s: float) -> bool:
-    """rclpy Future가 끝날 때까지 실행 스레드에서 기다린다(실행기는 다른 스레드에서 돈다)."""
-    done = threading.Event()
-    future.add_done_callback(lambda _f: done.set())
-    return done.wait(timeout_s)
+    """rclpy Future가 끝날 때까지 실행 스레드에서 벽시계로 기다린다(실행기는 다른 스레드에서 돈다). 서버 응답 기다림용."""
+    return wait_future_on(future, timeout_s) == DONE
 
 
 class VdaConnectorNode(Node):
@@ -90,9 +95,9 @@ class VdaConnectorNode(Node):
             'nav_action': 'navigate_to_pose',
             'nav_frame': 'map',
             'nav_server_wait_s': 5.0,         # 가안
-            'nav_timeout_s': 300.0,           # 가안
+            'nav_timeout_s': 300.0,           # 가안(시뮬이면 시뮬 초, #710)
             'precise_arrival_bt': '',         # B-16 정밀 도착 BT 절대 경로. 빈 값 = 끔(모든 주행 기본 BT)
-            'action_timeout_s': 30.0,         # 가안
+            'action_timeout_s': 30.0,         # 가안(시뮬이면 시뮬 초, #710)
             'pose_topic': 'amcl_pose',
             'drive_to_first_node': True,      # 가안: 첫 node(출발 자리)로도 주행
             'zone_lock_enabled': False,       # 기본 꺼짐. 켜면 E ZoneLock 서비스(§6.3)
@@ -106,8 +111,8 @@ class VdaConnectorNode(Node):
             'dock_action': 'dock_robot',
             'undock_action': 'undock_robot',
             'dock_topic': 'dock/state',       # 들기 노드 dock_check: topic이 보는 도킹 신호(가안 형식: 파레트 이름)
-            'dock_timeout_s': 120.0,          # 가안
-            'undock_timeout_s': 60.0,         # 가안
+            'dock_timeout_s': 120.0,          # 가안(시뮬이면 시뮬 초, #710)
+            'undock_timeout_s': 60.0,         # 가안(시뮬이면 시뮬 초, #710)
             'drive_mode': 'direct',           # #582: direct(order node로 navigate_to_pose 한 번) | graph(길 그래프)
             'route_layout_file': '',          # graph일 때 필수: D config/logistics/layout.yaml 경로
             'backup_action': 'backup',
@@ -121,10 +126,12 @@ class VdaConnectorNode(Node):
             # #612: spin 각을 세기 전 「멈춤(odom) → AMCL 갱신 요청 → 새 위치」 기다림(graph일 때만 씀)
             'odom_topic': 'odom',
             'amcl_update_service': 'request_nomotion_update',   # nav2_amcl std_srvs/Empty
-            'settle_timeout_s': 10.0,         # 가안: 기다림 상한(벽시계). 넘기면 spin 안 하고 그 edge 실패
+            'settle_timeout_s': 10.0,         # 가안: 기다림 상한(시뮬이면 시뮬 초, #710). 넘기면 spin 안 하고 그 edge 실패
             'settle_linear_tolerance_mps': 0.01,    # 가안: 멈춤으로 보는 odom 선속도
             'settle_angular_tolerance_radps': 0.02,  # 가안: 멈춤으로 보는 odom 각속도
             'settle_hold_s': 0.5,             # 가안: 멈춤 조건이 이어져야 하는 시간(메시지 stamp 기준)
+            # #710: 시뮬 시계(/clock)가 이 벽시계 초 동안 전혀 안 흐르면 기다림을 「시계 멈춤」으로 끝냄(use_sim_time일 때만)
+            'clock_stall_timeout_s': CLOCK_STALL_S,
         }
         for name, value in p.items():
             self.declare_parameter(name, value)
@@ -143,6 +150,8 @@ class VdaConnectorNode(Node):
         self._nav_wait = float(g('nav_server_wait_s'))
         self._nav_timeout = float(g('nav_timeout_s'))
         self._action_timeout = float(g('action_timeout_s'))
+        # 결과 한도 시계(#710): use_sim_time이면 노드 시계 + 멈춤 검사, 아니면 벽시계(전과 같음)
+        self._wait_clock = node_wait_clock(self, float(g('clock_stall_timeout_s')))
 
         # 2) 다른 노드에서 오는 값
         self._lock = threading.Lock()
@@ -175,7 +184,8 @@ class VdaConnectorNode(Node):
         under_pallet = UnderPallet()
         if dock_cfg.mode == 'nav2':
             dock_client = Nav2DockClient(self, g('dock_action'), g('undock_action'), self._nav_wait,
-                                         float(g('dock_timeout_s')), float(g('undock_timeout_s')), group)
+                                         float(g('dock_timeout_s')), float(g('undock_timeout_s')), group,
+                                         clock=self._wait_clock)
             self._pub_dock = self.create_publisher(String, g('dock_topic'), LATCHED)
             self._pub_dock.publish(String(data=''))                  # 시작할 때는 도킹 아님
             dock_ports = DockPorts(dock=dock_client.dock, undock=dock_client.undock,
@@ -250,13 +260,14 @@ class VdaConnectorNode(Node):
                                   float(g('departure_tolerance_rad')), float(g('settle_timeout_s')))
         cancelled = lambda: self._core.runner.cancel_requested  # noqa: E731
         self._motion = Nav2Motion(self, g('backup_action'), g('drive_on_heading_action'), g('spin_action'),
-                                  self._nav_wait, cancelled=cancelled, callback_group=group)
+                                  self._nav_wait, cancelled=cancelled, callback_group=group, clock=self._wait_clock)
 
         # 2) spin 전 멈춤·새 위치 기다림(#612): odom 구독, AMCL 갱신 요청 클라이언트
         settle_cfg = SettleConfig(float(g('settle_linear_tolerance_mps')), float(g('settle_angular_tolerance_radps')),
                                   float(g('settle_hold_s')))
         update_client = self.create_client(Empty, g('amcl_update_service'), callback_group=group)
-        self._settler = PoseSettler(lambda: self._request_amcl_update(update_client), settle_cfg)
+        self._settler = PoseSettler(lambda: self._request_amcl_update(update_client), settle_cfg,
+                                    clock=self._wait_clock)
         self.create_subscription(Odometry, g('odom_topic'), self._on_odom, 10, callback_group=group)
 
         # 3) 주행 함수
@@ -479,10 +490,14 @@ class VdaConnectorNode(Node):
         if self._core.runner.cancel_requested:
             handle.cancel_goal_async()
 
-        # 4) 결과(한도 넘으면 취소)
+        # 4) 결과(한도를 넘거나 시계가 멈추면 취소). 한도는 self._wait_clock 초(시뮬이면 시뮬 초, #710)
         try:
             result = handle.get_result_async()
-            if not wait_future(result, self._nav_timeout):
+            why = wait_future_on(result, self._nav_timeout, self._wait_clock)
+            if why == STALLED:
+                handle.cancel_goal_async()
+                return Outcome(False, f'Nav2 {stall_text(self._wait_clock)}, 취소 요청' + why_bt)
+            if why != DONE:
                 handle.cancel_goal_async()
                 return Outcome(False, f'Nav2 시간 초과({self._nav_timeout} s), 취소 요청' + why_bt)
         finally:
@@ -519,8 +534,12 @@ class VdaConnectorNode(Node):
         if not client.wait_for_service(timeout_sec=self._nav_wait):
             return Outcome(False, f'서비스 {service} 없음')
 
+        # 응답 한도는 self._wait_clock 초(#710): 들기 노드도 시뮬 시간으로 기다리므로 같은 시계
         future = client.call_async(Trigger.Request())
-        if not wait_future(future, self._action_timeout) or future.result() is None:
+        why = wait_future_on(future, self._action_timeout, self._wait_clock)
+        if why == STALLED:
+            return Outcome(False, f'{service} 응답 없음({stall_text(self._wait_clock)})')
+        if why != DONE or future.result() is None:
             return Outcome(False, f'{service} 응답 없음({self._action_timeout} s)')
         res = future.result()
         unused = {k: v for k, v in params.items() if k != 'loadId'}     # loadId는 서비스 이름에 이미 씀

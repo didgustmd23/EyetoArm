@@ -10,11 +10,12 @@
 - undock_as: `dock_type`을 채운 undock(도킹 서버가 다시 켜져 마지막 도킹 종류를 잊어도 빠져나오게, 602~605행).
 - 결과: 상태 SUCCEEDED이고 `success` true일 때만 성공. 그 밖은 `error_code`·`error_msg`를 설명에 담아 실패.
   서버 없음·목표 거부·시간 초과(취소 요청)도 실패.
+- 결과 기다림 한도(dock_timeout_s·undock_timeout_s)는 `WaitClock`으로 센다(#710, 시뮬이면 노드 시계). 시계가 멈추면
+  「시계 멈춤」으로 취소 요청하고 실패. 서버·목표 전송 기다림은 벽시계 그대로(중간 계층 응답이라 시뮬 속도와 무관).
 """
 from __future__ import annotations
 
 import math
-import threading
 
 from action_msgs.msg import GoalStatus
 from nav2_msgs.action import DockRobot, UndockRobot
@@ -22,13 +23,7 @@ from rclpy.action import ActionClient
 
 from eyetoarm_amr.docking import PlacePose
 from eyetoarm_amr.order_runner import Outcome
-
-
-def _wait(future, timeout_s: float) -> bool:
-    """rclpy Future가 끝날 때까지 부른 스레드에서 기다린다(실행기는 다른 스레드에서 돈다)."""
-    done = threading.Event()
-    future.add_done_callback(lambda _f: done.set())
-    return done.wait(timeout_s)
+from eyetoarm_amr.sim_wait import DONE, STALLED, WALL_CLOCK, WaitClock, stall_text, wait_future
 
 
 def describe_result(name: str, status: int, success: bool, error_code: int, error_msg: str) -> Outcome:
@@ -45,14 +40,16 @@ class Nav2DockClient:
     """두 액션을 차례로 부르는 클라이언트(실행 스레드에서 부른다)."""
 
     def __init__(self, node, dock_action: str, undock_action: str, server_wait_s: float,
-                 dock_timeout_s: float, undock_timeout_s: float, callback_group=None):
-        """액션 이름은 로봇 이름공간 기준 상대 이름(예 dock_robot → /amr1/dock_robot)."""
+                 dock_timeout_s: float, undock_timeout_s: float, callback_group=None,
+                 clock: WaitClock = WALL_CLOCK):
+        """액션 이름은 로봇 이름공간 기준 상대 이름(예 dock_robot → /amr1/dock_robot). clock: 결과 한도 시계(#710)."""
         self._dock = ActionClient(node, DockRobot, dock_action, callback_group=callback_group)
         self._undock = ActionClient(node, UndockRobot, undock_action, callback_group=callback_group)
         self._dock_name, self._undock_name = dock_action, undock_action
         self._wait_s = server_wait_s
         self._dock_timeout = dock_timeout_s
         self._undock_timeout = undock_timeout_s
+        self._clock = clock
 
     def dock(self, dock_id: str) -> Outcome:
         """그 dock_id로 도킹한다."""
@@ -94,15 +91,19 @@ class Nav2DockClient:
 
         # 2) 보내고 받아들여졌는지
         send = client.send_goal_async(goal)
-        if not _wait(send, self._wait_s) or send.result() is None:
+        if wait_future(send, self._wait_s) != DONE or send.result() is None:
             return Outcome(False, f'{name} 목표 전송 응답 없음')
         handle = send.result()
         if not handle.accepted:
             return Outcome(False, f'{name} 목표 거부')
 
-        # 3) 결과(한도 넘으면 취소)
+        # 3) 결과(한도를 넘거나 시계가 멈추면 취소). 한도는 self._clock 초(시뮬이면 시뮬 초)
         result = handle.get_result_async()
-        if not _wait(result, timeout_s):
+        why = wait_future(result, timeout_s, self._clock)
+        if why == STALLED:
+            handle.cancel_goal_async()
+            return Outcome(False, f'{name} {stall_text(self._clock)}, 취소 요청')
+        if why != DONE:
             handle.cancel_goal_async()
             return Outcome(False, f'{name} 시간 초과({timeout_s} s), 취소 요청')
         wrapped = result.result()
