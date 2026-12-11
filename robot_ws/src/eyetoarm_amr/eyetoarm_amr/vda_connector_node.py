@@ -162,6 +162,8 @@ class VdaConnectorNode(Node):
             'lane_footprint_topic': 'local_costmap/published_footprint',
             'loaded_footprint_m': list(LOADED_FOOTPRINT_M),   # B b_footprint_switcher.py PALLET(앞뒤, 좌우)
             'footprint_padding_m': FOOTPRINT_PADDING_M,       # Nav2 local costmap footprint_padding(기본 0.01)
+            # #732: 충전소 dock_robot 성공 뒤 충전 서비스 전에 멈춤을 기다리는 상한(시뮬 시각, graph + 도킹 nav2일 때만)
+            'charger_settle_s': 2.0,          # 가안. 0이면 기다리지 않음. 벽시계 상한은 settle_timeout_s
         }
         for name, value in p.items():
             self.declare_parameter(name, value)
@@ -234,6 +236,13 @@ class VdaConnectorNode(Node):
             dock_ports.leave_slot = self._graph_driver.leave_slot
             settle_timeout = float(g('settle_timeout_s'))
             dock_ports.drop_pose = lambda: self._settler.wait(settle_timeout)
+            # 충전소 도킹 뒤 충전 서비스 전에 멈춤 기다림(#732): 도킹 서버는 접촉 순간 성공을 돌려줌
+            charger_settle = float(g('charger_settle_s'))
+            if not 0.0 <= charger_settle < math.inf:
+                raise ValueError(f'charger_settle_s는 0 이상 유한한 수: {charger_settle}')
+            if charger_settle > 0.0:
+                dock_ports.charger_settle = lambda: self._settler.wait_stopped(charger_settle, settle_timeout)
+                self.get_logger().info(f'충전소 도킹 뒤 정지 기다림: 시뮬 {charger_settle:.1f} s까지')
             self.get_logger().info(f'칸까지 들어가 내려놓기: {self._graph_driver.drive_in_slots}')
         self._log_drop_zone(dock_cfg.drop_zone, dock_ports is not None and self._graph_driver is not None)
         ports = Ports(navigate=navigate, run_action=with_docking(self._run_action, dock_cfg, dock_ports),

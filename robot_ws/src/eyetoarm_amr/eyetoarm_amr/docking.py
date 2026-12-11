@@ -295,6 +295,10 @@ class DockPorts:
     leave_slot: Callable[[str], Outcome | None] = lambda _node_id: None
     # 칸에 들어가 멈춘 뒤 로봇 추정 자세: ((x, y, yaw) 또는 None, 못 얻은 이유). 바닥 구역 검사에 씀
     drop_pose: Callable[[], tuple[tuple[float, float, float] | None, str]] = lambda: (None, '로봇 자세를 얻는 함수가 없음')
+    # 충전소 dock_robot 성공 뒤 로봇이 멈추기를 기다림(#732): 멈췄으면 '', 아니면 설명. 도킹 서버는 접촉 순간(아직
+    # 밀어 넣는 중) 성공을 돌려주므로, 바로 충전 서비스를 부르면 배터리 노드가 「움직이고 있음」으로 거부한다.
+    # 넣지 않으면 기다리지 않는다(PoseSettler.wait_stopped, 길 그래프 주행일 때 연결부가 넣음)
+    charger_settle: Callable[[], str] = lambda: ''
 
 
 RunAction = Callable[[str, str, dict], Outcome]
@@ -598,10 +602,17 @@ def with_docking(run_action: RunAction, cfg: DockConfig, ports: DockPorts | None
             ports.charger.remember(node_id, dock_id)
             ports.slot.set(node_id)
 
+            # 1-1) 방금 도킹했으면 멈추기를 기다림(#732). 못 기다려도 충전 서비스는 부르고 판정은 배터리 노드에 맡김
+            unsettled = ports.charger_settle()
+        else:
+            unsettled = ''
+
         # 2) 충전 서비스
         charged = _lift(service, action_type, params)
         if charged.ok:
             return charged
+        if unsettled:
+            charged = Outcome(False, f'{charged.detail}(도킹 뒤 정지 기다림: {unsettled})')
 
         # 3) 충전 실패: 빠져나옴(실패하면 「도킹해 있음」을 그대로 두고 다음 order 때 다시)
         left, why = _leave_charger(ports)

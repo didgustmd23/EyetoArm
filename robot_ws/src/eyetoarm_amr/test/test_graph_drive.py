@@ -1288,3 +1288,63 @@ def test_settler_accepts_scan_after_stop_start_even_if_before_last_odom():
     thread.join(1.0)
 
     assert result['result'] == ((1.0, 2.0, 0.3), '')
+
+
+def run_wait_stopped(s, sim_limit_s=2.0, wall_limit_s=2.0):
+    """다른 스레드에서 wait_stopped를 돌리고 (스레드, 결과 상자)를 돌려준다."""
+    box = {}
+    thread = threading.Thread(target=lambda: box.update(result=s.wait_stopped(sim_limit_s, wall_limit_s)),
+                              daemon=True)
+    thread.start()
+    return thread, box
+
+
+def test_wait_stopped_moving_at_contact_then_stops():
+    """접촉 순간 0.1 m/s로 움직이다 멈추고 0.5 s(stamp) 이어지면 ''(멈춤). AMCL 갱신은 요청하지 않는다(#732)."""
+    requests = []
+    s = settler(requests)
+    s.on_odom(100.0, 0.1, 0.0)
+    thread, box = run_wait_stopped(s)
+
+    s.on_odom(100.1, 0.07, 0.0)
+    s.on_odom(100.3, 0.0, 0.0)
+    s.on_odom(100.6, 0.0, 0.0)
+    time.sleep(0.1)
+    assert 'result' not in box                               # 멈춘 지 0.3 s
+
+    s.on_odom(100.8, 0.0, 0.0)
+    thread.join(1.0)
+    assert box['result'] == '' and not requests
+
+
+def test_wait_stopped_sim_limit_when_keeps_moving():
+    """시뮬 시각(odom stamp)으로 상한 2 s가 지나도 움직이면 설명(마지막 속도). 벽시계 상한보다 먼저 끝난다."""
+    s = settler([])
+    s.on_odom(100.0, 0.1, 0.0)
+    thread, box = run_wait_stopped(s, sim_limit_s=2.0, wall_limit_s=10.0)
+    for i in range(1, 22):
+        s.on_odom(100.0 + 0.1 * i, 0.1, 0.0)
+    thread.join(1.0)
+
+    assert '시뮬 2.0 s 안에 멈추지 않음' in box['result'] and '0.100 m/s' in box['result']
+
+
+def test_wait_stopped_already_stopped_needs_only_hold():
+    """이미 멈춰 있으면 새 odom으로 0.5 s 이어짐만 확인하고 끝난다(옛 odom만으로는 아님)."""
+    s = settler([])
+    s.on_odom(100.0, 0.0, 0.0)
+    thread, box = run_wait_stopped(s)
+    time.sleep(0.05)
+    assert 'result' not in box
+
+    s.on_odom(100.5, 0.0, 0.0)
+    thread.join(1.0)
+    assert box['result'] == ''
+
+
+def test_wait_stopped_wall_limit_without_odom():
+    """odom이 안 오면(시뮬 시계 멈춤 등) 벽시계 상한에서 「새 odom 없음」."""
+    s = settler([])
+    s.on_odom(100.0, 0.1, 0.0)
+
+    assert '새 odom 없음' in s.wait_stopped(2.0, 0.2)

@@ -308,3 +308,69 @@ def test_go_to_park_does_not_dock():
     assert result == 'SUCCEEDED'
     assert robot.log == [('nav', 'PARK')]
     assert robot.dock_ports.charger.dock_id == ''
+
+
+def settling_robot(settle_reply='', **kwargs):
+    """충전소 도킹 뒤 정지 기다림(charger_settle)을 기록하는 로봇. settle_reply는 기다림 결과('' = 멈춤)."""
+    robot = Robot(**kwargs)
+
+    def settle():
+        """정지 기다림 기록."""
+        robot.log.append(('settle',))
+        return settle_reply
+    robot.dock_ports.charger_settle = settle
+    return robot
+
+
+def test_charge_waits_for_stop_after_dock_then_charges():
+    """dock_robot 성공 뒤 멈추기를 기다린 다음 충전 서비스를 부른다(#732)."""
+    robot = settling_robot()
+    robot.make_runner(NAV2)
+    result, _ = run(robot, charge_order())
+
+    assert result == 'SUCCEEDED'
+    assert robot.log == [('nav', 'CHARGER_1'), ('dock', 'CHARGER_1'), ('settle',), ('srv', CHARGE_SRV)]
+
+
+def test_charge_still_called_when_settle_fails_and_reason_kept():
+    """기다림이 한도를 넘겨도 충전 서비스는 부르고(판정은 배터리 노드), 거부되면 빠져나오며 설명에 기다림 결과를 붙인다."""
+    robot = settling_robot('시뮬 2.0 s 안에 멈추지 않음(마지막 odom 선속도 0.100 m/s, 각속도 0.000 rad/s)',
+                           charge_ok=False)
+    robot.make_runner(NAV2)
+    result, snap = run(robot, charge_order())
+
+    assert result == 'FAILED'
+    assert robot.log == [('nav', 'CHARGER_1'), ('dock', 'CHARGER_1'), ('settle',), ('srv', CHARGE_SRV), ('undock',)]
+    desc = snap['actionStates'][0]['actionResult']
+    assert '충전 서비스 실패' in desc and '도킹 뒤 정지 기다림: 시뮬 2.0 s 안에 멈추지 않음' in desc
+
+
+def test_charge_settle_reason_not_added_when_charge_succeeds():
+    """기다림이 한도를 넘겼어도 배터리 노드가 받으면 성공(설명은 서비스 결과 그대로)."""
+    robot = settling_robot('시뮬 2.0 s 안에 멈추지 않음')
+    robot.make_runner(NAV2)
+    result, snap = run(robot, charge_order())
+
+    assert result == 'SUCCEEDED'
+    assert snap['actionStates'][0]['actionStatus'] == 'FINISHED'
+
+
+def test_already_docked_charge_does_not_wait():
+    """이미 그 충전소에 도킹해 있으면 dock_robot도 정지 기다림도 없이 바로 충전 서비스."""
+    robot = settling_robot()
+    robot.make_runner(NAV2, drive_to_first_node=False)
+    run(robot, charge_order('c1'))
+    robot.log.clear()
+    run(robot, charge_order('c2'))
+
+    assert ('settle',) not in robot.log and ('dock', 'CHARGER_1') not in robot.log
+    assert ('srv', CHARGE_SRV) in robot.log
+
+
+def test_dock_failure_does_not_wait():
+    """dock_robot 실패면 기다리지 않고 충전도 하지 않는다."""
+    robot = settling_robot(dock_ok=False)
+    robot.make_runner(NAV2)
+    run(robot, charge_order())
+
+    assert ('settle',) not in robot.log and ('srv', CHARGE_SRV) not in robot.log

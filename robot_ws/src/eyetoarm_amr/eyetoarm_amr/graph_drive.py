@@ -636,6 +636,7 @@ class PoseSettler:
         self._request_update = request_update
         self._config = config or SettleConfig()
         self._clock = clock if clock is not None else WaitClock(monotonic)
+        self._monotonic = monotonic            # wait_stopped의 벽시계 상한용(#710이 없앴으나 #732가 씀)
         self._cond = threading.Condition()
         self._odom_seq = 0                     # 받은 odom 수(기다림 시작 뒤 새 odom이 왔는지 보려고)
         self._odom_stamp: float | None = None  # 마지막 odom stamp
@@ -669,6 +670,32 @@ class PoseSettler:
         """기다림 시작 뒤 새 odom이 왔고, 멈춤 조건이 hold_s 넘게 이어졌는지(잠금 쥔 채)."""
         return (self._odom_seq > start_seq and self._still_since is not None
                 and self._odom_stamp - self._still_since >= self._config.hold_s)
+
+    def wait_stopped(self, sim_limit_s: float, wall_limit_s: float) -> str:
+        """odom으로 멈춤(hold_s 이어짐)만 기다린다(AMCL 갱신은 요청하지 않음, #732). 멈췄으면 '', 아니면 설명.
+
+        상한은 시뮬 시각: 기다림 시작 때의 마지막 odom stamp(없으면 처음 온 odom stamp)부터 sim_limit_s.
+        시뮬 시계가 멈추거나 odom이 끊기면 시뮬 상한에 닿지 않으므로 벽시계 wall_limit_s로 끊는다.
+        """
+        wall_deadline = self._monotonic() + wall_limit_s
+        with self._cond:
+            start_seq = self._odom_seq
+            start_stamp = self._odom_stamp
+            while not self._stopped(start_seq):
+                if start_stamp is None:
+                    start_stamp = self._odom_stamp
+                if self._odom_seq > start_seq and start_stamp is not None \
+                        and self._odom_stamp - start_stamp >= sim_limit_s:
+                    linear, angular = self._odom_speed
+                    return (f'시뮬 {sim_limit_s:.1f} s 안에 멈추지 않음(마지막 odom 선속도 {linear:.3f} m/s, '
+                            f'각속도 {angular:.3f} rad/s)')
+                remaining = wall_deadline - self._monotonic()
+                if remaining <= 0:
+                    if self._odom_seq == start_seq:
+                        return f'벽시계 {wall_limit_s:.1f} s 동안 새 odom 없음(멈춤 확인 못 함)'
+                    return f'벽시계 {wall_limit_s:.1f} s 안에 멈춤 확인 못 함(시뮬 시계가 느리거나 멈춤)'
+                self._cond.wait(remaining)
+            return ''
 
     def wait(self, timeout_s: float) -> tuple[tuple[float, float, float] | None, str]:
         """멈춤 확인 → 갱신 요청 → 멈춤 시작 뒤 stamp의 AMCL 위치. 상한 안에 못 받으면 (None, 설명)."""
