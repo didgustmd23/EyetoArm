@@ -274,10 +274,11 @@ def _amr_actions(context, run_dir, world, world_name, map_yaml, docks, nav2_src,
     actions = [
         _include(AMR_SPAWN, {"namespace": NS, "start_world": "false", "world": world, "world_name": world_name,
                              "x": x, "y": y, "yaw": yaw, "pallets": ",".join(pallets)}),
-        # Nav2는 타이머로 늦게 켜지므로 별도 프로세스(_launch_process 설명 참고)
+        # Nav2는 타이머로 늦게 켜지므로 별도 프로세스(_launch_process 설명 참고).
+        # pallets는 spawn:=false라 쓰이지 않지만, 바깥 값과 같게 명시한다(B가 같은 이름 인자를 선언하므로)
         _launch_process(AMR_NAV2, {"namespace": NS, "spawn": "false", "start_world": "false", "world": world,
                                    "world_name": world_name, "map": map_yaml, "params_file": nav2, "docks": docks,
-                                   "x": x, "y": y, "yaw": yaw}, name="amr_nav2"),
+                                   "x": x, "y": y, "yaw": yaw, "pallets": ",".join(pallets)}, name="amr_nav2"),
         _include(AMR_LAUNCH, {"namespace": NS, "params_file": nodes, "connector_config": connector,
                               "use_sim_time": "true", "scan_filter": "true"}),
     ]

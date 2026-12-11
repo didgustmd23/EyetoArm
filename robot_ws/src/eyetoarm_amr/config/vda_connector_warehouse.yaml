@@ -30,6 +30,15 @@ place_dock:
   poses:
     CELL_1: {x: 0.16, y: -0.50, theta: 1.5708, frame: map}
     CELL_2: {x: 0.16, y: 0.50, theta: -1.5708, frame: map}
+# drop_zone: 출하 칸에 내리기 전 파레트 바닥면이 있어야 할 바닥 구역(A 결정 2026-12-09 검사, 2026-12-11 창고 판 값, B 요청 BA-13).
+# 구역 = 창고 월드 출하장 빨간 매트(sort_warehouse_racks.sdf ship_mat_red: 가운데 (−5.650, −3.650), yaw −π/2,
+# 매트 1.00 × 2.05 m → 지도 x −6.675~−4.625, y −4.15~−3.15). D 후보 SHIP_1·SHIP_2 자리 pose(−6.175·−5.175, −3.65)가 그 안이다.
+# 길 그래프 주행 + dock_mode nav2일 때만 검사한다. D가 출하장 자리를 확정하면 다시 맞춘다.
+drop_zone:
+  nodes: [SHIP_1, SHIP_2]
+  polygon: [[-6.675, -4.15], [-4.625, -4.15], [-4.625, -3.15], [-6.675, -3.15]]
+  pallet_size_m: [0.48, 0.48]
+  require: footprint
 precise_arrival:
   nodes: [CELL_1, CELL_2, SHIP_1, SHIP_2, CHARGER_1]
 # 교대 구역 = D 후보 zones(HZ_CELL_1·HZ_CELL_2, 다각형도 강의실 판과 같음)

@@ -1,6 +1,7 @@
 # 창고 판(9 × 9 m 랙 창고, 지도 sort_warehouse_racks_v1) eyetoarm_amr 노드 매개변수 — 미리 준비한 사본(#623, A 결정 2026-12-09).
 # 담당자 D 후보(evaluation/logistics/map_coords/warehouse_slam_v1/nav2/candidate_layout.yaml, status CANDIDATE) 값을 따른다.
-# 강의실 판 amr_nodes.yaml과 다른 값은 map_id·charger_x·charger_y와 길 그래프 주행 drive_mode·route_layout_file(#640)이다
+# 강의실 판 amr_nodes.yaml과 다른 값은 map_id·charger_x·charger_y·파레트 이름, 길 그래프 주행 drive_mode·route_layout_file(#640),
+# Nav2 도킹 dock_mode: nav2·dock_check: topic(B 요청 BA-13, A 결정 2026-12-11)이다
 # (나머지는 그대로 복사, 시험이 확인).
 # 저장소 최상위(EyetoArm/)에서 띄워야 한다: route_layout_file이 저장소 기준 상대 경로라 다른 폴더에서 띄우면 파일을 못 찾는다.
 # 기본 launch는 여전히 강의실 판이다. 창고 판으로 띄우려면 짝 파일과 함께 넘긴다:
@@ -12,7 +13,9 @@
 #   none(기본): 도킹 호출 없음. nav2: 연결부가 dock_robot·undock_robot을 부르고, 들기 노드는 dock_check: topic 필수.
 /**:
   ros__parameters:
-    dock_mode: none
+    # A 결정 2026-12-11(B 요청 BA-13): 창고 판은 Nav2 도킹. dock_id = node 이름(CELL_*·SHIP_*·CHARGER_1)이 도킹 목록에 있어야 한다.
+    # 도킹 목록은 B amr_nav2 launch 기본 config/nav2/docks.yaml, 통합 launch 기본 D candidate_docks.yaml(두 파일 값 같음, 시험 확인)
+    dock_mode: nav2
 /**/vda_connector:
   ros__parameters:
     mqtt_host: 127.0.0.1
@@ -50,7 +53,7 @@
   ros__parameters:
     pallets: [pallet_p1, pallet_p2]   # A 결정 2026-12-09: 창고 월드 파레트 include 이름·E slots.yaml load_id와 같게
     world_name: sort_cell       # 가안: system/add를 부를 월드
-    dock_check: distance        # 가안: 도킹 신호 형식 미정(12/2 계약) 동안 로봇-파레트 수평 거리로 확인(시뮬 전용)
+    dock_check: topic           # A 결정 2026-12-11(B 요청 BA-13): dock_mode nav2에서는 topic이어야 들기 노드가 시작함
     dock_tolerance_m: 0.10      # 가안: #506 도킹 자리 0.049 m
     dock_topic: dock/state      # dock_check: topic일 때(형식 가안)
     lift_up_m: 0.05             # A 결정 2026-12-02(가, #542 r1): 0.03 → 0.05. 들린 파레트 다리 밑 0.05 > 라이다 평면 0.04

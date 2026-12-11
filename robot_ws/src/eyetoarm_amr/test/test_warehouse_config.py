@@ -27,11 +27,16 @@ D_DOCKS = D_DIR / 'nav2' / 'candidate_docks.yaml'
 D_GRAPH = D_DIR / 'nav2' / 'candidate_graph.yaml'
 # 창고 월드(담당자 D)와 E 자리 표: 파레트 이름 비교에 읽기만 함
 WH_WORLD = REPO / 'simulation' / 'rack_preview' / 'worlds' / 'sort_warehouse_racks.sdf'
+# 출하장 빨간 매트 모델(바닥 구역 drop_zone 비교에 읽기만 함)
+SHIP_MAT = REPO / 'simulation' / 'rack_preview' / 'models' / 'shipping_stage_preview' / 'model.sdf'
+# B Nav2 도킹 목록(amr_nav2.launch.py 기본값)
+B_DOCKS = REPO / 'config' / 'nav2' / 'docks.yaml'
 E_SLOTS = PKG.parent / 'central_agent' / 'config' / 'slots.yaml'
 
-# 강의실 판과 값이 달라도 되는 노드 매개변수(지도·자리에 묶인 값, 월드의 파레트 이름)
+# 강의실 판과 값이 달라도 되는 노드 매개변수(지도·자리에 묶인 값, 월드의 파레트 이름,
+# 창고 판 Nav2 도킹 — B 요청 BA-13, A 결정 2026-12-11)
 WH_DIFF = {('/**/vda_connector', 'map_id'), ('/**/battery', 'charger_x'), ('/**/battery', 'charger_y'),
-           ('/**/lift', 'pallets')}
+           ('/**/lift', 'pallets'), ('/**', 'dock_mode'), ('/**/lift', 'dock_check')}
 # 창고 판에만 있는 노드 매개변수(#640 길 그래프 주행. 강의실 판은 적지 않아 기본 direct)
 WH_ONLY = {('/**/vda_connector', 'drive_mode'), ('/**/vda_connector', 'route_layout_file')}
 
@@ -162,7 +167,7 @@ def test_warehouse_lift_pallets_match_world_and_agent():
 
 
 def test_warehouse_node_params_differ_only_in_map_bound_values():
-    """창고 판 노드 매개변수는 강의실 판과 map_id·충전소 xy·파레트 이름만 다르고, 길 그래프 주행 두 값만 더 있다(나머지 매개변수·노드는 같음)."""
+    """창고 판 노드 매개변수는 강의실 판과 map_id·충전소 xy·파레트 이름·도킹 방식만 다르고, 길 그래프 주행 두 값만 더 있다(나머지 매개변수·노드는 같음)."""
     wh, cls = _yaml(WH_NODES), _yaml(CLASS_NODES)
 
     assert set(wh) == set(cls)
@@ -176,13 +181,81 @@ def test_warehouse_node_params_differ_only_in_map_bound_values():
 
 
 def test_warehouse_connector_differs_from_classroom_only_in_nodes():
-    """창고 판 연결부 설정은 강의실 판과 node 표·길 그래프 표만 다르다(action_map·dock_ids·내려놓기·정밀 도착·구역 같음)."""
+    """창고 판 연결부 설정은 강의실 판과 node 표·길 그래프 표·바닥 구역만 다르다(action_map·dock_ids·내려놓기·정밀 도착·구역 같음)."""
     wh, cls = _yaml(WH_CONNECTOR), _yaml(CLASS_CONNECTOR)
-    map_bound = {'nodes', 'route_graph'}
+    map_bound = {'nodes', 'route_graph', 'drop_zone'}
 
     assert set(wh) - map_bound == set(cls) - map_bound
     for key in set(cls) - map_bound:
         assert wh[key] == cls[key], key
+
+
+# ── Nav2 도킹·바닥 구역(B 요청 BA-13, A 결정 2026-12-11) ──────────────────────
+
+def test_warehouse_uses_nav2_docking_with_topic_check():
+    """창고 판은 dock_mode nav2·dock_check topic이고, 들기 노드 시작 검사(check_lift_dock_mode)를 통과한다."""
+    from eyetoarm_amr.docking import check_lift_dock_mode
+
+    nodes = _yaml(WH_NODES)
+    mode = nodes['/**']['ros__parameters']['dock_mode']
+    check = nodes['/**/lift']['ros__parameters']['dock_check']
+
+    assert (mode, check) == ('nav2', 'topic')
+    check_lift_dock_mode(mode, check)
+
+
+def test_warehouse_dock_ids_exist_in_both_dock_databases():
+    """nav2 도킹이 부를 dock_id(node 이름, dock_ids 덮어쓰기 없음)는 B docks.yaml과 D 후보 docks에 모두 있고 두 목록 값이 같다."""
+    s = load_settings(str(WH_CONNECTOR), _wh_map_id())
+    b_docks, d_docks = _yaml(B_DOCKS)['docks'], _yaml(D_DOCKS)['docks']
+
+    # dock_robot을 부르는 자리: pick 자리(셀·출하장), 충전소. PARK는 도킹 없이 대기
+    dock_nodes = set(s.node_table) - {'PARK'}
+    assert s.dock_ids == {}
+    assert dock_nodes <= set(b_docks), sorted(dock_nodes - set(b_docks))
+    assert b_docks == d_docks
+
+
+def _mat_bounds() -> tuple[float, float, float, float]:
+    """창고 월드의 출하장 빨간 매트(ship_mat_red) 범위를 지도 좌표 (x 최소, x 최대, y 최소, y 최대)로."""
+    import re
+
+    world = WH_WORLD.read_text(encoding='utf-8')
+    pose = re.search(r'<name>ship_mat_red</name><pose>([^<]+)</pose>', world).group(1).split()
+    cx, cy, yaw = float(pose[0]), float(pose[1]), float(pose[5])
+    mat = SHIP_MAT.read_text(encoding='utf-8')
+    sx, sy = map(float, re.search(r'<visual name="mat">.*?<size>([^<]+)</size>', mat, re.S).group(1).split()[:2])
+
+    # 매트는 직사각형이고 yaw가 ±π/2이면 가로·세로가 바뀐다
+    assert math.isclose(abs(yaw), math.pi / 2, abs_tol=1e-6)
+    return cx - sy / 2, cx + sy / 2, cy - sx / 2, cy + sx / 2
+
+
+def test_warehouse_drop_zone_equals_ship_mat():
+    """창고 판 바닥 구역은 출하 칸 두 자리를 검사하고, 다각형은 창고 월드 빨간 매트 범위와 같다."""
+    zone = load_settings(str(WH_CONNECTOR), _wh_map_id()).drop_zone
+    x0, x1, y0, y1 = _mat_bounds()
+
+    assert zone is not None
+    assert zone.nodes == ('SHIP_1', 'SHIP_2')
+    assert zone.require == 'footprint' and zone.pallet_size == (0.48, 0.48)
+    xs, ys = [p[0] for p in zone.polygon], [p[1] for p in zone.polygon]
+    assert len(zone.polygon) == 4
+    assert (min(xs), max(xs), min(ys), max(ys)) == pytest.approx((x0, x1, y0, y1))
+
+
+def test_warehouse_ship_slots_fit_inside_drop_zone():
+    """D 후보 SHIP_1·SHIP_2 자리 pose(=도킹 목록)에 파레트를 내리면 바닥면 전체가 구역 안이다."""
+    from eyetoarm_amr.drop_zone import check_drop
+
+    zone = load_settings(str(WH_CONNECTOR), _wh_map_id()).drop_zone
+    docks = _yaml(D_DOCKS)['docks']
+
+    for node_id in zone.nodes:
+        x, y, theta = docks[node_id]['pose']
+        assert _d_transport_slots()[node_id]['pose'] == {'x': x, 'y': y, 'theta': theta}, node_id
+        result = check_drop(zone, (x, y, theta))
+        assert result.inside and result.margin > 0.2, (node_id, result)
 
 
 def _order(order_id: str, node_id: str) -> dict:
