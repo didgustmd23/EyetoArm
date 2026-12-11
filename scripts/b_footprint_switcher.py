@@ -11,9 +11,14 @@ B 상세설계 §3.3, B 협업 요청 BA-02(A 회신·구현: lift/load_state `l
   다시 켜질 때 놓치고 설정 파일 외곽(0.40 x 0.30)으로 돌아감(#276). 그래서 지금 외곽을 REPUBLISH_S마다
   다시 보냄. load_state를 아직 못 받았으면 아무것도 보내지 않음(설정 파일 외곽 그대로).
 
-  lifted: true  → 파레트 윗판 0.48 x 0.48 m (base_link가 파레트 가운데, D §6.3)
-  lifted: false → 몸체 0.40 x 0.30 m (amr_nav2_params.yaml footprint와 같음)
-  lifted가 없거나 true/false(JSON bool)가 아니면 경고하고 지금 외곽을 그대로 둠(#278)
+  attached: true  → 파레트 윗판 0.48 x 0.48 m (base_link가 파레트 가운데, D §6.3)
+  attached: false → 몸체 0.40 x 0.30 m (amr_nav2_params.yaml footprint와 같음)
+  attached가 없거나 true/false(JSON bool)가 아니면(null = A 「붙음 여부 모름」) 경고하고 지금 외곽을 그대로 둠(#278)
+
+  바꾸는 시점이 lifted가 아니라 attached인 까닭(2026-12-11 통합 logs/integration_20261211_084935): lifted로 바꾸면
+  pick 응답 직후 backup이 3 ms 뒤 시작해, 국소 지도가 새 외곽 안(들기 전 찍힌 다리 칸)을 지우기 전에 모의 후진이
+  다리 칸을 지나 「Collision Ahead」. 붙음은 도킹 뒤 제자리에서 오고 들기 시간 동안 지도가 여러 번 갱신됨.
+  파레트 밑에 붙어 있으면 다리가 이미 외곽 자리에 있으므로 이때부터 큰 외곽이 맞음.
 
     source /opt/ros/jazzy/setup.bash
     python3 scripts/b_footprint_switcher.py [--ns amr1]
@@ -23,7 +28,7 @@ import json
 import sys
 
 BODY = (0.40, 0.30)      # 로봇 몸체 (계획 §2.8 값 표)
-PALLET = (0.48, 0.48)    # 파레트 윗판 (A 상세설계 §4.2, BA-03)
+PALLET = (0.48, 0.48)    # 파레트 윗판 (A 상세설계 §4.2, BA-03). 옆폭 0.43은 12/11 Gazebo에서 실제 파레트가 벨트에 닿아 버림
 REPUBLISH_S = 1.0        # 지금 외곽을 다시 보내는 주기 (#276)
 
 
@@ -35,15 +40,15 @@ def rect(size):
 def footprint_for(state_json: str):
     """load_state JSON → 외곽 꼭짓점 목록. 읽을 수 없으면 None(바꾸지 않음).
 
-    lifted는 JSON bool만 받음: 문자열 "false"를 참으로 보거나 키가 없을 때 작은 외곽으로 가지 않게(#278).
+    attached는 JSON bool만 받음: 문자열 "false"를 참으로 보거나 키가 없을 때 작은 외곽으로 가지 않게(#278).
     """
     try:
-        lifted = json.loads(state_json).get("lifted")
+        attached = json.loads(state_json).get("attached")
     except (ValueError, AttributeError):
         return None
-    if not isinstance(lifted, bool):
+    if not isinstance(attached, bool):
         return None
-    return rect(PALLET if lifted else BODY)
+    return rect(PALLET if attached else BODY)
 
 
 def run_ros(ns):

@@ -14,20 +14,24 @@ def size(fp):
 
 
 class FootprintForTest(unittest.TestCase):
-    def test_lifted_true_is_pallet_top(self):
-        fp = fs.footprint_for('{"attached": true, "pallet_id": "P1", "lifted": true}')
-        self.assertEqual(size(fp), (0.48, 0.48))
+    def test_attached_is_pallet_top_before_lift(self):
+        """붙음만 오고 아직 안 들었어도 큰 외곽: 들기 시간 동안 국소 지도가 다리 칸을 지움(12/11 backup Collision Ahead)."""
+        for lifted in ("false", "true"):
+            with self.subTest(lifted=lifted):
+                fp = fs.footprint_for(f'{{"attached": true, "pallet_id": "P1", "lifted": {lifted}}}')
+                self.assertEqual(size(fp), (0.48, 0.48))
 
-    def test_lifted_false_is_body(self):
-        fp = fs.footprint_for('{"attached": true, "pallet_id": "P1", "lifted": false}')
+    def test_detached_is_body(self):
+        fp = fs.footprint_for('{"attached": false, "pallet_id": null, "lifted": false}')
         self.assertEqual(size(fp), (0.40, 0.30))
 
     def test_rectangle_is_centered_on_base_link(self):
-        self.assertEqual(fs.footprint_for('{"lifted": false}'),
+        self.assertEqual(fs.footprint_for('{"attached": false}'),
                          [(0.20, 0.15), (0.20, -0.15), (-0.20, -0.15), (-0.20, 0.15)])
 
     def test_non_bool_or_missing_keeps_current(self):
-        for bad in ('{"lifted": "false"}', '{"lifted": "true"}', '{"lifted": 1}', '{"lifted": null}',
+        for bad in ('{"attached": "false"}', '{"attached": "true"}', '{"attached": 1}',
+                    '{"attached": null, "pallet_id": "P1", "lifted": false}', '{"lifted": true}',
                     '{}', '[true]', 'not json', ''):
             with self.subTest(state=bad):
                 self.assertIsNone(fs.footprint_for(bad))
