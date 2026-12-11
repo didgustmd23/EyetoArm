@@ -332,6 +332,7 @@ def test_default_plan_includes_everything_with_explicit_arguments(tmp_path):
     spawn, nav2, amr = (later_inc[n] for n in ("amr_spawn.launch.py", "amr_nav2.launch.py", "eyetoarm_amr.launch.py"))
     assert spawn["start_world"] == "false" and spawn["pallets"] == "pallet_p1,pallet_p2"
     assert nav2["spawn"] == "false" and nav2["params_file"] == str(tmp_path / "amr_nav2_params.yaml")
+    assert nav2["pallets"] == spawn["pallets"]   # B가 pallets를 선언해도 바깥 값이 기본값을 덮지 않게 명시
     assert nav2["map"].endswith("sort_warehouse_racks_v1.yaml") and Path(nav2["map"]).is_absolute()
     assert amr["params_file"] == str(tmp_path / "amr_nodes.yaml") and amr["scan_filter"] == "true"
     for args in (spawn, nav2, amr):
