@@ -69,7 +69,7 @@ from PySide6.QtWidgets import (
 from eyetoarm.gui import motion, theme
 from eyetoarm.gui.client import ACK_METRIC_BOUNDARY
 from eyetoarm.gui.gz_view_relay import DEFAULT_PORT as VIEW_PORT
-from eyetoarm.gui.logistics import SCENES, LogisticsDisplay, load_example, map_robot_poses
+from eyetoarm.gui.logistics import SCENES, LogisticsDisplay, load_example_status, map_robot_poses
 from eyetoarm.gui.map_view import StaticMap
 from eyetoarm.gui.relay_view import DEFAULT_PORT as RELAY_PORT
 from eyetoarm.gui.widgets import (
@@ -118,6 +118,7 @@ class MainWindow(QMainWindow):
         self._agent_run_id = None
         self._agent_snapshot: dict | None = None
         self._agent_status_received_at = 0.0
+        self._arm_status_available: bool | None = None
         self._agent_pending_commands: dict[str, tuple[str, float]] = {}
         self._agent_max_dirty = False
         self._agent_auto_dirty = False
@@ -501,7 +502,8 @@ class MainWindow(QMainWindow):
         self.measure_values = self._rows(measure_card, [("(u, v) px", NO_VALUE), ("(X, Y) mm", NO_VALUE), ("θ °", NO_VALUE)])
         measure_card.body.addStretch(1)
 
-        stage_card = Card("공정 단계", "모의 · 실제 아님" if self.demo else "미구현")
+        stage_card = Card("공정 단계", "모의 · 실제 아님" if self.demo else "C 단계 대기")
+        self.stage_tag = stage_card.findChild(QLabel, "Tag")
         stage_card.body.setSpacing(8)
         self.bolt_caption = label("볼트 · 단계 미확인", "Caption")
         self.bolt_caption.setMinimumWidth(40)   # 긴 부품 ID가 카드를 넓히지 않게. 말줄임은 _fit_line
@@ -515,9 +517,10 @@ class MainWindow(QMainWindow):
         self.nut_caption.setMinimumWidth(40)
         stage_card.body.addWidget(self.nut_caption)
         self.nut_stages = StageStrip(["통과", "도착"])
+        self.nut_stages.setToolTip("도착은 E AgentStatus의 현재 너트 상자 count가 0보다 클 때만 표시합니다. 통과 이벤트는 제공되지 않아 강조하지 않습니다.")
         stage_card.body.addWidget(self.nut_stages)
         # 전체 분류 상태(상단 「분류 상태」)·부품별 진행(이 카드)·수동 MOVE(TCP 1.1)는 서로 다른 근거다
-        self.stage_scope = label("모의 · 동기화 전" if self.demo else "분류 진행 계약 미승인 · 실제 C 미확인", "Caption", wrap=True)
+        self.stage_scope = label("모의 · 동기화 전" if self.demo else "C 팔 진행 대기 · 너트 도착은 E 수량 기준", "Caption", wrap=True)
         self.stage_scope.setToolTip("부품별 진행의 출처·범위·세대·사건 경계. 전체 분류 상태는 상단 「분류 상태」, 수동 MOVE는 TCP 1.1 STATUS로 따로 봅니다.")
         stage_card.body.addWidget(self.stage_scope)
         self.stage_note = label("모의 사건으로 확인된 단계만 강조합니다." if self.demo
@@ -534,7 +537,8 @@ class MainWindow(QMainWindow):
             ("볼트 A 상자", NO_VALUE), ("볼트 B 상자", NO_VALUE), ("너트 상자", NO_VALUE), ("격리", NO_VALUE),
             ("오분류 / 미판정", NO_VALUE)])))
         self.count_values["EXCEPTION"].setToolTip("예외 도착: 오분류(WRONG_BIN) / 미판정(UNRESOLVED). 정상 상자 수량에는 포함하지 않습니다.")
-        self.count_note = label("도착 확인 사건만 셉니다. 팔 복귀와 별개입니다.", "Caption", wrap=True)
+        self.count_note = label("현재 상자 / 등록 상자 합 · 격리·예외는 데이터 미제공", "Caption", wrap=True)
+        self.count_note.setToolTip("볼트 A/B·너트는 현재 상자 개수 / AgentStatus에 등록된 모든 해당 종류 상자 개수 합입니다. 격리·오분류·미판정 집계 필드는 현재 상태 메시지에 없습니다.")
         count_card.body.addWidget(self.count_note)
         count_card.body.addStretch(1)
 
@@ -729,7 +733,8 @@ class MainWindow(QMainWindow):
     def _show_logistics_example(self) -> None:
         filename = self.logistics_scene.currentData()
         try:
-            display = load_example(filename)
+            status = load_example_status(filename)
+            display = LogisticsDisplay.from_status(status)
         except (OSError, ValueError, KeyError, TypeError) as error:
             self.logistics_status_note.setText(f"{filename} 예제를 읽을 수 없습니다. {error}")
             self.logistics_status_note.show()
@@ -738,6 +743,7 @@ class MainWindow(QMainWindow):
         self.logistics_status_note.hide()
         self._render_logistics(display)
         self._render_agent_sort_counts(status)
+        self._render_agent_nut_stage(status)
 
     def _show_agent_transport(self, subscribed: bool, message: str) -> None:
         self._agent_subscribed = subscribed
@@ -793,6 +799,8 @@ class MainWindow(QMainWindow):
         self.logistics_status_note.setText(f"AgentStatus 수신 · 순번 {sequence}")
         self.logistics_status_note.show()
         self._render_logistics(display)
+        self._render_agent_sort_counts(status)
+        self._render_agent_nut_stage(status)
         if self.logistics_map is not None:
             poses = map_robot_poses(status.get("robots", []), self.logistics_map.map_id)
             self.logistics_map.set_robot_poses(poses)
@@ -805,7 +813,10 @@ class MainWindow(QMainWindow):
         if not self.demo:
             for part in ("BOLT_A", "BOLT_B", "NUT"):
                 self.count_values[part].setText("수량 확인 불가")
+            for part in ("QUARANTINE", "EXCEPTION"):
+                self.count_values[part].setText("미제공")
             self.count_tag.setText("MQTT · 수량 확인 불가")
+            self._render_agent_nut_stage(None)
         if self.logistics_map is not None:
             self.logistics_map.set_robot_poses(())
 
@@ -817,23 +828,66 @@ class MainWindow(QMainWindow):
         self.logistics_alerts.setText("\n".join(display.alerts) or "표시할 알림이 없습니다.")
 
     def _render_agent_sort_counts(self, status: dict) -> None:
-        """Use counts only when exactly one active pallet is unambiguous for each class."""
+        """현재 상자 수와 AgentStatus에 등록된 모든 상자의 합계를 같이 표시한다."""
         if self.demo:
             return
         parts = ("BOLT_A", "BOLT_B", "NUT")
         pallets = status.get("pallets", [])
         all_known = True
         for part in parts:
-            active = [pallet for pallet in pallets if pallet.get("state") == "ACTIVE"
-                      and any(item.get("part_class") == part for item in pallet.get("bins", []))]
-            values = [item.get("count") for pallet in active for item in pallet.get("bins", [])
-                      if item.get("part_class") == part]
-            if len(active) != 1 or len(values) != 1 or type(values[0]) is not int or values[0] < 0:
-                self.count_values[part].setText("수량 확인 불가")
+            bins = [item for pallet in pallets for item in pallet.get("bins", [])
+                    if item.get("part_class") == part]
+            valid_total = bool(bins) and all(type(item.get("count")) is int and item["count"] >= 0
+                                             for item in bins)
+            total = sum(item["count"] for item in bins) if valid_total else None
+            current_states = {"ACTIVE", "FULL_WAITING"} if part == "NUT" else {"ACTIVE"}
+            current = [item for pallet in pallets if pallet.get("state") in current_states
+                       for item in pallet.get("bins", []) if item.get("part_class") == part]
+            current_count = (current[0]["count"] if len(current) == 1
+                             and type(current[0].get("count")) is int and current[0]["count"] >= 0 else None)
+            if current_count is None or total is None:
+                self.count_values[part].setText(
+                    f"{current_count if current_count is not None else '확인 불가'} / "
+                    f"{total if total is not None else '확인 불가'}")
                 all_known = False
             else:
-                self.count_values[part].setText(str(values[0]))
-        self.count_tag.setText("MQTT · 현재 ACTIVE 상자" if all_known else "MQTT · 수량 확인 불가")
+                self.count_values[part].setText(f"{current_count} / {total}")
+            self.count_values[part].setToolTip(
+                f"현재 상자: {current_count if current_count is not None else '확인 불가'} · "
+                f"등록 상자 합: {total if total is not None else '확인 불가'}")
+        self.count_values["QUARANTINE"].setText("미제공")
+        self.count_values["EXCEPTION"].setText("미제공")
+        self.count_tag.setText("MQTT · 현재 / 등록 합" if all_known else "MQTT · 일부 수량 미확인")
+
+    def _render_agent_nut_stage(self, status: dict | None) -> None:
+        """E의 현재 너트 상자 count로 도착 이력만 표시한다. 통과 단계는 추정하지 않는다."""
+        if self.demo:
+            return
+        if not status:
+            caption = "너트 · 도착 상태 미확인"
+            self.nut_stages.set_stage(None)
+            self.nut_caption.setToolTip("E AgentStatus 미수신 또는 오래된 상태")
+        else:
+            bins = [item for pallet in status.get("pallets", [])
+                    if pallet.get("state") in {"ACTIVE", "FULL_WAITING"}
+                    for item in pallet.get("bins", []) if item.get("part_class") == "NUT"]
+            count = bins[0].get("count") if len(bins) == 1 else None
+            if type(count) is not int or count < 0:
+                caption = "너트 · 도착 상태 미확인"
+                self.nut_stages.set_stage(None)
+                self.nut_caption.setToolTip("현재 너트 상자를 하나로 특정할 수 없어 도착 단계를 표시하지 않습니다.")
+            elif count == 0:
+                caption = "너트 · 현재 상자 도착 대기"
+                self.nut_stages.set_stage(None)
+                self.nut_caption.setToolTip("현재 너트 상자 count=0. 통과 이벤트는 AgentStatus에 없습니다.")
+            else:
+                caption = f"너트 · 현재 상자 누적 도착 {count}개"
+                self.nut_stages.set_stage(1)
+                self.nut_caption.setToolTip(
+                    "E AgentStatus의 현재 NUT 상자 count로 도착 이력을 표시합니다. "
+                    "개별 너트의 통과 이벤트는 수신하지 않아 추정하지 않습니다.")
+        self.nut_caption._full = caption
+        self._fit_line(self.nut_caption)
 
     # ══ 화면 4: 평가·기록 ═══════════════════════════════════════════════════
 
@@ -1801,11 +1855,17 @@ class MainWindow(QMainWindow):
 
     def _on_arm_status(self, message: dict) -> None:
         """Render only the C-owned ARM_STATUS report; it never changes command readiness."""
+        self._arm_status_available = message.get("available") is True
         if not message.get("available"):
+            self.stage_tag.setText("C 단계 미확인")
+            self.stage_scope.setText("C 팔 진행 정보 없음 · 너트 도착은 E 수량 기준")
             self.bolt_caption.setText("볼트 · 단계 미확인")
             self.bolt_stages.set_stage(None)
             self.arm_zone_note.setText("분류 팔 진행 정보 없음")
             return
+
+        self.stage_tag.setText("C 단계 수신")
+        self.stage_scope.setText("C 팔 단계 · 너트 도착은 E 수량 기준")
 
         goal = message.get("goal")
         result = message.get("last_result")
@@ -1972,6 +2032,14 @@ class MainWindow(QMainWindow):
         """250 ms 마다와 값 수신 때 부른다. 오래된 값은 현재값처럼 남기지 않는다."""
         self._refresh_agent_controls()
         link, view = self.link, self.view
+        if ((link.state != "connected" or getattr(link, "arm_status", None) is None)
+                and self._arm_status_available is not None):
+            self._arm_status_available = None
+            self.stage_tag.setText("C 단계 대기")
+            self.stage_scope.setText("C 팔 진행 대기 · 너트 도착은 E 수량 기준")
+            self.bolt_caption.setText("볼트 · 단계 미확인")
+            self.bolt_stages.set_stage(None)
+            self.arm_zone_note.setText("분류 팔 진행 정보 없음")
         for caption in (self.bolt_caption, self.nut_caption, *self._fit_labels):   # 창 크기가 바뀌어도 폭에 다시 맞춘다
             self._fit_line(caption)
         self.source.setText("모의 데이터 · 실제 아님" if self.demo else

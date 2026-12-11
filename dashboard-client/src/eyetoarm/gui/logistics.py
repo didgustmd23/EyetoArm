@@ -142,5 +142,9 @@ class LogisticsDisplay:
 
 
 def load_example(filename: str) -> LogisticsDisplay:
-    status = json.loads((EXAMPLE_DIR / filename).read_text(encoding="utf-8"))
-    return LogisticsDisplay.from_status(status)
+    return LogisticsDisplay.from_status(load_example_status(filename))
+
+
+def load_example_status(filename: str) -> dict:
+    """예제 AgentStatus 원문을 반환한다. 대시보드 표시와 개수 카드는 같은 원문을 쓴다."""
+    return json.loads((EXAMPLE_DIR / filename).read_text(encoding="utf-8"))
