@@ -8,10 +8,12 @@ planner.decide가 tick마다 부른다. 세계 상태는 바꾸지 않고 결정
   → 교대 구역에 이동 로봇이 없을 때 `~/recover_run`(initiator AGENT) 1회.
 - 자동 복구가 거부·실패(같은 잠금이 남음) → 스위치와 상관없이 사용자.
 
-이동 로봇 작업 실패(§8.2) — 붙이기 전 실패만 자동 재시도 1회:
-- 붙이지 않았고(`loads`에 없음) 이유가 주행 실패(NODE_UNREACHABLE)·동작 실패(ACTION_FAILED)이고
-  로봇이 정상(연결·위치 앎·비상 정지 없음·FATAL 없음)이고 이 작업의 첫 실패이고 상한 미만 → 재시도.
-- 그 밖(든 뒤 실패, 거부, 수락 시간 초과, 끊김, 두 번째 실패, 스위치 꺼짐, 운전 중 아님) → 사용자.
+이동 로봇 작업 실패(§8.2) — 작업당 자동 재시도 최대 3회(2026-12-11 E 결정, 전에는 붙이기 전 1회):
+- 이유가 주행 실패(NODE_UNREACHABLE)·동작 실패(ACTION_FAILED)이고 로봇이 정상(연결·위치 앎·비상 정지
+  없음·FATAL 없음)이고 재시도 3회 전이고 상한 미만 → 재시도. 파레트를 든 뒤 실패(`attached`)도 재시도하되
+  같은 로봇에게 도착 자리 `drop`만 다시 보낸다(tasks.retry·vda.build_order). 내려놓기 실패처럼 연결부가
+  「파레트 밑」(FATAL)을 내면 로봇이 정상이 아니므로 사용자.
+- 그 밖(거부, 수락 시간 초과, 끊김, 재시도 다 씀, 스위치 꺼짐, 운전 중 아님) → 사용자.
 분류 팔·이동 로봇의 자동 시도는 실행 전체 상한(`recovery.run_auto_recovery_limit`)을 함께 쓴다.
 """
 
@@ -20,14 +22,13 @@ from __future__ import annotations
 from central_agent.model import AgentMode, Holder, Task, TaskState as T, World
 
 AUTO_RETRY_REASONS = ('NODE_UNREACHABLE', 'ACTION_FAILED')
-MAX_ATTEMPTS = 2                 # 첫 시도 + 자동 재시도 1회
+MAX_ATTEMPTS = 4                 # 첫 시도 + 자동 재시도 3회(2026-12-11 E 결정)
 
 # 결정 value(기록·화면용): 왜 사용자에게 넘겼는지
 USER_SWITCH_OFF = 'SWITCH_OFF'
 USER_LIMIT = 'RUN_LIMIT_REACHED'
-USER_ATTACHED = 'PALLET_ON_ROBOT'
 USER_REASON = 'NOT_AUTO_REASON'
-USER_SECOND = 'SECOND_FAILURE'
+USER_SECOND = 'SECOND_FAILURE'      # 재시도를 다 씀(이름은 화면·기록 호환으로 그대로)
 USER_ROBOT = 'ROBOT_NOT_OK'
 USER_MODE = 'NOT_RUNNING'
 
@@ -53,8 +54,6 @@ def task_auto_retry(world: World, task: Task, now_ns: int, stale_ns: int,
         return USER_MODE
     if not world.agent.auto_recovery:
         return USER_SWITCH_OFF
-    if task.attached:
-        return USER_ATTACHED
     if task.fail_reason not in AUTO_RETRY_REASONS:
         return USER_REASON
     if task.attempts >= MAX_ATTEMPTS:

@@ -80,12 +80,16 @@ def build_order(world: World, task: Task, header: OrderHeader, header_id: int, t
 
     if task.kind == TaskKind.MOVE_PALLET:
         load = {'loadId': load_id_of(world, task.pallet_id)}
-        start = _node(world, task.from_slot, 0, [_action(oid, 'pick', at['pick'], load)])
-        end = _node(world, task.to_slot, 2, [_action(oid, 'drop', at['drop'], load)])
-        nodes = [start, end]
-        edges = [{'edgeId': f'{start["nodeId"]}-{end["nodeId"]}', 'sequenceId': 1,
-                  'released': True, 'startNodeId': start['nodeId'], 'endNodeId': end['nodeId'],
-                  'actions': []}]
+        if task.attached:       # 든 채 실패한 뒤 재시도: 파레트는 로봇 위 → 도착 자리 drop만(2026-12-11)
+            nodes = [_node(world, task.to_slot, 0, [_action(oid, 'drop', at['drop'], load)])]
+            edges = []
+        else:
+            start = _node(world, task.from_slot, 0, [_action(oid, 'pick', at['pick'], load)])
+            end = _node(world, task.to_slot, 2, [_action(oid, 'drop', at['drop'], load)])
+            nodes = [start, end]
+            edges = [{'edgeId': f'{start["nodeId"]}-{end["nodeId"]}', 'sequenceId': 1,
+                      'released': True, 'startNodeId': start['nodeId'], 'endNodeId': end['nodeId'],
+                      'actions': []}]
     elif task.kind == TaskKind.CHARGE:
         nodes = [_node(world, task.to_slot, 0, [_action(oid, 'charge', at['charge'])])]
         edges = []

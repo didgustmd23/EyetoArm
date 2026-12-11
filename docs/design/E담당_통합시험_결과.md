@@ -1,12 +1,14 @@
 # E 담당 통합 실행 기록·결함 목록
 
-문서 버전 0.5 · E 작성 · 2026-12-11 · **E가 이 PC 한 대에서 `integration_stack.launch.py`로 1회 돌린 결과입니다(팀 전원 통합 자리가 아님).** 칸이 비어 있으면 「안 돌림」이지 「통과」가 아닙니다.
+문서 버전 0.7 · E 작성 · 2026-12-11 · **E가 이 PC 한 대에서 `integration_stack.launch.py`로 1회 돌린 결과입니다(팀 전원 통합 자리가 아님).** 칸이 비어 있으면 「안 돌림」이지 「통과」가 아닙니다.
 
 | 버전 | 날짜 | 내용 |
 |---|---|---|
 | 0.1 | 2026-12-10 | 12/10 통합용 빈 양식. 실행 순서는 [E 통합 실행 명령](E담당_통합_실행_명령.md)을 따름 |
 | 0.2 | 2026-12-10 | E가 이 PC에서 통합 실행 파일 1회 실행 결과 기입(교체까지 진짜, 운반은 `NODE_UNREACHABLE`로 실패). 결함 EF-01~EF-04 |
 | 0.3 | 2026-12-10 | §2.1 걸림돌 확인 결과, §3 12/11로 넘길 것 기입. EF-01 상태를 요청 작성(EA-13·EB-03)으로 |
+| 0.7 | 2026-12-11 | §6 반복 시험 2회차: 교체 운반 `T1`·`T2` 모두 성공, 빈 파레트 채우기 `T3`가 든 채 EF-07로 실패(두 번째). §5에 E 재시도 규칙 바꿈 기록 |
+| 0.6 | 2026-12-11 | §5 반복 시험 1회차(A 시뮬 시계 수정 #421 반영 main): `T1` 운반 처음 성공, `T2` 파레트 든 채 주행 실패, `RETRY` → `BAD_STATE`. EF-06 수정됨, EF-07·EF-08 추가 |
 | 0.5 | 2026-12-11 | 결정 기입: 반복 시험은 시나리오당 3회, 시험용 상자 상한 3(EF-02·EF-03 닫음, §3) |
 | 0.4 | 2026-12-11 | §4 12/11 재실행(B BA-10 패치 로컬 적용): 주행·도킹 통과, `pick` 들기 판 올림 시간 초과로 실패. EF-01 원인 갱신, EF-05·EF-06 추가 |
 
@@ -78,7 +80,9 @@
 | EF-03 | 12/10 | 상자 상한 10이면 첫 교체까지 실제 시간으로 매우 오래 걸려(rtf 낮고 분류 약 30~60 s에 1개) 통합 확인이 느림. 시험은 상한을 낮춰야 함 | `SET_MAX_COUNT` 시험 값 | 작음 | E·A 합의(시연 상한) | **결정(12/11): 시험용 상한 3**(`SET_MAX_COUNT BOLT_A 3`·`BOLT_B 3`, 12/11 재실행과 같음) | `status` 기록 |
 | EF-04 | 12/10 | 통합 실행에 필요한 설치가 한곳에 안 적혀 있어 처음엔 멈춤: `.venv-a`(A 인식), apt `ros-jazzy-ros-gz`·`navigation2`·`nav2-bringup`·`gz-ros2-control`·`ros2-controllers`·`moveit`·`ur-description`·`robotiq-description` | 새 WSL에서 통합 실행 파일 | 작음 | A(README 통합 실행) | 열림 | 실행 로그 |
 | EF-05 | 12/11 11:43 | 새 실행에서 E가 뜬 직후 `agent_cmd status`가 **12/10 실행 상태**(`RUN-20261210-160825`, `T1 BLOCKED`)를 보임. 브로커에 남은(retained) 옛 `status`가 새 E의 첫 발행 전까지 그대로 읽힘. 화면(D)도 시작 직후 옛 실행을 보일 수 있음 | 앞 실행을 끝낸 뒤 통합 실행 파일을 다시 띄우고 곧바로 `agent_cmd status` | 작음 | E | 수정(`b678f66`): E가 끝날 때 retained 상태를 지움(정상 종료는 직접, 비정상 종료는 MQTT will). 화면(D)은 빈 메시지를 「새 상태 수신 대기」로 이미 처리, `agent_cmd status`는 「상태를 못 받음」으로 나옴. `test_status_retained_clear.py`, E 시험 350개 통과. 실제 브로커(mosquitto)에서 E만 띄워 확인: 실행 중엔 retained 있음, Ctrl-C 뒤·`kill -9` 뒤(약 50 s) 모두 없음 | 이 실행의 `agent_cmd status` 출력 |
-| EF-06 | 12/11 12:00 | `T1` `pick`이 도킹 뒤 「들기 판 올림 시간 초과(5.0 s, 0.041 m), 붙은 채」로 `ACTION_FAILED`, 이어서 `UNDER_PALLET`(FATAL, 사람 확인 뒤 `clear_under_pallet`). 들기 판은 0.05 m 중 0.041 m까지 올라가던 중. 들기 기다림이 벽시계(`lift_sequence.py` `time.monotonic`, `lift_timeout_s` 5.0)라 rtf 0.16에서는 시뮬로 약 0.8 s만 기다림. BA-10 패치는 Nav2 기다림만 고치고 들기 순서(붙음·올림·내림·떼기)는 안 고침 | §4와 같이(BA-10 패치 적용 상태) | 막힘 | A(연결부 들기 순서, BA-10과 같은 종류) | 열림(요청 보냄: [EA-13 E 보탬](E담당_협업_요청_초안.md), A가 「들기 노드도 시뮬 시간으로」 고치는 중) | 사건 기록 `T1` task·recovery, `vda5050/v3/eyetoarm/amr_1/state` `errors` |
+| EF-06 | 12/11 12:00 | `T1` `pick`이 도킹 뒤 「들기 판 올림 시간 초과(5.0 s, 0.041 m), 붙은 채」로 `ACTION_FAILED`, 이어서 `UNDER_PALLET`(FATAL, 사람 확인 뒤 `clear_under_pallet`). 들기 판은 0.05 m 중 0.041 m까지 올라가던 중. 들기 기다림이 벽시계(`lift_sequence.py` `time.monotonic`, `lift_timeout_s` 5.0)라 rtf 0.16에서는 시뮬로 약 0.8 s만 기다림. BA-10 패치는 Nav2 기다림만 고치고 들기 순서(붙음·올림·내림·떼기)는 안 고침 | §4와 같이(BA-10 패치 적용 상태) | 막힘 | A(연결부 들기 순서, BA-10과 같은 종류) | **수정(A `b30e24d`, PR #421, 2026-12-11)**: 연결부·들기 노드가 시뮬 시계로 기다림. §5 1회차에서 `T1`·`T2` `pick` 모두 통과. Gazebo 붙이기 서비스(`gz_timeout_s`)는 벽시계 그대로라 시험은 로컬 30 s로 돌림 | 사건 기록 `T1` task·recovery, `vda5050/v3/eyetoarm/amr_1/state` `errors` |
+| EF-07 | 12/11 16:43 | `T2`(P2 `CELL_2`→`SHIP_1`)가 P2를 든 채 `AISLE_B_L`→`TP_SHIP_1` navigate에서 `NODE_UNREACHABLE`(「Nav2 상태 6, error_code=0, 정밀 도착 BT」). Nav2 로그: `bt_navigator` 「Timed out while waiting for action server to acknowledge goal request for compute_path_to_pose」 → Aborting. rtf 0.125 | §5 1회차와 같이(상한 3, 두 번째 교체) | 막힘(파레트를 든 채 멈춤) | B(정밀 도착 BT `b_nav_to_pose_precise.xml`의 서버 응답 기다림, 벽시계로 보임: E 추정) | 열림, B에 요청 보냄([EB-04](E담당_협업_요청_초안.md)). **2회차(§6)에서 다시 남**: `T3`(빈 P2 `SHIP_1`→`CELL_1`)가 든 채 `AISLE_R_F`→`TP_CELL_1`에서 같은 Nav2 로그로 실패. 2회 모두 파레트를 든 채 정밀 도착 navigate | `logs/integration_run1_gui.log` `bt_navigator` 줄, VDA `state` `errors` |
+| EF-08 | 12/11 16:3x | `T2` 들고 출발할 때 연결부 로그 「든 외곽 확인: 0.500 x 0.500 m」. B가 12/11 바꾼 든 외곽(0.48 × 0.43, `b_footprint_switcher`)과 다름. 통합 실행에서 B 외곽 전환이 안 쓰이는지 확인 필요 | §5 1회차 | 작음(확인) | B·A(통합 실행 파일에 외곽 전환이 들어가는지) | 닫힘, 결함 아님(E 확인 12/11): 외곽 전환은 통합에서 뜨고(2회차 로그 「외곽 → 0.48 x 0.48 m」), B가 0.43을 12/11 Gazebo에서 다시 0.48로 바꿈(`b_footprint_switcher.py` `PALLET`). 연결부가 여유 0.01 m를 양쪽에 더해 0.500 | `logs/integration_run1_gui.log` `vda_connector` 「든 외곽 확인」 |
 
 ### 2.1 이미 알고 있는 걸림돌(통합에서 확인할 것)
 
@@ -121,3 +125,63 @@
 | 12:00:01 | 157 | `FAILED` → `BLOCKED` | 주행·정밀 도착·도킹은 **통과**(12/10 `NODE_UNREACHABLE` 안 나옴). `pick` 들기 판 올림 시간 초과(EF-06). 자동 복구 끔이라 사용자 대기 |
 
 결론: BA-10(Nav2 기다림 시뮬 시계)로 EF-01의 주행 실패는 넘어감. 다음 막힘은 들기 순서의 벽시계 기다림(EF-06). 한 번 운반 지시 → 도킹까지 실제 약 11분(시뮬 약 110 s).
+
+## 5. 12/11 반복 시험 1회차 (A 시뮬 시계 수정 반영)
+
+| 항목 | 내용 |
+|---|---|
+| 기준 코드 | `main` `99f15cf`(A #421 시뮬 시계 기다림 `b30e24d`, A #423 셀 +x 복도 진입, B #424·#425 든 외곽 전환 포함). B 패치 안 씀 |
+| 로컬 바꿈 | Gazebo 붙이기 서비스 한도 `gz_timeout_s: 30.0`만 넣은 설정 사본(`logs/amr_nodes_warehouse_gz30.yaml`, `amr_params:=`로 줌, 커밋 안 함). B 12/11 확인값 |
+| 실행 | `ros2 launch scripts/integration_stack.launch.py gui:=true amr_params:=logs/amr_nodes_warehouse_gz30.yaml`, `SET_MAX_COUNT BOLT_A 3`·`BOLT_B 3`, `agent_cmd START`, `start_run`. 실행 폴더 `logs/integration_20261211_160352`, run `RUN-20261211-160409`, 전체 로그 `logs/integration_run1_gui.log` |
+| 시뮬 속도 | rtf 0.12~0.13(Gazebo 화면 켬) |
+
+| 시각(실제) | 시뮬 s | 사건 | 비고 |
+|---|---|---|---|
+| 16:08:55 | 39 | `T1` `PENDING` | P1 `BOLT_B` 3/3 `FULL` → `SWAP/P1` |
+| 16:09:25 | 43 | `T1` `DISPATCHED` → `RUNNING` | `HZ_CELL_1` 잠금 받음 |
+| 16:15:54 | 94 | `T2` `PENDING` | P2 `BOLT_A` 3/3 `FULL` → `SWAP/P2`(로봇 한 대라 `T1` 뒤로) |
+| 16:29:08 | 194 | **`T1` `SUCCEEDED`** | P1 `CELL_1` → `SHIP_2`, `pick`·`drop` 모두 `FINISHED`. **통합 실행에서 한 번 운반 처음 성공**(지시 → 완료 시뮬 151 s, 실제 약 20분) |
+| 16:29:32 | 197 | `T2` `DISPATCHED` → `RUNNING` | `HZ_CELL_2` 잠금 받음 |
+| 16:43:33 | 301 | `T2` `FAILED`(`NODE_UNREACHABLE`) → `BLOCKED`, `T3` `PENDING` | `pick` `FINISHED` 뒤 P2를 든 채 `AISLE_B_L`→`TP_SHIP_1` 주행 실패(EF-07). 자동 복구 끔이라 `to_user`. `T3`은 빈 P1 `SHIP_2`→`CELL_1` |
+| 16:48:47 | 340 | 사용자 `RETRY T2` → **거절 `BAD_STATE`** | 파레트를 든 채 실패한 작업은 `RETRY` 안 함(설계대로, 단독 S3과 같음) |
+| 16:5x | | 실행 끝냄 | 로봇이 P2를 든 채라 이어 갈 수 없음(사람 정리 = 재시작) |
+
+| 수치 | 값 |
+|---|---|
+| 운반 시도 / 성공 / 실패 | 2 / 1 / 1(`T2` EF-07) |
+| 지시 → 완료 | `T1` 시뮬 151 s(실제 약 19분 40초, rtf 약 0.13) |
+| 복구 | `RETRY` 1회 → `BAD_STATE`(설계대로). 자동 복구는 끔 |
+| 도중 `STOP` | 안 돌림 |
+
+결론: EF-06(들기 시간 초과)은 A 수정으로 풀렸고 한 번 운반이 처음 끝까지 됨. 두 번째 운반은 파레트를 든 채 Nav2 경로 계산 접수 기다림 시간 초과로 막힘(EF-07, B 확인 필요). E는 실패를 `BLOCKED`로 두고 `RETRY`를 설계대로 거절함.
+
+**이 결과로 바꾼 것(2026-12-11, E 결정, A에 알림):** 파레트를 든 채 실패한 작업도 재시도하도록 E 규칙을 바꿈. 작업당 자동 재시도 3회(스위치 켰을 때), 든 작업은 그 로봇에 도착 자리 `drop`만 다시 보냄, 사용자 `RETRY`도 받음([E 상세설계](E담당_중앙에이전트_상세설계.md) §8.2·§8.3 0.5). 단위 시험 351개 통과. 실제 A 연결부가 `drop`만 담은 order를 받는지는 다음 통합 실행에서 확인.
+
+## 6. 12/11 반복 시험 2회차
+
+| 항목 | 내용 |
+|---|---|
+| 기준 코드·설정 | §5와 같음(`main` `99f15cf`, `gz_timeout_s: 30.0` 로컬 사본, 상한 3). E는 재시도 규칙을 바꾸기 **전** 판으로 실행(§5 끝의 규칙 바꿈은 이 실행 뒤에 빌드) |
+| 실행 | 실행 폴더 `logs/integration_20261211_165135`, run `RUN-20261211-165151`, 전체 로그 `logs/integration_run2_gui.log`, Gazebo 화면 켬 |
+| 시뮬 속도 | rtf 0.12~0.13 |
+
+| 시각(실제) | 시뮬 s | 사건 | 비고 |
+|---|---|---|---|
+| 16:56:37 | 38 | `T1` `PENDING` | P1 `BOLT_B` 3/3 `FULL` → `SWAP/P1` |
+| 16:57:07 | 42 | `T1` `DISPATCHED` → `RUNNING` | |
+| 17:03:46 | 93 | `T2` `PENDING` | P2 `BOLT_A` 3/3 `FULL` → `SWAP/P2` |
+| 17:16:33 | 188 | **`T1` `SUCCEEDED`** | P1 `CELL_1` → `SHIP_2`(지시 → 완료 시뮬 146 s, 실제 약 19분 30초) |
+| 17:17:05 | 192 | `T2` `DISPATCHED` → `RUNNING` | |
+| 17:36:01 | 332 | **`T2` `SUCCEEDED`** | P2 `CELL_2` → `SHIP_1`(시뮬 140 s, 실제 약 19분). 1회차에서 EF-07로 막힌 운반이 이번엔 끝까지 감 |
+| 17:36:10 | 333 | `T3` `PENDING` → `RUNNING`(335 s) | `FILL/CELL_1`: 빈 P2 `SHIP_1` → `CELL_1` |
+| 17:37:24 | 342 | `T4` `PENDING` | `FILL/CELL_2`: 빈 P1 `SHIP_2` → `CELL_2`(로봇 한 대라 대기) |
+| 17:41:20 | 371 | `T3` `FAILED`(`NODE_UNREACHABLE`) → `BLOCKED` | `pick` `FINISHED` 뒤 빈 P2를 든 채 `AISLE_R_F`→`TP_CELL_1` 정밀 도착 navigate 실패, Nav2 「compute_path_to_pose 접수 기다림 시간 초과」(EF-07 두 번째). 바꾸기 전 E라 `RETRY`는 안 보냄(`BAD_STATE`일 것) |
+| 17:4x | | 실행 끝냄 | |
+
+| 수치 | 값 |
+|---|---|
+| 운반 시도 / 성공 / 실패 | 3 / 2 / 1(`T3` EF-07) |
+| 지시 → 완료 | `T1` 시뮬 146 s, `T2` 시뮬 140 s(실제 약 19~20분씩, rtf 약 0.12) |
+| 교체 한 바퀴(빼기·출하·채우기) | 빼기·출하 2건 성공, 채우기 첫 건에서 막혀 분류 재개까지는 못 감 |
+
+**1·2회차 합계:** 운반 5번 시도, 3번 성공(`T1`×2, `T2`×1), 2번 실패. 실패 2번 모두 EF-07(파레트를 든 채 정밀 도착 navigate에서 Nav2 경로 계산 접수 기다림 시간 초과, B 확인 필요). 3회 중 2회 실행 끝냄, 3회차는 바꾼 E 재시도 규칙(든 채 실패도 그 로봇에 `drop`만 재시도)과 자동 복구 스위치를 켜고 돌릴 예정.
