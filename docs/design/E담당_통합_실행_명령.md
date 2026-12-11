@@ -34,6 +34,7 @@ ros2 run central_agent agent_node --ros-args \
 | 토픽 | `vda5050/v3/eyetoarm/<serial>/…`, 화면 `eyetoarm/agent/{command,command_reply,status}` | `agent.yaml` 기준 |
 | 이동 로봇 이름 | `amr_1` (`agent.yaml` `amr.serials`) | A 연결부의 `serialNumber`와 같아야 함. **확인 필요(A)** |
 | `ROS_DOMAIN_ID`·`GZ_PARTITION` | C 스택을 띄운 터미널과 같은 값 | 값은 아직 정해지지 않음. **확인 필요(전원)** |
+| 주문 길 토픽(A 요청 E-22, 2026-12-11) | `eyetoarm/amr/amr_1/order_route`, 이동 로봇 연결부 → 화면(E는 읽지 않음), QoS 0, retained, 끄기는 연결부 설정 `order_route_enabled` | A 구현 중, main 반영 전. 형식 판 0.1(A 제안, C와 정함) |
 | 한 PC에서 한 벌만 | 가짜 이동 로봇·가짜 분류 팔(`fake_amr`, `fake_bin_counts`, `standalone.launch.py`)을 같이 띄우지 않음 | 진짜와 같은 이름을 씀(하네스 README) |
 
 ## 3. 띄우는 순서 (E 제안)
