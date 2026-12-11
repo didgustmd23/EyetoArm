@@ -139,9 +139,13 @@ class RouteGraph:
             return None
         return order_node_id
 
-    def nearest_turn_node(self, x: float, y: float) -> str | None:
-        """회전 지점·통로 node 가운데 가장 가까운 것."""
-        best = min(((math.hypot(n.x - x, n.y - y), n.node_id) for n in self.nodes.values() if n.kind in TURN_KINDS),
+    def nearest_aisle_node(self, x: float, y: float) -> str | None:
+        """위치를 모를 때 들어갈 node: 통로 node(AISLE_*) 가운데 곧은 거리로 가장 가까운 것. 없으면 None.
+
+        회전 지점(TP_*)은 후보에서 뺀다(A 결정 2026-12-11). 회전 지점은 직선 줄 입구라, 어디서 오는지 모르는 navigate가
+        줄 쪽(벨트·자리 옆)으로 들어가 닿게 하지 않는다. 로봇이 회전 지점 바로 옆이어도 통로 node까지 갔다가 돌아온다.
+        """
+        best = min(((math.hypot(n.x - x, n.y - y), n.node_id) for n in self.nodes.values() if n.kind == AISLE),
                    default=None)
         return best[1] if best else None
 

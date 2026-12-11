@@ -57,7 +57,9 @@ from std_srvs.srv import Empty, Trigger
 from eyetoarm_amr import vda_messages as vm
 from eyetoarm_amr.connector_core import ConnectorCore, Sources, TopicConfig
 from eyetoarm_amr.docking import DockConfig, DockedSlot, DockPorts, UnderPallet, charger_before_drive, with_docking
-from eyetoarm_amr.graph_drive import DRIVE_MODES, GraphDriveConfig, GraphDriver, MotionPorts, PoseSettler, SettleConfig
+from eyetoarm_amr.graph_drive import (DRIVE_MODES, HEADING_RETRY_MAX, HEADING_TOLERANCE_RAD,
+                                      LANE_EXIT_LATERAL_TOLERANCE_M, GraphDriveConfig, GraphDriver, MotionPorts,
+                                      PoseSettler, SettleConfig)
 from eyetoarm_amr.nav2_motion import Nav2Motion
 from eyetoarm_amr.nav2_dock_client import Nav2DockClient
 from eyetoarm_amr.order_runner import NavTarget, NoZoneLock, OrderRunner, Outcome, Ports
@@ -130,6 +132,11 @@ class VdaConnectorNode(Node):
             'settle_linear_tolerance_mps': 0.01,    # 가안: 멈춤으로 보는 odom 선속도
             'settle_angular_tolerance_radps': 0.02,  # 가안: 멈춤으로 보는 odom 각속도
             'settle_hold_s': 0.5,             # 가안: 멈춤 조건이 이어져야 하는 시간(메시지 stamp 기준)
+            # BA-11: spin 뒤 직진 전에 다시 잰 줄 방향과의 차 한도·다시 도는 횟수(넘으면 직진하지 않고 그 edge 실패)
+            'heading_tolerance_rad': HEADING_TOLERANCE_RAD,   # B 제안 2°
+            'heading_retry_max': HEADING_RETRY_MAX,           # 가안: 첫 spin 뒤 다시 돌기 횟수
+            # #715: 위치 모를 때 줄 위에서 곧게 빠져나오는 옆 거리 한도(방향 한도는 heading_tolerance_rad)
+            'lane_exit_lateral_tolerance_m': LANE_EXIT_LATERAL_TOLERANCE_M,   # 든 파레트 ↔ 벨트 틈 0.05 m
             # #710: 시뮬 시계(/clock)가 이 벽시계 초 동안 전혀 안 흐르면 기다림을 「시계 멈춤」으로 끝냄(use_sim_time일 때만)
             'clock_stall_timeout_s': CLOCK_STALL_S,
         }
@@ -257,7 +264,9 @@ class VdaConnectorNode(Node):
                                   settings.turn_allowed_nodes)
         config = GraphDriveConfig(float(g('straight_speed_mps')), float(g('straight_time_factor')),
                                   float(g('spin_time_allowance_s')), float(g('cell_lane_tolerance_m')),
-                                  float(g('departure_tolerance_rad')), float(g('settle_timeout_s')))
+                                  float(g('departure_tolerance_rad')), float(g('settle_timeout_s')),
+                                  float(g('heading_tolerance_rad')), int(g('heading_retry_max')),
+                                  float(g('lane_exit_lateral_tolerance_m')))
         cancelled = lambda: self._core.runner.cancel_requested  # noqa: E731
         self._motion = Nav2Motion(self, g('backup_action'), g('drive_on_heading_action'), g('spin_action'),
                                   self._nav_wait, cancelled=cancelled, callback_group=group, clock=self._wait_clock)
@@ -271,11 +280,13 @@ class VdaConnectorNode(Node):
         self.create_subscription(Odometry, g('odom_topic'), self._on_odom, 10, callback_group=group)
 
         # 3) 주행 함수
-        # 마지막 navigate는 order nodeId로 불러 정밀 도착 BT를 고르게 하고(#608), 그 밖은 'graph'(정밀 대상 아님)
+        # 마지막 navigate는 order nodeId로 불러 정밀 도착 BT를 고르게 하고(#608), 그 밖은 'graph'(정밀 대상 아님).
+        # 그래프 주행이 도킹 자리에서 떠나면 도킹 자리 기억을 지운다(BA-12)
         ports = MotionPorts(navigate=lambda target, node_id: self._navigate(node_id or 'graph', target),
                             backup=self._motion.backup, drive_on_heading=self._motion.drive_on_heading,
                             spin=self._motion.spin, pose=self._get_pose, settled_pose=self._settler.wait,
-                            docked_slot=lambda: docked_slot.node_id, cancelled=cancelled)
+                            docked_slot=lambda: docked_slot.node_id, leave_docked=docked_slot.clear,
+                            cancelled=cancelled)
         driver = GraphDriver(graph, ports, config, self._map_id, log=lambda text: self.get_logger().info(text))
         self._graph_driver = driver
         self.get_logger().info(f'길 그래프 주행: node {len(graph.nodes)}개, 직선 줄 {graph.lanes}, 회전 허용 {sorted(graph.turn_allowed)}')

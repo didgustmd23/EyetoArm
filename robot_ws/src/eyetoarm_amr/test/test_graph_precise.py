@@ -143,7 +143,7 @@ def test_graph_drive_failure_then_arrival_elsewhere_releases_the_zone():
     assert err['errorType'] == 'NODE_UNREACHABLE' and 'TP_CELL_2' in err['errorDescription']
     assert set(w.client.held()) == {'HZ_CELL_2'}
 
-    motion.docked = ''                            # 실제 연결부는 자리를 떠날 때 도킹 자리 기억을 지움
+    assert motion.docked == ''                    # 그래프 주행이 자리를 떠날 때 도킹 자리 기억을 지움(BA-12)
     assert runner.receive(table_order('o2', 'CHARGER_1')) and runner.run() == 'SUCCEEDED'
     assert w.client.held() == {}
     assert srv_steps(w) == ['ACQUIRE HZ_CELL_2', 'RELEASE HZ_CELL_2']
@@ -168,7 +168,7 @@ def test_graph_drive_exception_then_arrival_elsewhere_releases_the_zone():
     assert set(w.client.held()) == {'HZ_CELL_2'}
 
     ports.drive_on_heading = real_drive
-    motion.docked = ''
+    assert motion.docked == ''                    # 첫 단계 직전에 지웠고, 실패해도 다시 채우지 않음(BA-12)
     motion.pose_value = (-6.8, 5.2, 0.0)          # 실패 뒤 위치 모름: 가까운 통로 node부터
     assert runner.receive(table_order('o2', 'CHARGER_1')) and runner.run() == 'SUCCEEDED'
     assert w.client.held() == {}
@@ -189,7 +189,7 @@ def test_release_exception_after_graph_arrival_keeps_lease_and_retries_next_arri
     assert runner.receive(table_order('o2', 'CHARGER_1')) and runner.run() == 'SUCCEEDED'
     assert set(w.client.held()) == {'HZ_CELL_2'}
 
-    motion.docked = ''
+    assert motion.docked == ''                    # CELL_2 자리에서 떠날 때 지움(BA-12)
     motion.pose_value = (-6.8, 5.2, 0.0)
     assert runner.receive(table_order('o3', 'SHIP_1')) and runner.run() == 'SUCCEEDED'
     assert w.client.held() == {}

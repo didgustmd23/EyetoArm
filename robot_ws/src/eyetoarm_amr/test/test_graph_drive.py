@@ -1,6 +1,7 @@
 """길 그래프 주행 순수 시험(#582, A 상세설계 §6.2 「길 그래프 따라 달리기」): 그래프 만들기, 길 펼치기 4 시나리오의 동작
 순서·거리·회전 각, 위치 모름·셀 줄 안 거부, 중간 실패·취소에서 멈춤, lastNodeId 중간 node 미보고.
 #612: spin 각은 멈춘 뒤 새로 받은 위치로 세고(늦은 AMCL 값 안 씀), 기다림 상한을 넘기면 돌지 않고 실패(PoseSettler 포함).
+BA-11: spin 뒤 직진 전에 다시 재서 줄 방향과의 차가 한도를 넘으면 다시 돌고, 그래도 넘거나 못 재면 직진하지 않고 실패.
 
 그래프는 실제 D `config/logistics/layout.yaml` v0와 패키지 설정 `config/vda_connector.yaml` `route_graph.aisle_edges`로 만든다.
 Nav2 동작은 가짜(부른 차례 기록).
@@ -41,19 +42,24 @@ class FakeMotion:
 
     성공한 동작은 자세를 바꾼다(navigate = 목표 자세 + nav_yaw_error, spin = 방향 + 상대 각, backup·drive = 방향 따라
     뒤·앞으로 이동). moves에는 동작마다 (종류, 부르기 전 자세, 부른 뒤 자세)를 남긴다.
+    leave_docked는 연결부처럼 도킹 자리 기억(docked)을 지우고, 그때까지 부른 동작 수를 left_docked_at에 남긴다(BA-12).
     """
 
     def __init__(self, pose=(0.0, 0.0, 0.0), fail=(), docked='', cancel_at=None, nav_yaw_error=0.0,
-                 amcl_lag=0.0, settle_fail=''):
+                 amcl_lag=0.0, settle_fail='', spin_error=(), settle_fail_from=None):
         """pose: AMCL (x, y, yaw). docked: 도킹한 자리. nav_yaw_error: navigate 도착 방향 오차(rad).
 
         amcl_lag: pose()가 돌려주는 「멈추기 전」 AMCL 방향이 실제보다 늦은 양(rad, #612). settled_pose는 실제 자세.
         settle_fail: 비어 있지 않으면 settled_pose가 (None, 이 설명)을 돌려줌(기다림 상한 초과).
+        spin_error: spin마다 도는 방향으로 더 도는 각(rad, 차례대로, 모자라면 0). 넘침을 흉내 낸다(BA-11).
+        settle_fail_from: 이 차례(0부터)의 settled_pose부터 위치 추정 못 받음(None이면 늘 받음).
         """
         self.calls = []
         self.amcl_lag = amcl_lag
         self.settle_fail = settle_fail
         self.settle_timeouts = []
+        self.spin_error = list(spin_error)
+        self.settle_fail_from = settle_fail_from
         self.moves = []
         self.pose_value = pose
         self.fail = set(fail)
@@ -62,6 +68,7 @@ class FakeMotion:
         self.nav_yaw_error = nav_yaw_error
         self.is_cancelled = False
         self.nav_nodes = []
+        self.left_docked_at = []               # leave_docked를 부를 때마다 그때까지 부른 동작 수(BA-12)
 
     def _record(self, call, after):
         """기록하고 결과를 정한다. after: 성공하면 될 자세."""
@@ -99,9 +106,19 @@ class FakeMotion:
             navigate=lambda t, node_id: self._nav(t, node_id),
             backup=lambda d, v, s: self._record(('backup', round(d, 3), v, round(s, 1)), self._line(d, -1)),
             drive_on_heading=lambda d, v, s: self._record(('drive', round(d, 3), v, round(s, 1)), self._line(d, 1)),
-            spin=lambda yaw, s: self._record(('spin', round(yaw, 4), s), self._turn(yaw)),
+            spin=lambda yaw, s: self._record(('spin', round(yaw, 4), s),
+                                             self._turn(yaw + math.copysign(self._next_spin_error(), yaw))),
             pose=self._stale_pose, settled_pose=self._settled, docked_slot=lambda: self.docked,
-            cancelled=lambda: self.is_cancelled)
+            leave_docked=self._leave_docked, cancelled=lambda: self.is_cancelled)
+
+    def _leave_docked(self):
+        """연결부 DockedSlot.clear 흉내: 도킹 자리 기억을 지우고 그때까지 부른 동작 수를 남긴다."""
+        self.left_docked_at.append(len(self.calls))
+        self.docked = ''
+
+    def _next_spin_error(self):
+        """이번 spin이 도는 방향으로 더 도는 각(spin_error에서 차례대로 꺼냄, 다 쓰면 0)."""
+        return self.spin_error.pop(0) if self.spin_error else 0.0
 
     def _stale_pose(self):
         """멈추기 전 AMCL: 방향이 amcl_lag만큼 늦다(자세 모르면 None)."""
@@ -115,12 +132,14 @@ class FakeMotion:
         self.settle_timeouts.append(timeout_s)
         if self.settle_fail:
             return None, self.settle_fail
+        if self.settle_fail_from is not None and len(self.settle_timeouts) > self.settle_fail_from:
+            return None, '10.0 s 안에 멈춘 뒤 AMCL 위치가 안 옴'
         return self.pose_value, ''
 
 
-def driver(motion, at=None):
-    """가짜 동작을 쓰는 GraphDriver. at: 지난 도착 node."""
-    d = GraphDriver(graph(), motion.ports(), GraphDriveConfig())
+def driver(motion, at=None, config=None):
+    """가짜 동작을 쓰는 GraphDriver. at: 지난 도착 node. config: 없으면 기본 설정."""
+    d = GraphDriver(graph(), motion.ports(), config or GraphDriveConfig())
     d._set_at(at)
     return d
 
@@ -249,13 +268,14 @@ def test_unknown_position_goes_to_nearest_turn_node_first():
     assert motion.calls[1:] == [('nav', -7.425, 1.65, round(-HALF_PI, 4)), ('drive', 0.2, 0.10, 4.0)]
 
 
-@pytest.mark.parametrize('pose', [(0.16, -1.15, HALF_PI), (0.25, -3.0, HALF_PI), (0.10, 2.0, -HALF_PI),
-                                  (-7.425, 1.45, -HALF_PI), (-7.40, 0.0, -HALF_PI)])
+@pytest.mark.parametrize('pose', [(0.16, -1.15, -HALF_PI), (0.25, -3.0, HALF_PI), (0.10, 2.0, -HALF_PI),
+                                  (-7.425, 1.45, HALF_PI), (-7.40, 0.0, 0.0)])
 def test_unknown_position_on_lane_is_refused(pose):
-    """위치 모름이고 AMCL이 직선 줄 위(셀 줄의 접근점·가운데, 출하 줄의 접근점·자리 사이)면 움직이지 않고 실패."""
+    """위치 모름이고 AMCL이 직선 줄 위인데 곧게 빠져나오기 조건(옆 거리·방향)이 안 맞으면 움직이지 않고 실패(#715)."""
     motion = FakeMotion(pose=pose)
     out = driver(motion).navigate('SHIP_1', NODES['SHIP_1'])
-    assert not out.ok and '직선 줄 위' in out.detail and motion.calls == []
+    assert not out.ok and '직선 줄 위' in out.detail and '곧게 빠져나오기 안 함' in out.detail
+    assert motion.calls == []
 
 
 def test_unknown_position_without_amcl_is_refused():
@@ -320,11 +340,12 @@ def test_cancel_stops_between_steps():
 
 
 def test_success_remembers_destination_for_next_order():
-    """성공하면 도착 node를 기억해 다음 주행의 출발로 쓴다(PRE_SHIP_1 → PRE_SHIP_2는 줄 안 전진 1.15 m, 회전 없음)."""
+    """성공하면 도착 node를 기억해 다음 주행의 출발로 쓴다(PRE_SHIP_1 → PRE_SHIP_2는 줄 안 전진 1.15 m, 회전 없음).
+    도킹 자리 기억은 주행이 지웠으므로 다음 주행은 CELL_1이 아니라 도착 node에서 출발한다(BA-12)."""
     motion = FakeMotion(docked='CELL_1', pose=(0.16, -0.50, HALF_PI))
     d = driver(motion)
     assert d.navigate('SHIP_1', NODES['SHIP_1']).ok and d.at == 'PRE_SHIP_1'
-    motion.docked = ''
+    assert motion.docked == '' and motion.left_docked_at == [0]     # 첫 단계(후진) 직전에 도킹 자리 기억을 지움
     motion.pose_value = (-7.425, 1.45, -HALF_PI)
     motion.calls.clear()
     assert d.navigate('SHIP_2', NODES['SHIP_2']).ok
@@ -355,7 +376,9 @@ def test_order_runner_reports_only_order_nodes_and_drives_whole_route():
     ports = motion.ports()
     ports.navigate = lambda t, _node_id: (motion.calls.append(('nav',)), record(None))[1]
     ports.backup = lambda *a: (motion.calls.append(('backup',)), record(None))[1]
-    ports.spin = lambda *a: (motion.calls.append(('spin',)), record(None))[1]
+    # spin은 자세도 돌린다(돈 뒤 방향 검사가 줄 방향을 보게, BA-11)
+    ports.spin = lambda yaw, _s: (motion.calls.append(('spin',)), setattr(motion, 'pose_value', motion._turn(yaw)),
+                                  record(None))[2]
     ports.drive_on_heading = lambda *a: (motion.calls.append(('drive',)), record(None))[1]
     d._ports = ports
 
@@ -424,6 +447,268 @@ def test_failed_undock_keeps_docked_slot():
 
     assert run('lift/p/pick', 'pick', {'loadId': P}).ok
     assert not run('lift/p/drop', 'drop', {'loadId': P}).ok and slot.node_id == 'CELL_1'
+
+
+# ---------------------------------------------------------------- 도킹 자리에서 떠남·이미 그 자리(BA-12)
+
+def test_leaving_docked_slot_clears_it_just_before_first_step():
+    """도킹 자리(CELL_1)에서 출발하면 첫 단계(후진 4.80 m)를 부르기 직전에 도킹 자리 기억을 한 번만 지운다."""
+    motion = FakeMotion(docked='CELL_1', pose=(0.16, -0.50, HALF_PI))
+    out = driver(motion).navigate('SHIP_1', NODES['SHIP_1'])
+
+    assert out.ok, out.detail
+    assert motion.left_docked_at == [0] and motion.docked == ''
+    assert motion.calls[0] == ('backup', 4.8, 0.10, 96.0)
+
+
+def test_first_step_failure_keeps_docked_slot_cleared_and_next_starts_from_amcl():
+    """첫 단계(후진)가 실패해도 도킹 자리 기억은 지운 채로 두고, 다음 주행은 CELL_1에서 후진하지 않고 위치 추정
+    (가까운 통로 node)에서 출발한다(BA-12: 실패 뒤 엉뚱한 곳에서 3.25 m 후진하던 것)."""
+    motion = FakeMotion(docked='CELL_1', fail={0}, pose=(0.16, -0.50, HALF_PI))
+    d = driver(motion)
+    assert not d.navigate('SHIP_1', NODES['SHIP_1']).ok
+    assert motion.docked == '' and d.at is None
+
+    # 사람이 로봇을 통로로 옮긴 뒤 다시 보냄: AISLE_M_B (−6.865, 1.65) 가까이
+    motion.fail.clear()
+    motion.pose_value = (-6.5, 1.0, 0.3)
+    motion.calls.clear()
+    out = d.navigate('SHIP_1', NODES['SHIP_1'])
+
+    assert out.ok, out.detail
+    assert motion.calls[0] == ('nav', -6.865, 1.65, 0.3)
+    assert 'backup' not in kinds(motion)
+
+
+def test_first_step_failure_on_lane_refuses_next_drive():
+    """첫 단계(후진)가 실패해 로봇이 셀 줄 위에 남으면, 다음 주행은 도킹 자리에서 출발하지 않고 줄 위라 움직이지 않는다
+    (run3처럼 도킹 자리 기억이 남아 눈감고 후진하지 않음). 방향을 5° 틀어 두어 곧게 빠져나오기(#715)도 하지 않는다."""
+    motion = FakeMotion(docked='CELL_1', fail={0}, pose=(0.16, -0.50, HALF_PI + math.radians(5.0)))
+    d = driver(motion)
+    assert not d.navigate('SHIP_1', NODES['SHIP_1']).ok
+
+    out = d.navigate('SHIP_2', NODES['SHIP_2'])
+
+    assert not out.ok and '직선 줄 위' in out.detail
+    assert motion.calls == [('backup', 4.8, 0.10, 96.0)]      # 처음 실패한 후진 하나뿐
+
+
+# ---------------------------------------------------------------- 줄에서 곧게 빠져나오기(#715)
+
+def test_lane_back_out_then_continues_graph_drive():
+    """위치 모름·셀 줄 가운데·줄에 들어가는 방향이면 돌지 않고 회전 지점까지 곧게 후진한 뒤 거기서 길을 이어 간다."""
+    motion = FakeMotion(pose=(0.16, -3.0, HALF_PI))          # TP_CELL_1(y −5.30)에서 2.30 m
+    d = driver(motion)
+
+    out = d.navigate('SHIP_1', NODES['SHIP_1'])
+
+    assert out.ok, out.detail
+    assert motion.calls[0] == ('backup', 2.3, 0.10, 46.0)
+    assert motion.moves[0][2] == pytest.approx((0.16, -5.3, HALF_PI))
+    assert motion.settle_timeouts[0] == 10.0                  # 멈춘 뒤 새 위치 추정을 먼저 받음
+    assert kinds(motion)[1:] == ['nav', 'nav', 'nav', 'drive'] and d.at == 'PRE_SHIP_1'   # 접근점 도착
+
+
+def test_lane_back_out_on_ship_lane():
+    """출하 줄(PRE_SHIP_2)에서도 같은 조건이면 TP_SHIP까지 곧게 후진한다(적용 범위: 모든 직선 줄)."""
+    motion = FakeMotion(pose=(-7.425, 0.3, -HALF_PI))         # TP_SHIP(y 1.65)에서 1.35 m
+
+    out = driver(motion).navigate('PARK', NODES['PARK'])
+
+    assert out.ok, out.detail
+    assert motion.calls[0] == ('backup', 1.35, 0.10, 27.0)
+
+
+@pytest.mark.parametrize('pose, reason', [
+    ((0.22, -3.0, HALF_PI), '옆으로 0.060 m'),
+    ((0.16, -3.0, HALF_PI + math.radians(3.0)), '줄 방향 차 +3.0°'),
+    ((0.16, -3.0, -HALF_PI), '줄 방향 차 +180.0°'),
+])
+def test_lane_back_out_refused_when_condition_fails(pose, reason):
+    """옆 거리·방향 조건이 하나라도 안 맞으면 움직이지 않고, 사유에 안 맞은 조건이 보인다."""
+    motion = FakeMotion(pose=pose)
+
+    out = driver(motion).navigate('SHIP_1', NODES['SHIP_1'])
+
+    assert not out.ok and '직선 줄 위' in out.detail and reason in out.detail
+    assert motion.calls == []
+
+
+def test_lane_back_out_refused_without_fresh_pose():
+    """멈춘 뒤 새 위치 추정을 못 받으면 옛 AMCL 값으로 후진하지 않고 거부한다."""
+    motion = FakeMotion(pose=(0.16, -3.0, HALF_PI), settle_fail='10.0 s 안에 멈추지 않음')
+
+    out = driver(motion).navigate('SHIP_1', NODES['SHIP_1'])
+
+    assert not out.ok and '새 위치 추정을 못 받음' in out.detail and '10.0 s 안에 멈추지 않음' in out.detail
+    assert motion.calls == []
+
+
+def test_lane_back_out_uses_settled_pose_not_stale_pose():
+    """조건은 멈추기 전 AMCL이 아니라 멈춘 뒤 새 위치로 잰다(멈추기 전 방향이 늦어 3° 어긋나 보여도 새 값이 맞으면 후진)."""
+    motion = FakeMotion(pose=(0.16, -3.0, HALF_PI), amcl_lag=math.radians(3.0))
+
+    out = driver(motion).navigate('SHIP_1', NODES['SHIP_1'])
+
+    assert out.ok, out.detail
+    assert motion.calls[0] == ('backup', 2.3, 0.10, 46.0)
+
+
+def test_lane_back_out_failure_is_refused_and_position_unknown():
+    """후진이 실패하면 거부하고 그래프 위치는 모름으로 둔다(다시 후진하지 않음)."""
+    motion = FakeMotion(pose=(0.16, -3.0, HALF_PI), fail={0})
+    d = driver(motion)
+
+    out = d.navigate('SHIP_1', NODES['SHIP_1'])
+
+    assert not out.ok and '직선 줄 위' in out.detail and '후진 실패' in out.detail and 'COLLISION_AHEAD' in out.detail
+    assert motion.calls == [('backup', 2.3, 0.10, 46.0)] and d.at is None
+
+
+def test_lane_back_out_distance_capped_at_lane_length():
+    """멈춘 뒤 새 위치가 줄 끝(CELL_1)보다 안쪽으로 나와도 후진 거리는 줄 길이 4.80 m를 넘지 않는다."""
+    motion = FakeMotion(pose=(0.16, -0.6, HALF_PI))
+    d = driver(motion)
+    d._ports.settled_pose = lambda _t: ((0.16, -0.3, HALF_PI), '')   # 회전 지점에서 5.00 m
+
+    d.navigate('SHIP_1', NODES['SHIP_1'])
+
+    assert motion.calls[0] == ('backup', 4.8, 0.10, 96.0)
+
+
+def test_lane_back_out_stops_on_cancel():
+    """새 위치를 받은 뒤 취소가 들어오면 후진하지 않는다."""
+    motion = FakeMotion(pose=(0.16, -3.0, HALF_PI))
+    d = driver(motion)
+
+    def settled(_t):
+        """새 위치를 주면서 취소를 켠다."""
+        motion.is_cancelled = True
+        return motion.pose_value, ''
+
+    d._ports.settled_pose = settled
+
+    out = d.navigate('SHIP_1', NODES['SHIP_1'])
+
+    assert not out.ok and 'cancelOrder' in out.detail and motion.calls == []
+
+
+def test_lane_back_out_lateral_limit_is_configurable():
+    """옆 거리 한도는 설정값이다(0.10 m로 늘리면 0.06 m 벗어난 위치에서도 후진)."""
+    motion = FakeMotion(pose=(0.22, -3.0, HALF_PI))
+    config = GraphDriveConfig(lane_exit_lateral_tolerance_m=0.10)
+
+    out = driver(motion, config=config).navigate('SHIP_1', NODES['SHIP_1'])
+
+    assert out.ok, out.detail
+    assert motion.calls[0][0] == 'backup'
+
+
+@pytest.mark.parametrize('value', [0.0, -0.05, math.inf, math.nan, True])
+def test_lane_exit_lateral_tolerance_rejects_bad_value(value):
+    """옆 거리 한도는 0보다 큰 유한한 수만 받는다."""
+    with pytest.raises(ValueError):
+        GraphDriveConfig(lane_exit_lateral_tolerance_m=value)
+
+
+def test_cancel_before_first_step_keeps_docked_slot():
+    """첫 단계를 부르기 전에 취소되면 움직이지 않았으므로 도킹 자리 기억을 지우지 않는다."""
+    motion = FakeMotion(docked='CELL_1', pose=(0.16, -0.50, HALF_PI))
+    d = driver(motion)
+    d._ports.cancelled = iter([False, True]).__next__      # 주행 시작 확인은 통과, 첫 단계 앞에서 취소
+
+    out = d.navigate('SHIP_1', NODES['SHIP_1'])
+
+    assert not out.ok and 'cancelOrder' in out.detail
+    assert motion.calls == [] and motion.docked == 'CELL_1' and motion.left_docked_at == []
+
+
+def test_refused_departure_keeps_docked_slot():
+    """도킹 자리에서 방향이 맞지 않아 출발을 거부하면(움직이지 않음) 도킹 자리 기억을 지우지 않는다."""
+    motion = FakeMotion(docked='CELL_1', pose=(0.16, -0.50, 0.0))   # 줄 방향(+y)에서 90° 옆을 봄
+
+    out = driver(motion).navigate('SHIP_1', NODES['SHIP_1'])
+
+    assert not out.ok and '돌 수 없는데' in out.detail
+    assert motion.calls == [] and motion.docked == 'CELL_1'
+
+
+@pytest.mark.parametrize('slot', ['CELL_1', 'SHIP_2', 'CHARGER_1'])
+def test_already_docked_at_order_node_does_not_move(slot):
+    """이미 그 order node 자리에 도킹해 있으면 움직이지 않고 성공, 도킹 자리 기억·그래프 위치는 그대로, 로그에 이유."""
+    motion = FakeMotion(docked=slot, pose=(0.0, 0.0, 0.0))
+    logs = []
+    d = GraphDriver(graph(), motion.ports(), GraphDriveConfig(), log=logs.append)
+    d._set_at('PRE_SHIP_1')
+
+    out = d.navigate(slot, NODES[slot])
+
+    assert out.ok and '이미 그 자리에 도킹해 있음' in out.detail
+    assert motion.calls == [] and motion.docked == slot and motion.left_docked_at == []
+    assert d.at == 'PRE_SHIP_1'
+    assert any('이미 그 자리에 도킹해 있어 움직이지 않음' in line for line in logs)
+
+
+def test_docked_at_other_slot_drives_as_before():
+    """다른 자리(CELL_1)에 도킹해 있으면 지금처럼 그 자리에서 출발한다(CELL_2로: 후진 4.80 m부터)."""
+    motion = FakeMotion(docked='CELL_1', pose=(0.16, -0.50, HALF_PI))
+
+    out = driver(motion).navigate('CELL_2', NODES['CELL_2'])
+
+    assert out.ok, out.detail
+    assert motion.calls[0] == ('backup', 4.8, 0.10, 96.0) and motion.docked == ''
+
+
+def test_two_order_move_pallet_from_docked_slot():
+    """E의 MOVE_PALLET처럼 [CELL_1 pick, SHIP_1 drop] 두 node: 이미 CELL_1에 도킹해 있으면 첫 node는 움직이지 않고,
+    둘째 node는 CELL_1에서 후진 한 번으로 출발한다(접근점으로 다시 들어갔다 나오지 않음, BA-12 run3)."""
+    motion = FakeMotion(docked='CELL_1', pose=(0.16, -0.50, HALF_PI))
+    d = driver(motion)
+
+    assert d.navigate('CELL_1', NODES['CELL_1']).ok and motion.calls == []
+    assert d.navigate('SHIP_1', NODES['SHIP_1']).ok
+
+    assert kinds(motion).count('backup') == 1 and motion.calls[0] == ('backup', 4.8, 0.10, 96.0)
+    assert motion.docked == ''
+
+
+# ---------------------------------------------------------------- 위치 모를 때 들어갈 node(회전 지점 제외)
+
+def test_nearest_aisle_node_never_picks_turn_point():
+    """위치 모를 때 들어갈 node는 통로 node만: 회전 지점(TP_*) 바로 위에서도 가장 가까운 통로 node를 고른다."""
+    g = graph()
+    turn_points = [n for n in g.nodes.values() if n.node_id.startswith('TP_')]
+    assert turn_points
+
+    for tp in turn_points:
+        picked = g.nearest_aisle_node(tp.x, tp.y)
+        assert picked is not None and picked.startswith('AISLE_'), (tp.node_id, picked)
+
+
+@pytest.mark.parametrize('pose, entry', [((-7.425, 1.65, 0.0), (-6.865, 1.65)),     # TP_SHIP 위 → AISLE_M_B
+                                         ((0.16, 5.30, 0.2), (-6.865, 5.3)),       # TP_CELL_2 위 → AISLE_L_B
+                                         ((0.16, -5.30, 0.0), (-6.865, -5.3))])    # TP_CELL_1 위 → AISLE_R_B
+def test_unknown_position_at_turn_point_enters_via_aisle_node(pose, entry):
+    """위치 모름이고 회전 지점 위에 있어도 회전 지점으로 navigate하지 않고 가까운 통로 node로 먼저 간다."""
+    motion = FakeMotion(pose=pose)
+
+    out = driver(motion).navigate('PARK', NODES['PARK'])
+
+    assert out.ok, out.detail
+    assert motion.calls[0][:3] == ('nav',) + entry and motion.calls[0][3] == round(pose[2], 4)
+
+
+def test_graph_without_aisle_node_refuses_unknown_position():
+    """통로 node가 없는 그래프에서 위치를 모르면 회전 지점으로 대신 가지 않고 움직이지 않는다."""
+    from eyetoarm_amr.route_graph import TURN, GraphNode, RouteGraph
+
+    g = RouteGraph()
+    g.add_node(GraphNode('TP_X', 0.0, 0.0, TURN))
+    motion = FakeMotion(pose=(0.1, 0.0, 0.0))
+
+    out = GraphDriver(g, motion.ports(), GraphDriveConfig()).navigate('TP_X', NavTarget(0.0, 0.0, 0.0, 'map'))
+
+    assert not out.ok and '통로 node가 없음' in out.detail and motion.calls == []
 
 
 # ---------------------------------------------------------------- 회전 금지 node(#582 r1 결함 1)
@@ -568,12 +853,13 @@ def test_route_graph_settings_are_read():
     assert SETTINGS.turn_allowed_nodes == ['PRE_CHARGER_1', 'PRE_PARK']
 
 
-def test_unknown_position_right_at_ship_turn_point_goes_there():
-    """위치 모름이고 AMCL이 TP_SHIP 바로 옆(0.10 m 안)이면 줄 위로 보지 않고 TP_SHIP으로 간다(거기서는 돌 수 있음)."""
+def test_unknown_position_right_at_ship_turn_point_is_not_on_lane():
+    """위치 모름이고 AMCL이 TP_SHIP 바로 옆(0.10 m 안)이면 줄 위로 보지 않아 거부하지 않는다. 회전 지점은 진입 후보가
+    아니므로(A 결정 2026-12-11) 가까운 통로 node AISLE_M_B로 먼저 간 뒤 TP_SHIP으로 돌아온다."""
     motion = FakeMotion(pose=(-7.425, 1.60, 0.0))
     out = driver(motion).navigate('SHIP_1', NODES['SHIP_1'])
     assert out.ok, out.detail
-    assert motion.calls[0] == ('nav', -7.425, 1.65, 0.0)
+    assert motion.calls[:2] == [('nav', -6.865, 1.65, 0.0), ('nav', -7.425, 1.65, round(-HALF_PI, 4))]
 
 
 # ---------------------------------------------------------------- spin 전 멈춤·새 위치(#612)
@@ -586,7 +872,7 @@ def test_spin_angle_uses_settled_pose_not_lagging_amcl():
     assert out.ok, out.detail
     spin = [c for c in motion.calls if c[0] == 'spin']
     assert spin == [('spin', -0.1, 20.0)]                     # 늦은 값이면 −0.1 + 0.3 = +0.2
-    assert motion.settle_timeouts == [10.0]                   # 기다림 상한(GraphDriveConfig 기본)
+    assert motion.settle_timeouts == [10.0, 10.0]             # spin 전·직진 전(BA-11) 기다림 상한(GraphDriveConfig 기본)
     assert motion.pose_value[2] == pytest.approx(-HALF_PI)    # spin 뒤 실제 방향 = 줄 방향
 
 
@@ -630,6 +916,132 @@ def test_settle_timeout_config_rejects_bad_values():
             GraphDriveConfig(settle_timeout_s=bad)
     with pytest.raises(ValueError):
         SettleConfig(hold_s=0.0)
+
+
+# ---------------------------------------------------------------- 직진 전 방향 검사(BA-11)
+
+# 셀 1 줄: TP_CELL_1에서 +y(π/2)로 들어감. 로봇은 TP_CELL_1에 줄 방향에서 10° 틀어져 서 있다
+CELL_1_OFF = (0.16, -3.75, HALF_PI + math.radians(10.0))
+
+
+def spin_angles(motion):
+    """부른 spin의 상대 각(도)."""
+    return [math.degrees(c[1]) for c in motion.calls if c[0] == 'spin']
+
+
+def test_heading_rechecked_after_spin_and_corrected_before_drive():
+    """첫 spin이 3° 더 돌아 한도 2°를 넘으면, 다시 재서 그 차만큼 반대로 한 번 더 돈 뒤에 직진한다."""
+    motion = FakeMotion(pose=CELL_1_OFF, spin_error=(math.radians(3.0),))
+    out = driver(motion, at='TP_CELL_1').navigate('CELL_1', NODES['CELL_1'])
+
+    assert out.ok, out.detail
+    assert spin_angles(motion) == [pytest.approx(-10.0, abs=1e-2), pytest.approx(3.0, abs=1e-2)]
+    assert kinds(motion) == ['spin', 'spin', 'drive']
+    assert motion.settle_timeouts == [10.0, 10.0, 10.0]       # spin 전, 첫 spin 뒤, 다시 돈 뒤
+    assert motion.pose_value[2] == pytest.approx(HALF_PI)     # 직진은 줄 방향으로
+
+
+def test_heading_within_tolerance_after_spin_drives_without_retry():
+    """spin 뒤 방향 차가 한도 안(1.5°)이면 다시 돌지 않고 직진한다."""
+    motion = FakeMotion(pose=CELL_1_OFF, spin_error=(math.radians(1.5),))
+    out = driver(motion, at='TP_CELL_1').navigate('CELL_1', NODES['CELL_1'])
+
+    assert out.ok, out.detail
+    assert kinds(motion) == ['spin', 'drive']
+
+
+def test_heading_still_off_after_retries_fails_before_entering_lane():
+    """D 통합시험 run1처럼 spin마다 10.2° 더 돌면(100° → 79.8° → 100.2° → 79.8°), 다시 돌기 2회(spin 3회) 뒤에도
+    넘으므로 직진하지 않고 실패한다.
+    설명에 edge·횟수·남은 차·한도가 보이고, 위치는 모름으로 둔다."""
+    overshoot = math.radians(10.2)
+    motion = FakeMotion(pose=CELL_1_OFF, spin_error=(overshoot, overshoot, overshoot))
+    d = driver(motion, at='TP_CELL_1')
+    out = d.navigate('CELL_1', NODES['CELL_1'])
+
+    assert not out.ok
+    assert kinds(motion) == ['spin', 'spin', 'spin']           # drive 없음: 줄에 들어가지 않음
+    assert 'TP_CELL_1→PRE_CELL_1 spin 실패' in out.detail
+    assert 'spin 3회(다시 돌기 2회) 뒤에도 줄 방향 차 +10.2°가 한도 2.0°를 넘음' in out.detail
+    assert '멈춘 뒤 AMCL 방향 79.8°, 줄 방향 90.0°' in out.detail
+    assert '직진하지 않음' in out.detail
+    assert d.at is None
+
+
+def test_heading_retry_zero_fails_after_first_spin():
+    """다시 돌기 0회 설정이면 첫 spin 뒤 한도를 넘을 때 다시 돌지 않고 실패한다."""
+    motion = FakeMotion(pose=CELL_1_OFF, spin_error=(math.radians(3.0),))
+    out = driver(motion, at='TP_CELL_1', config=GraphDriveConfig(heading_retry_max=0)).navigate(
+        'CELL_1', NODES['CELL_1'])
+
+    assert not out.ok
+    assert kinds(motion) == ['spin']
+    assert 'spin 1회(다시 돌기 0회) 뒤에도 줄 방향 차 +3.0°' in out.detail
+
+
+def test_heading_tolerance_is_configurable():
+    """한도를 5°로 넓히면 spin 뒤 3° 차는 받아들여 다시 돌지 않고 직진한다."""
+    motion = FakeMotion(pose=CELL_1_OFF, spin_error=(math.radians(3.0),))
+    config = GraphDriveConfig(heading_tolerance_rad=math.radians(5.0))
+    out = driver(motion, at='TP_CELL_1', config=config).navigate('CELL_1', NODES['CELL_1'])
+
+    assert out.ok, out.detail
+    assert kinds(motion) == ['spin', 'drive']
+
+
+def test_no_pose_after_spin_means_no_drive():
+    """spin 뒤 멈춤·새 위치 추정을 못 받으면 방향을 모르므로 직진하지 않고 실패한다(설명에 이유)."""
+    motion = FakeMotion(pose=CELL_1_OFF, settle_fail_from=1)
+    d = driver(motion, at='TP_CELL_1')
+    out = d.navigate('CELL_1', NODES['CELL_1'])
+
+    assert not out.ok
+    assert kinds(motion) == ['spin']
+    assert 'spin 1회 뒤 방향 검사용 멈춤·새 위치 추정 기다림 실패, 직진하지 않음' in out.detail
+    assert '멈춘 뒤 AMCL 위치가 안 옴' in out.detail
+    assert d.at is None
+
+
+def test_cancel_during_heading_check_stops_before_drive():
+    """첫 spin에서 취소가 켜진 뒤 방향 검사 기다림이 끝나면 다시 돌지도 직진하지도 않는다."""
+    motion = FakeMotion(pose=CELL_1_OFF)
+    ports = motion.ports()
+    spin = ports.spin
+
+    def spin_then_cancel(yaw, allowance):
+        """spin을 하고 나서 취소를 켠다(spin 자체는 성공)."""
+        outcome = spin(yaw, allowance)
+        motion.is_cancelled = True
+        return outcome
+    ports.spin = spin_then_cancel
+    d = GraphDriver(graph(), ports, GraphDriveConfig())
+    d._set_at('TP_CELL_1')
+    out = d.navigate('CELL_1', NODES['CELL_1'])
+
+    assert not out.ok
+    assert kinds(motion) == ['spin']
+    assert 'cancelOrder: 방향 검사 뒤 직진 앞에서 멈춤' in out.detail
+
+
+def test_failed_retry_spin_is_reported_with_count():
+    """다시 돌기 spin이 실패하면 직진하지 않고, 몇 번째 다시 돌기인지와 Nav2 오류를 설명에 담는다."""
+    motion = FakeMotion(pose=CELL_1_OFF, spin_error=(math.radians(3.0),), fail=(1,))
+    out = driver(motion, at='TP_CELL_1').navigate('CELL_1', NODES['CELL_1'])
+
+    assert not out.ok
+    assert kinds(motion) == ['spin', 'spin']
+    assert '다시 돌기(1회째) 실패: error_code=714 COLLISION_AHEAD' in out.detail
+
+
+def test_heading_check_config_rejects_bad_values():
+    """방향 한도는 0보다 큰 유한한 수, 다시 돌기 횟수는 0 이상 정수(bool·실수 거부)."""
+    for bad in (0.0, -0.1, float('inf'), float('nan')):
+        with pytest.raises(ValueError):
+            GraphDriveConfig(heading_tolerance_rad=bad)
+    for bad in (-1, 1.5, True, None):
+        with pytest.raises(ValueError):
+            GraphDriveConfig(heading_retry_max=bad)
+    assert GraphDriveConfig(heading_retry_max=0).heading_retry_max == 0
 
 
 def settler(requests, reply=''):

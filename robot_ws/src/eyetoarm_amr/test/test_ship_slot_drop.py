@@ -70,7 +70,7 @@ def test_after_graph_route_to_ship_enter_follows_without_spin():
     motion = FakeMotion(docked='CELL_1', pose=(0.16, -0.50, HALF_PI))
     d = GraphDriver(graph(), motion.ports(), GraphDriveConfig())
     assert d.navigate('SHIP_2', NODES['SHIP_2']).ok
-    motion.docked = ''
+    assert motion.docked == ''                    # 그래프 주행이 CELL_1 자리를 떠날 때 지움(BA-12)
     n = len(motion.calls)
 
     assert d.enter_slot('SHIP_2').ok
@@ -166,7 +166,7 @@ class ShipRobot:
         self.slot = DockedSlot()
         self.slot.set('CELL_1')
         self.motion = FakeMotion(pose=(0.16, -0.50, HALF_PI), fail=motion_fail)
-        ports = replace(self.motion.ports(), docked_slot=lambda: self.slot.node_id)
+        ports = replace(self.motion.ports(), docked_slot=lambda: self.slot.node_id, leave_docked=self.slot.clear)
         self.driver = GraphDriver(graph(), ports, GraphDriveConfig())
         self.use_graph = use_graph
         self.runner = None

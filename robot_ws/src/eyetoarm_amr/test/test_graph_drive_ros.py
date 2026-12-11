@@ -44,6 +44,7 @@ class FakeServer:
         self.goals = []
         self.hold = False
         self.abort_bt = False          # 참이면 behavior_tree가 든 목표는 중단(BT를 못 읽은 Nav2와 같은 모양)
+        self.on_success = None         # 성공으로 끝내기 직전에 목표로 부를 함수(가짜 spin이 자세를 돌림, BA-11)
         self.got_goal = threading.Event()
         self.canceled = threading.Event()
         self._type = action_type
@@ -67,6 +68,8 @@ class FakeServer:
                 return self._type.Result()
             handle.abort()
             return self._type.Result()
+        if self.on_success is not None:
+            self.on_success(handle.request)
         handle.succeed()
         return self._type.Result()
 
@@ -100,6 +103,23 @@ def connector(request):
                'drive': FakeServer(server_node, DriveOnHeading, names['drive']),
                'spin': FakeServer(server_node, Spin, names['spin'])}
     servers['amcl_updates'] = []
+
+    def turn(goal):
+        """가짜 spin 성공: 마지막 자세를 target_yaw만큼 돌려 두고, 도는 odom 하나를 낸다(BA-11 방향 검사).
+
+        다음 AMCL 갱신이 돈 방향을 내고, 도는 odom이 멈춤 시작 시각을 spin 뒤로 옮겨 spin 전 위치를 받지 않게 한다
+        (실제 로봇도 도는 동안 odom 각속도가 멈춤 기준을 넘음).
+        """
+        if node in LAST_POSE:
+            x, y, yaw = LAST_POSE[node]
+            LAST_POSE[node] = (x, y, math.atan2(math.sin(yaw + goal.target_yaw), math.cos(yaw + goal.target_yaw)))
+        msg = Odometry()
+        now = time.monotonic()
+        msg.header.stamp.sec, msg.header.stamp.nanosec = int(now), int((now % 1.0) * 1e9)
+        msg.twist.twist.angular.z = 0.5
+        odom_pub.publish(msg)
+    servers['spin'].on_success = turn
+
     if amcl_update:
         def on_update(_req, resp):
             """가짜 AMCL 갱신: 마지막 자세를 지금 stamp(odom과 같은 시계)로 다시 넣는다."""
@@ -172,19 +192,21 @@ def seconds(duration):
 
 
 def test_graph_goals_have_right_fields(connector):
-    """위치 모름 → TP_CELL_2로 navigate → spin(상대 각 = 줄 방향 − AMCL 방향) → drive_on_heading 4.15 m(양수, 0.10 m/s,
-    83 s). 다음 order(→ SHIP_1)는 셀 접근점에서 backup 4.15 m(양수 거리·속도)부터, 통로를 지나 TP_SHIP에서 출하 줄
-    전진 0.20 m로 끝난다(PRE_SHIP_1로 navigate하지 않음). TP_SHIP에서는 AMCL 방향이 이미 줄 방향(−y)이라 spin을 생략한다
-    (2° 미만은 돌지 않음)."""
+    """위치 모름 → 가까운 통로 node AISLE_L_B로 navigate → TP_CELL_2로 navigate → spin(상대 각 = 줄 방향 − AMCL 방향) →
+    drive_on_heading 4.15 m(양수, 0.10 m/s, 83 s). 다음 order(→ SHIP_1)는 셀 접근점에서 backup 4.15 m(양수 거리·속도)부터,
+    통로를 지나 TP_SHIP에서 출하 줄 전진 0.20 m로 끝난다(PRE_SHIP_1로 navigate하지 않음). TP_SHIP에서는 AMCL 방향이 이미
+    줄 방향(−y)이라 spin을 생략한다(2° 미만은 돌지 않음)."""
     node, servers = connector
     core = node._core
-    set_pose(node, 0.16, 5.30, 0.2)
+    set_pose(node, -6.8, 5.2, 0.2)                # AISLE_L_B 가까이(위치 모를 때 회전 지점은 진입 후보 아님)
 
     # 1) CELL_2로
     assert core.on_order_payload(go('CELL_2', 'o1'))
     assert wait_until(lambda: not core.runner.active) and core.runner.result == 'SUCCEEDED'
     nav = servers['nav'].goals[0].pose
-    assert (nav.header.frame_id, round(nav.pose.position.x, 3), round(nav.pose.position.y, 3)) == ('map', 0.16, 5.3)
+    assert (nav.header.frame_id, round(nav.pose.position.x, 3), round(nav.pose.position.y, 3)) == ('map', -6.865, 5.3)
+    nav = servers['nav'].goals[1].pose
+    assert (round(nav.pose.position.x, 3), round(nav.pose.position.y, 3)) == (0.16, 5.3)
     spin = servers['spin'].goals[0]
     assert spin.target_yaw == pytest.approx(-math.pi / 2 - 0.2, abs=1e-5) and seconds(spin.time_allowance) == 20.0
     drive = servers['drive'].goals[0]
@@ -201,18 +223,18 @@ def test_graph_goals_have_right_fields(connector):
     assert seconds(backup.time_allowance) == pytest.approx(83.0)
     last = servers['nav'].goals[-1].pose.pose.position
     assert (round(last.x, 3), round(last.y, 3)) == (-7.425, 1.65)          # TP_SHIP
-    assert len(servers['nav'].goals) == 1 + 3                 # 처음 1 + 통로 AISLE_L_B·AISLE_M_B·TP_SHIP
+    assert len(servers['nav'].goals) == 2 + 3                 # 처음 2 + 통로 AISLE_L_B·AISLE_M_B·TP_SHIP
     assert len(servers['spin'].goals) == 1                    # TP_CELL_2의 spin 하나, TP_SHIP은 생략
     assert round(servers['drive'].goals[-1].target.x, 3) == 0.2
     assert core.build_state()['lastNodeId'] == 'SHIP_1'
-    assert [g.behavior_tree for g in servers['nav'].goals] == [''] * 4      # 정밀 도착 꺼짐(기본): 모두 기본 BT
+    assert [g.behavior_tree for g in servers['nav'].goals] == [''] * 5      # 정밀 도착 꺼짐(기본): 모두 기본 BT
 
 
 def test_cancel_order_cancels_running_straight_drive(connector):
     """직선 전진 중 cancelOrder → 그 drive_on_heading 목표가 취소되고 order CANCELLED, 그 뒤 동작 없음."""
     node, servers = connector
     core = node._core
-    set_pose(node, 0.16, 5.30, 0.0)
+    set_pose(node, -6.8, 5.2, 0.0)                # AISLE_L_B 가까이(회전 지점은 진입 후보 아님)
     servers['drive'].hold = True
 
     assert core.on_order_payload(go('CELL_2', 'o1'))
@@ -322,15 +344,16 @@ def test_precise_goal_abort_fails_order_without_retry(connector):
 
 
 def test_graph_spin_waits_for_amcl_update_after_stop(connector):
-    """spin 앞에서 가짜 odom으로 멈춤을 확인한 뒤 AMCL 갱신을 한 번 요청하고, 그 뒤 위치로 각을 센다(#612)."""
+    """spin 앞에서 가짜 odom으로 멈춤을 확인한 뒤 AMCL 갱신을 한 번 요청하고, 그 뒤 위치로 각을 센다(#612).
+    spin 뒤 직진 전 방향 검사(BA-11)에서 갱신을 한 번 더 요청하고, 줄 방향이 맞으므로 다시 돌지 않는다."""
     node, servers = connector
     core = node._core
-    set_pose(node, 0.16, 5.30, 0.2)
+    set_pose(node, -6.8, 5.2, 0.2)                # AISLE_L_B 가까이(회전 지점은 진입 후보 아님)
 
     assert core.on_order_payload(go('CELL_2', 'o1'))
     assert wait_until(lambda: not core.runner.active) and core.runner.result == 'SUCCEEDED', core.runner.result
 
-    assert len(servers['amcl_updates']) == 1 and len(servers['spin'].goals) == 1
+    assert len(servers['amcl_updates']) == 2 and len(servers['spin'].goals) == 1
     assert servers['spin'].goals[0].target_yaw == pytest.approx(-math.pi / 2 - 0.2, abs=1e-5)
 
 
@@ -339,7 +362,7 @@ def test_graph_spin_fails_without_amcl_update_service(connector):
     """AMCL 갱신 서비스가 없으면 spin·직선 없이 order 실패(옛 AMCL 값으로 돌지 않음, #612)."""
     node, servers = connector
     core = node._core
-    set_pose(node, 0.16, 5.30, 0.2)
+    set_pose(node, -6.8, 5.2, 0.2)                # AISLE_L_B 가까이(회전 지점은 진입 후보 아님)
 
     assert core.on_order_payload(go('CELL_2', 'o1'))
     assert wait_until(lambda: not core.runner.active) and core.runner.result == 'FAILED', core.runner.result
