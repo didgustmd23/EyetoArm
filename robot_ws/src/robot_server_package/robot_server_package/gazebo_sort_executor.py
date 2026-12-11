@@ -606,7 +606,11 @@ class GazeboSortExecutor:
     def execute(self, goal, feedback: Callable[[str], None], cancel_requested: Callable[[], bool],
                 home_after_cancel: Callable[[], bool] = lambda: False,
                 *, wait_for_resume: Callable[[], bool] = lambda: False,
-                place_table_current: Callable[[], bool] = lambda: True):
+                place_table_current: Callable[[], bool] = lambda: True,
+                on_target: Callable[[float, float, float, float], None] | None = None):
+        """on_target(x_m, y_m, closing_x, closing_y): 그리퍼 관측을 반영해 팔이 향하는 집기 좌표와 손가락이 닫히는
+        방향이 정해질 때마다 부른다(화면 표시용)."""
+        self.on_target = on_target
         self.cancel_requested = cancel_requested
         self.home_after_cancel = home_after_cancel
         self.place_table_current = place_table_current
@@ -686,6 +690,18 @@ class GazeboSortExecutor:
                 self._finish_grip()
             finally:
                 self._goal_part = None
+
+    def _report_target(self, tracker, target_xy, closing_of):
+        """그리퍼 관측을 쓴 목표면 on_target에 알린다. 표시용이라 예외가 목표를 멈추지 않는다."""
+        on_target = getattr(self, "on_target", None)
+        if on_target is None or not getattr(tracker, "used_gripper", False):
+            return
+
+        try:
+            closing = closing_of()
+            on_target(float(target_xy[0]), float(target_xy[1]), float(closing[0]), float(closing[1]))
+        except Exception as exc:   # noqa: BLE001
+            self.node.get_logger().warning(f"SortPart target report failed: {type(exc).__name__}: {exc}")
 
     def _deadline(self, goal, grace_ns=0):
         """GOAL_EXPIRED when the SIM clock reached valid_until_ns (+ grace_ns, #380 (b))."""
@@ -1071,6 +1087,9 @@ class GazeboSortExecutor:
                 target_xy = pick_xy + (position[:2] - plan_position[:2])
                 if not (PICK_X_M[0] <= target_xy[0] <= PICK_X_M[1] and abs(target_xy[1]) <= PICK_ABS_Y_M):
                     raise SortFailure("PART_LEFT_PICK_REGION")
+                self._report_target(
+                    tracker, target_xy,
+                    lambda: self._turned(base_rotation, plan_orientation, orientation)[:2, 0])
                 if still:
                     break
 
@@ -1317,6 +1336,7 @@ class GazeboSortExecutor:
                     and (track or .097 <= sample[0][2] <= .12)):
                 raise SortFailure("PART_LEFT_PICK_REGION")
             closing = yaw @ base_rotation[:2, 0]
+            self._report_target(tracker, target[:2], lambda: closing)
             closing = np.r_[closing, 0.]
             if np.dot(closing, rotation[:, 0]) < 0.:
                 closing = -closing

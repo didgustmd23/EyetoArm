@@ -141,10 +141,12 @@ class ArmZoneLock:
                  timing: ArmZoneLockTiming | None = None,
                  log: Callable[[str, str], None] | None = None,
                  record: Callable[..., None] | None = None,
-                 monotonic: Callable[[], float] = time.monotonic):
+                 monotonic: Callable[[], float] = time.monotonic,
+                 on_status: Callable[[str, str, str, str, str], None] | None = None):
         """call(zone_id, action, lease_id, requester, serial): 서비스 한 번. zone_of_slot: slot_id → zone_id(''는 잠금
         필요 없음). go_home(): 팔이 HOME(구역 밖)에 있음을 확인(필요하면 이동)하면 참. log(level, 글): info·warn·error.
-        record(event, **fields): 사건 기록."""
+        record(event, **fields): 사건 기록. on_status(state, zone_id, held_zone_id, reason, detail): 화면에 알릴 잠금
+        상태(TCP 명세 §14.11 `zone`)가 정해질 때마다 `_lock` 밖에서 부른다."""
         self._call = call
         self._now_ns = now_ns
         self._zone_of_slot = dict(zone_of_slot)
@@ -153,6 +155,7 @@ class ArmZoneLock:
         self._log = log or (lambda _level, _text: None)
         self._record = record or (lambda _event, **_fields: None)
         self._monotonic = monotonic
+        self._on_status = on_status
 
         self._lock = threading.Lock()
         self._held: _Lease | None = None
@@ -179,6 +182,18 @@ class ArmZoneLock:
         """쥔 구역에 넘김 요청이 와 있으면 참."""
         with self._lock:
             return self._held is not None and self._handover.get(self._held.zone_id, False)
+
+    def _status(self, state: str, zone_id: str = "", reason: str = "", detail: str = "") -> None:
+        """화면에 알릴 잠금 상태를 전한다. `HELD`의 zone_id는 쥔 구역이다. 예외는 남기고 넘어간다."""
+        if self._on_status is None:
+            return
+
+        held = self.held()
+        held_id = held[0] if held else ""
+        try:
+            self._on_status(state, zone_id, held_id, reason, detail)
+        except Exception as exc:              # noqa: BLE001  표시용 알림이 잠금 처리를 멈추지 않게
+            self._log("error", f"교대 구역 상태 알림 오류: {type(exc).__name__}: {exc}")
 
     # ── 부르기 ───────────────────────────────────────────────────────
     def _request(self, zone_id: str, action: str, lease_id: str) -> LockReply:
@@ -229,6 +244,7 @@ class ArmZoneLock:
             self._held = None
             self._renew_error = ""
         reply = self._request(lease.zone_id, RELEASE, lease.lease_id)
+        self._status("FREE")
         if reply.granted:
             self._log("info", f"교대 구역 {lease.zone_id} 반납({why}) lease={lease.lease_id}")
             self._record("zone_lock_released", zone_id=lease.zone_id, lease_id=lease.lease_id, why=why)
@@ -251,6 +267,7 @@ class ArmZoneLock:
         """
         known, zone = self.zone_for_slot(slot_id)
         if not known:
+            self._status("REFUSED", "", "UNKNOWN_SLOT", f"slot_id {slot_id!r}가 구역 표에 없음")
             return EnsureResult(False, "", REFUSE_UNKNOWN_SLOT, f"slot_id {slot_id!r}가 구역 표에 없음")
         if not zone:
             return EnsureResult(True, "")
@@ -258,14 +275,15 @@ class ArmZoneLock:
         # 1) 넘김 요청이 와 있으면 먼저 넘김(한 건을 마친 뒤이므로 지금 함). 넘기지 못했으면 새 목표를 받지 않음
         self.settle()
         if self.handover_pending():
-            return self._refused(zone, "HANDOVER_PENDING", "HOME 미확인으로 반납 보류")
+            return self._refused(zone, "HANDOVER_PENDING", "HOME 미확인으로 반납 보류", "HANDOVER_PENDING")
 
         # 2) 다른 구역을 쥐고 있으면(파레트 교체로 slot_id가 바뀜) 옛 구역을 반납한 뒤 새 구역을 잡음
         with self._lock:
             lease = self._held
         if lease is not None and lease.zone_id != zone:
             if not self._leave_and_release(f"slot change to {slot_id}"):
-                return self._refused(zone, "OLD_ZONE_RELEASE_DEFERRED", f"옛 구역 {lease.zone_id}, HOME 미확인")
+                return self._refused(zone, "OLD_ZONE_RELEASE_DEFERRED", f"옛 구역 {lease.zone_id}, HOME 미확인",
+                                     "OLD_ZONE_RELEASE_DEFERRED")
             lease = None
 
         # 3) 같은 구역을 쥐고 있음: 갱신 실패가 남아 있거나 임대가 끝났으면 지금 갱신
@@ -274,13 +292,14 @@ class ArmZoneLock:
                 error = self._renew_error
             expired = lease.lease_until_ns <= self._now_ns()
             if not error and not expired:
+                self._status("HELD", zone)
                 return EnsureResult(True, zone)
             if self._renew(lease):
                 return EnsureResult(True, zone)
             with self._lock:
                 error = self._renew_error or "LOST"
             # 갱신 실패·LEASE_MISMATCH: 이 목표는 받지 않음(잃은 임대는 다음 목표에서 새로 요청)
-            return self._refused(zone, f"RENEW {error}", "")
+            return self._refused(zone, f"RENEW {error}", "", "RENEW_FAILED", error)
 
         # 4) 새로 요청, 받을 때까지(또는 상한까지) 다시 묻기
         return self._acquire_new(zone)
@@ -296,14 +315,18 @@ class ArmZoneLock:
 
             reason = reply.reason or "NOT_GRANTED"
             if reason not in WAIT_REASONS:
-                return self._refused(zone, reason, reply.detail)
+                # 서비스 응답 시간 초과의 알림 코드는 SERVICE_TIMEOUT(§14.11)
+                code = "SERVICE_TIMEOUT" if reason == "TIMEOUT" else reason
+                return self._refused(zone, reason, reply.detail, code)
             if reason != waited_reason:
                 self._log("info", f"교대 구역 {zone} 기다림: {reason}(쥔 쪽 {reply.holder or '?'})")
+                self._status("WAITING", zone, reason)
                 waited_reason = reason
             if self._monotonic() + self._timing.retry_interval_s > deadline:
-                return self._refused(zone, f"WAIT_TIMEOUT {self._timing.max_wait_s:g} s, 마지막 {reason}", "")
+                return self._refused(zone, f"WAIT_TIMEOUT {self._timing.max_wait_s:g} s, 마지막 {reason}", "",
+                                     "WAIT_TIMEOUT", f"마지막 {reason}")
             if self._stop.wait(self._timing.retry_interval_s):
-                return self._refused(zone, "CLIENT_CLOSED", "")
+                return self._refused(zone, "CLIENT_CLOSED", "", "CLIENT_CLOSED")
 
         with self._lock:
             self._held = _Lease(zone, reply.lease_id, int(reply.lease_until_ns))
@@ -311,10 +334,12 @@ class ArmZoneLock:
         self._log("info", f"교대 구역 {zone} 받음 lease={reply.lease_id} until={reply.lease_until_ns}")
         self._record("zone_lock_acquired", zone_id=zone, lease_id=reply.lease_id,
                      lease_until_ns=int(reply.lease_until_ns))
+        self._status("HELD", zone)
         return EnsureResult(True, zone)
 
-    def _refused(self, zone: str, reason: str, detail: str) -> EnsureResult:
-        """못 받음: 기록하고 거부 결과."""
+    def _refused(self, zone: str, reason: str, detail: str, code: str, note: str | None = None) -> EnsureResult:
+        """못 받음: 기록하고 거부 결과. code·note는 화면에 알릴 사유 코드와 설명(note가 없으면 detail)."""
+        self._status("REFUSED", zone, code, detail if note is None else note)
         text = f"{reason}{f' ({detail})' if detail else ''} (구역 {zone})"
         self._log("warn", f"교대 구역 잠금 못 받음: {text}")
         self._record("zone_lock_not_granted", zone_id=zone, reason=reason, detail=detail)
@@ -330,11 +355,16 @@ class ArmZoneLock:
             if reply.granted:
                 lease.lease_until_ns = int(reply.lease_until_ns)
                 self._renew_error = ""
-                return True
-            if reply.reason == "LEASE_MISMATCH":
-                self._held = None                 # 임대를 잃음: 다시 갱신하지 않음
-            self._renew_error = reply.reason or "NOT_GRANTED"
+            else:
+                if reply.reason == "LEASE_MISMATCH":
+                    self._held = None             # 임대를 잃음: 다시 갱신하지 않음
+                self._renew_error = reply.reason or "NOT_GRANTED"
 
+        if reply.granted:
+            self._status("HELD", lease.zone_id)
+            return True
+
+        self._status("REFUSED", lease.zone_id, "RENEW_FAILED", reply.reason or "NOT_GRANTED")
         self._log("error", f"교대 구역 {lease.zone_id} 임대 갱신 실패: {reply.reason} {reply.detail}")
         self._record("zone_lock_renew_failed", zone_id=lease.zone_id, lease_id=lease.lease_id,
                      reason=reply.reason, detail=reply.detail)

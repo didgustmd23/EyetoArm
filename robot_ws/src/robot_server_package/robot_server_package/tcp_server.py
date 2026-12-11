@@ -12,7 +12,8 @@ from .execution_manager import ExecutionManager
 from .protocol import (ProtocolError, build_bad_format_status, build_command_status,
     build_get_status_response, build_rejection_status, encode_response, parse_request,
     same_move_content, validate_cancel_request, validate_get_status_request,
-    validate_move_request, valid_command_id_from_request)
+    validate_move_request, valid_command_id_from_request, build_arm_status)
+from .arm_status_feed import ArmStatusFeed
 from .readiness import ReadinessFields, get_readiness_fields
 from .robot_backend import UnconfiguredRobotBackend
 
@@ -72,6 +73,7 @@ RUN_SUCCESS_CODES = {"START": "RUN_STARTED", "STOP": "STOP_REQUESTED", "RECOVER"
 # can perform multiple such trajectories. Keep the ROS caller alive long enough
 # for those bounded operations to return; status snapshots remain available while
 # the TCP request is pending. E_STOP only waits for stop confirmation, not HOME.
+ARM_STATUS_CHECK_S = 0.5   # §14.11: C 실행 관리자를 읽을 수 있는지 보는 주기
 RUN_CONTROL_TIMEOUT_S = {"START": 8.0, "STOP": 240.0, "E_STOP": 60.0, "RECOVER": 360.0}
 # Codes the spec #496 added that the current GUI does not accept yet: sent only with new_reason_codes on.
 # With it off the reason falls back to REJECTED/NOT_APPLIED and the C message in detail (old behaviour).
@@ -101,7 +103,8 @@ class TcpServer:
         workspace_mm: dict[str, tuple[float, float]] | None = None,
         move_executor: Callable[..., Any] | None = None,
         record_retention: int = RECORD_RETENTION, log_retry_ms: int = LOG_RETRY_MS,
-        run_control=None, new_reason_codes: bool = False, two_stage_results: bool = False) -> None:
+        run_control=None, new_reason_codes: bool = False, two_stage_results: bool = False,
+        arm_status_messages: bool = False) -> None:
         if not isinstance(host, str) or not host or type(port) is not int or not 1 <= port <= 65535:
             raise ValueError("invalid TCP host/port")
         if type(max_line_bytes) is not int or max_line_bytes < 1: raise ValueError("invalid max_line_bytes")
@@ -120,6 +123,12 @@ class TcpServer:
         # the GUI changes needed for the two are different.
         if type(two_stage_results) is not bool: raise ValueError("invalid two_stage_results")
         self.two_stage_results = two_stage_results
+        # 명세 §14.11 분류 팔 진행 알림 ARM_STATUS. 끄면(기본) 구독하지도 보내지도 않아 지금과 같다.
+        if type(arm_status_messages) is not bool: raise ValueError("invalid arm_status_messages")
+        self.arm_status_messages = arm_status_messages
+        self._arm = ArmStatusFeed(self._now_ms) if arm_status_messages else None
+        self._arm_task: asyncio.Task | None = None
+        self._arm_flush: asyncio.TimerHandle | None = None
         self._c_session_id = str(uuid.uuid4())
         self._run_revision = 0
         self._run_signature = None
@@ -528,12 +537,92 @@ class TcpServer:
         if self.command_manager.log_unavailable: self._ensure_log_retry()
         self._server = await asyncio.start_server(self._handle_client, self.host, self.port, limit=self.max_line_bytes + 1)
         LOG.info("TCP server listening at %s", [s.getsockname() for s in self._server.sockets or []])
+        if self._arm is not None:
+            self._start_arm_status()
         if shutdown_event is None:
             await self._server.serve_forever()
         else:
             await shutdown_event.wait()
 
+    def _start_arm_status(self) -> None:
+        """C의 진행 상태를 구독하고, 읽을 수 있는지 주기로 본다. 콜백은 ROS 스레드에서 오므로 이벤트 루프로 넘긴다."""
+        if self.run_control is None:
+            LOG.warning("arm_status_messages on but no run control: ARM_STATUS stays unavailable")
+            return
+
+        loop = asyncio.get_running_loop()
+
+        def deliver(report: dict) -> None:
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(self._on_arm_report, report)
+
+        self.run_control.subscribe_arm_status(deliver)
+        self._arm_task = loop.create_task(self._watch_arm_source())
+
+    def _on_arm_report(self, report: dict) -> None:
+        """C의 새 내용: 바뀌었으면 모든 연결에 알린다."""
+        try:
+            if self._arm.apply(report):
+                self._broadcast_arm_status()
+            self._schedule_arm_flush()
+        except Exception:
+            LOG.exception("ARM_STATUS report handling failed: %r", report)
+
+    def _schedule_arm_flush(self) -> None:
+        """간격 때문에 미룬 집기 좌표가 있으면 간격 끝에 알리도록 예약한다(같은 목표 최대 5 Hz)."""
+        delay = self._arm.delay_ms()
+        if delay is None or self._arm_flush is not None:
+            return
+
+        self._arm_flush = asyncio.get_running_loop().call_later(delay / 1000, self._flush_arm_status)
+
+    def _flush_arm_status(self) -> None:
+        """예약한 때: 미룬 좌표를 반영해 알린다."""
+        self._arm_flush = None
+        try:
+            if self._arm.flush():
+                self._broadcast_arm_status()
+            self._schedule_arm_flush()
+        except Exception:
+            LOG.exception("ARM_STATUS target flush failed")
+
+    async def _watch_arm_source(self) -> None:
+        """C 실행 관리자가 사라지면 available=false를 알린다."""
+        while True:
+            await asyncio.sleep(ARM_STATUS_CHECK_S)
+            try:
+                if not self.run_control.arm_status_alive() and self._arm.lost():
+                    self._broadcast_arm_status()
+            except Exception:
+                LOG.exception("ARM_STATUS source check failed")
+
+    def _arm_status_line(self) -> dict[str, Any] | None:
+        """지금 상태의 ARM_STATUS 한 줄. 만들 수 없으면 남기고 None(그 줄은 보내지 않음)."""
+        arm = self._arm
+        try:
+            return build_arm_status(self._c_session_id, arm.arm_seq, arm.available, arm.goal, arm.last_result,
+                                    arm.zone, self._now_ms())
+        except ProtocolError:
+            LOG.exception("ARM_STATUS not sent")
+            return None
+
+    def _broadcast_arm_status(self) -> None:
+        """알림 대상 연결 모두(§14.4 알림과 같은 대상)에 보낸다. 스냅샷과 run_revision은 건드리지 않는다."""
+        line = self._arm_status_line()
+        if line is None:
+            return
+
+        for session in tuple(self._sessions.values()):
+            self._queue(session, line)
+
     async def close(self) -> None:
+        if self._arm_task is not None:
+            self._arm_task.cancel()
+            await asyncio.gather(self._arm_task, return_exceptions=True)
+            self._arm_task = None
+        if self._arm_flush is not None:
+            self._arm_flush.cancel()
+            self._arm_flush = None
         server, self._server = self._server, None
         if server:
             LOG.info("Shutdown: closing TCP listener")
@@ -587,6 +676,10 @@ class TcpServer:
             self._client_tasks.add(current_task)
         cid = next(self._connections); session = _ClientSession(cid, writer); self._sessions[cid] = session
         session.writer_task = asyncio.create_task(self._writer_loop(session))
+        if self._arm is not None:   # §14.11: 연결이 생기면 지금 상태를 한 번
+            line = self._arm_status_line()
+            if line is not None:
+                self._queue(session, line)
         buf = bytearray(); discard = False; signature: list[str | None] = [None]
         try:
             while chunk := await reader.read(4096):
@@ -837,13 +930,15 @@ def load_tcp_settings(config_path: str | Path = DEFAULT_CONFIG_PATH) -> dict[str
     if type(new_codes) is not bool: raise ValueError("new_reason_codes must be true or false")
     two_stage=tcp.get("two_stage_results",False)  # #494 G-07: spec §14.4 two-stage replies; default off
     if type(two_stage) is not bool: raise ValueError("two_stage_results must be true or false")
+    arm_status=tcp.get("arm_status_messages",False)   # 명세 §14.11 ARM_STATUS; 기본 끔
+    if type(arm_status) is not bool: raise ValueError("arm_status_messages must be true or false")
     workspace=tcp.get("workspace_mm")
     if workspace is not None:
         if not isinstance(workspace,dict): raise ValueError("workspace_mm must be an object")
         for axis in ("x","y","z"):
             b=workspace.get(axis)
             if not isinstance(b,list) or len(b)!=2 or any(type(v) not in (int,float) or not math.isfinite(v) for v in b) or b[0]>b[1]: raise ValueError(f"invalid workspace_mm.{axis}")
-    return {"host":host,"port":port,"max_line_bytes":maximum,"record_retention":retention,"log_retry_ms":retry,"command_log_path":lp.resolve(),"workspace_mm":workspace,"new_reason_codes":new_codes,"two_stage_results":two_stage}
+    return {"host":host,"port":port,"max_line_bytes":maximum,"record_retention":retention,"log_retry_ms":retry,"command_log_path":lp.resolve(),"workspace_mm":workspace,"new_reason_codes":new_codes,"two_stage_results":two_stage,"arm_status_messages":arm_status}
 
 async def serve(host=None,port=None,*,config_path=DEFAULT_CONFIG_PATH,readiness_provider=get_readiness_fields,workspace_mm=None,move_executor=None,execution_manager=None,run_control=None,shutdown_event=None):
     cfg=load_tcp_settings(config_path)
