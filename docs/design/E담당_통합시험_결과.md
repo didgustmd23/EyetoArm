@@ -7,6 +7,7 @@
 | 0.1 | 2026-12-10 | 12/10 통합용 빈 양식. 실행 순서는 [E 통합 실행 명령](E담당_통합_실행_명령.md)을 따름 |
 | 0.2 | 2026-12-10 | E가 이 PC에서 통합 실행 파일 1회 실행 결과 기입(교체까지 진짜, 운반은 `NODE_UNREACHABLE`로 실패). 결함 EF-01~EF-04 |
 | 0.3 | 2026-12-10 | §2.1 걸림돌 확인 결과, §3 12/11로 넘길 것 기입. EF-01 상태를 요청 작성(EA-13·EB-03)으로 |
+| 0.8 | 2026-12-11 | §7 반복 시험 3회차(바꾼 재시도 규칙, 자동 복구 켬): `T2`가 든 채 `Collision Ahead`로 실패(EF-10) → E 자동 재시도(`drop`만, `T2#2`) → 성공. 팔 자동 복구 응답을 E가 2 s 벽시계로 끊음(EF-09), 팔 `ARM_TRACKING_ERROR`로 다시 멈춤(EF-11) |
 | 0.7 | 2026-12-11 | §6 반복 시험 2회차: 교체 운반 `T1`·`T2` 모두 성공, 빈 파레트 채우기 `T3`가 든 채 EF-07로 실패(두 번째). §5에 E 재시도 규칙 바꿈 기록 |
 | 0.6 | 2026-12-11 | §5 반복 시험 1회차(A 시뮬 시계 수정 #421 반영 main): `T1` 운반 처음 성공, `T2` 파레트 든 채 주행 실패, `RETRY` → `BAD_STATE`. EF-06 수정됨, EF-07·EF-08 추가 |
 | 0.5 | 2026-12-11 | 결정 기입: 반복 시험은 시나리오당 3회, 시험용 상자 상한 3(EF-02·EF-03 닫음, §3) |
@@ -83,6 +84,9 @@
 | EF-06 | 12/11 12:00 | `T1` `pick`이 도킹 뒤 「들기 판 올림 시간 초과(5.0 s, 0.041 m), 붙은 채」로 `ACTION_FAILED`, 이어서 `UNDER_PALLET`(FATAL, 사람 확인 뒤 `clear_under_pallet`). 들기 판은 0.05 m 중 0.041 m까지 올라가던 중. 들기 기다림이 벽시계(`lift_sequence.py` `time.monotonic`, `lift_timeout_s` 5.0)라 rtf 0.16에서는 시뮬로 약 0.8 s만 기다림. BA-10 패치는 Nav2 기다림만 고치고 들기 순서(붙음·올림·내림·떼기)는 안 고침 | §4와 같이(BA-10 패치 적용 상태) | 막힘 | A(연결부 들기 순서, BA-10과 같은 종류) | **수정(A `b30e24d`, PR #421, 2026-12-11)**: 연결부·들기 노드가 시뮬 시계로 기다림. §5 1회차에서 `T1`·`T2` `pick` 모두 통과. Gazebo 붙이기 서비스(`gz_timeout_s`)는 벽시계 그대로라 시험은 로컬 30 s로 돌림 | 사건 기록 `T1` task·recovery, `vda5050/v3/eyetoarm/amr_1/state` `errors` |
 | EF-07 | 12/11 16:43 | `T2`(P2 `CELL_2`→`SHIP_1`)가 P2를 든 채 `AISLE_B_L`→`TP_SHIP_1` navigate에서 `NODE_UNREACHABLE`(「Nav2 상태 6, error_code=0, 정밀 도착 BT」). Nav2 로그: `bt_navigator` 「Timed out while waiting for action server to acknowledge goal request for compute_path_to_pose」 → Aborting. rtf 0.125 | §5 1회차와 같이(상한 3, 두 번째 교체) | 막힘(파레트를 든 채 멈춤) | B(정밀 도착 BT `b_nav_to_pose_precise.xml`의 서버 응답 기다림, 벽시계로 보임: E 추정) | 열림, B에 요청 보냄([EB-04](E담당_협업_요청_초안.md)). **2회차(§6)에서 다시 남**: `T3`(빈 P2 `SHIP_1`→`CELL_1`)가 든 채 `AISLE_R_F`→`TP_CELL_1`에서 같은 Nav2 로그로 실패. 2회 모두 파레트를 든 채 정밀 도착 navigate | `logs/integration_run1_gui.log` `bt_navigator` 줄, VDA `state` `errors` |
 | EF-08 | 12/11 16:3x | `T2` 들고 출발할 때 연결부 로그 「든 외곽 확인: 0.500 x 0.500 m」. B가 12/11 바꾼 든 외곽(0.48 × 0.43, `b_footprint_switcher`)과 다름. 통합 실행에서 B 외곽 전환이 안 쓰이는지 확인 필요 | §5 1회차 | 작음(확인) | B·A(통합 실행 파일에 외곽 전환이 들어가는지) | 닫힘, 결함 아님(E 확인 12/11): 외곽 전환은 통합에서 뜨고(2회차 로그 「외곽 → 0.48 x 0.48 m」), B가 0.43을 12/11 Gazebo에서 다시 0.48로 바꿈(`b_footprint_switcher.py` `PALLET`). 연결부가 여유 0.01 m를 양쪽에 더해 0.500 | `logs/integration_run1_gui.log` `vda_connector` 「든 외곽 확인」 |
+| EF-09 | 12/11 18:10 | `T1` 끝난 뒤 E가 분류 팔 자동 복구(`recover_run`)를 보냈으나 3.6 s 뒤 「거부 NO_REPLY」로 기록. C는 실제로 복구함(18:10:18 「RECOVER releasing held object」, 18:10:24 `PlaceTable received (recovered=True)`). E의 C 서비스 응답 기다림 `service_timeout_s: 2.0`이 벽시계(`calls.py` `time.monotonic`)라 팔을 움직이는 복구에는 짧음 | §7 3회차(자동 복구 켬) | 중간(복구 1/1을 실패로 셈, 사람 확인으로 넘김) | E | 열림(E 수정 필요: `recover_run`만 기다림을 늘리거나, 늦게 온 응답도 반영) | `logs/integration_run3_gui.log` `central_agent` 「분류 팔 자동 복구 1/1」, `c_sort_gazebo_arm` |
+| EF-10 | 12/11 18:16 | `T2`(빈 P1 `SHIP_2`→`CELL_1`)가 P1을 든 채 `CELL_1` 직선 줄 주행(`drive_on_heading`)에서 `behavior_server` 「Collision Ahead - Exiting DriveOnHeading」 → `NODE_UNREACHABLE`. EF-07과 다른 모양(경로 계산이 아니라 직선 주행 충돌 감시) | §7 3회차 | 작음(E 자동 재시도 `T2#2`로 성공) | B(직선 주행 충돌 감시와 든 외곽)·A(연결부 직선 주행) | 열림(확인 필요) | `logs/integration_run3_gui.log` `behavior_server` 18:16:27 |
+| EF-11 | 12/11 18:10 | 팔 복구 30 s 뒤 `c_sort_gazebo_arm` `ARM_TRACKING_ERROR max_error=0.0198 rad`(관절 4) → 팔이 다시 `HOLDING_AT_HOME`. 자동 복구 1/1을 이미 써서 사람 확인 대기, 분류가 멈춰 다음 교체가 안 생김 | §7 3회차 | 큼(분류 멈춤) | C(팔 추종 오차 한도) | 열림(C 확인 필요) | `logs/integration_run3_gui.log` `c_sort_gazebo_arm` |
 
 ### 2.1 이미 알고 있는 걸림돌(통합에서 확인할 것)
 
@@ -184,4 +188,35 @@
 | 지시 → 완료 | `T1` 시뮬 146 s, `T2` 시뮬 140 s(실제 약 19~20분씩, rtf 약 0.12) |
 | 교체 한 바퀴(빼기·출하·채우기) | 빼기·출하 2건 성공, 채우기 첫 건에서 막혀 분류 재개까지는 못 감 |
 
-**1·2회차 합계:** 운반 5번 시도, 3번 성공(`T1`×2, `T2`×1), 2번 실패. 실패 2번 모두 EF-07(파레트를 든 채 정밀 도착 navigate에서 Nav2 경로 계산 접수 기다림 시간 초과, B 확인 필요). 3회 중 2회 실행 끝냄, 3회차는 바꾼 E 재시도 규칙(든 채 실패도 그 로봇에 `drop`만 재시도)과 자동 복구 스위치를 켜고 돌릴 예정.
+**1·2회차 합계:** 운반 5번 시도, 3번 성공(`T1`×2, `T2`×1), 2번 실패. 실패 2번 모두 EF-07(파레트를 든 채 정밀 도착 navigate에서 Nav2 경로 계산 접수 기다림 시간 초과, B 확인 필요). 3회 중 2회 실행 끝냄, 3회차는 §7.
+
+## 7. 12/11 반복 시험 3회차 (바꾼 재시도 규칙, 자동 복구 켬)
+
+| 항목 | 내용 |
+|---|---|
+| 기준 코드·설정 | `e/central-agent` `258ce9c`(든 채 실패도 그 로봇에 `drop`만 자동 재시도, 작업당 3회), `gz_timeout_s: 30.0` 로컬 사본, 상한 3, `SET_AUTO_RECOVERY on` |
+| 실행 | 실행 폴더 `logs/integration_20261211_174630`, run `RUN-20261211-174643`, 전체 로그 `logs/integration_run3_gui.log`, Gazebo 화면 켬 |
+| 시뮬 속도 | rtf 0.13~0.14 |
+
+| 시각(실제) | 시뮬 s | 사건 | 비고 |
+|---|---|---|---|
+| 17:51:35 | | `T1` `PENDING` | P1 3/3 `FULL` → `SWAP/P1`. 교체 동안 팔이 `PLACE_TABLE_STALE`로 부품을 든 채 멈춤(17:52) |
+| 17:52:20 | | `T1` `DISPATCHED` → `RUNNING` | |
+| 18:03:17 | | `T1` `ATTACHED` | |
+| 18:10:17 | 192 | **`T1` `SUCCEEDED`** | P1 `CELL_1` → `SHIP_2`. 이어 E가 팔 자동 복구 1/1을 보냄 → 18:10:20 「NO_REPLY」(EF-09). C는 실제로 복구했으나 18:10:56 `ARM_TRACKING_ERROR`로 다시 멈춤(EF-11) |
+| 18:10:39 | | `T2` `DISPATCHED` → `RUNNING` | `FILL/CELL_1`: 빈 P1 `SHIP_2` → `CELL_1` |
+| 18:16:34 | 242 | `T2` `FAILED`(`NODE_UNREACHABLE`) | P1을 든 채 `CELL_1` 직선 줄에서 「Collision Ahead」(EF-10) |
+| 18:16:34 | 242 | **결정 `AUTO_RETRY T2`** | 사람 없이 같은 로봇 `amr_1`에 `T2#2`(`drop`만) 지시(18:16:49), 연결부가 받아 `RUNNING` |
+| 18:22:16 | 287 | **`T2` `SUCCEEDED`**(시도 2) | 새 재시도 규칙이 실제 연결부에서 처음 통함 |
+| 18:22:31 ~ 18:28:22 | 335 | `T3` `GO_TO PARK` `SUCCEEDED` | 로봇 쉼 자리로 |
+| 18:29 | | 실행 끝냄 | 팔이 사람 확인 대기라 분류가 멈춰 더 생길 작업 없음 |
+
+| 수치 | 값 |
+|---|---|
+| 운반 시도 / 성공 / 실패 | 운반 2건(`T1`, `T2`) 모두 성공. `T2`는 1번 실패 뒤 자동 재시도로 성공 |
+| 자동 재시도 | 1회 보냄, 1회 성공 |
+| 팔 자동 복구 | 1회 보냄, E는 실패로 셈(EF-09), 이어 팔 다시 멈춤(EF-11) |
+
+**결론:** 바꾼 E 재시도 규칙(든 채 실패도 그 로봇에 `drop`만)이 A 연결부와 맞게 동작함을 확인. 이번 실패는 EF-07이 아니라 직선 주행 충돌 감시(EF-10)였음. 분류 팔 쪽 두 문제(EF-09 E, EF-11 C) 때문에 교체 한 바퀴 뒤 분류가 멈춤.
+
+**1~3회차 합계:** 운반 시도(재시도 포함) 8번, 성공 5번, 실패 3번. 실패 3번 중 1번은 자동 재시도로 회복. 실패 원인: EF-07 2번, EF-10 1번.
