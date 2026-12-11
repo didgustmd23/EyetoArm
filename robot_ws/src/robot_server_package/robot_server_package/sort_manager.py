@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 from pathlib import Path
 import sqlite3
 import signal
@@ -22,9 +23,12 @@ from std_srvs.srv import Trigger
 
 from eyetoarm_interfaces.action import SortPart
 from eyetoarm_interfaces.msg import BinCount, PlaceTable, ZoneLockState
+from eyetoarm_interfaces.msg import ArmStatus
 from eyetoarm_interfaces.srv import GetSortRun, RecoverRun, SetSortPlan
 from .gazebo_sort_executor import POSE_SOURCES, TRACK_TOPIC, GazeboSortExecutor, SortCanceled, SortFailure
 from .action_server_guard import ActionServerConflict, acquire_action_server_guard
+from .arm_status import (ARM_STATUS_DEPTH, ARM_STATUS_TOPIC, ArmStatusReporter, grasp_theta_deg,
+                         target_fields)
 from .sort_event_log import SortEventLog
 from .bin_count import DEFAULT_BIN_IDS, BinCounter
 from .bin_layout import BinLayoutError, load_layout
@@ -144,6 +148,7 @@ class SortGoalReceiver(Node):
         self._bin_counter = bin_counter
         self._bin_count_pub = None
         self._bin_count_lock = Lock()   # 세기와 내기를 한 번에 해서 메시지가 seq 순서대로 나감
+        self._counted_bin_id = None     # 마지막으로 센 BinCount의 상자 이름(§14.11 last_result.bin_id)
         self._stop_run_requested = Event()
         self._backend = backend
         self._event_log = event_log
@@ -235,6 +240,10 @@ class SortGoalReceiver(Node):
             self.create_timer(PLACE_TABLE_CHECK_PERIOD_S, self._check_place_table_stale)
         self._zone_lock = None
         self._zone_lock_call = None
+        # TCP 명세 §14.11 ARM_STATUS의 내용: 관리 실행일 때만 토픽으로 낸다(보낼지는 TCP 서버 설정)
+        self._arm_status = None
+        if self._managed:
+            self._start_arm_status(zone_lock_enabled and logistics)
         if zone_lock_enabled:
             self._start_zone_lock(logistics, zone_of_slot, zone_lock_call, zone_lock_timing)
         self._start_timer = (self.create_timer(START_CHECK_PERIOD_S, self._start_check)
@@ -242,6 +251,24 @@ class SortGoalReceiver(Node):
         self.get_logger().info(
             f"B→C SortPart {action_name}; mode={'gazebo' if backend is not None else 'receive-only'}"
         )
+
+    def _start_arm_status(self, zone_enabled):
+        """분류 팔 진행 상태 발행자(RELIABLE, TRANSIENT_LOCAL)와 처음 상태."""
+        qos = QoSProfile(depth=ARM_STATUS_DEPTH, reliability=ReliabilityPolicy.RELIABLE,
+                         durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        publisher = self.create_publisher(ArmStatus, ARM_STATUS_TOPIC, qos)
+        self._arm_status = ArmStatusReporter(lambda state: publisher.publish(ArmStatus(**state)),
+                                             zone_enabled=zone_enabled, log=self.get_logger().error)
+
+    @staticmethod
+    def _goal_target(request):
+        """목표를 받을 때 B가 준 집기 좌표(후보 둘은 위치가 같고 방향만 180° 다름). 후보가 없으면 None."""
+        if not request.grasp_pose_candidates:
+            return None
+
+        candidate = request.grasp_pose_candidates[0]
+        return target_fields(candidate.position_mm[0], candidate.position_mm[1],
+                             grasp_theta_deg(candidate.closing_yaw_deg), "B")
 
     def _start_bin_count(self, depth):
         """#515(설계 §5.3·§9.3, EA-03): BinCount 발행자(RELIABLE, TRANSIENT_LOCAL)와 저장된 개수의 시작 보고.
@@ -298,6 +325,7 @@ class SortGoalReceiver(Node):
                     bin_id = None
                 record, save_error = self._bin_counter.record(part_class, stamp_ns, self._job_id, self._epoch,
                                                               bin_id=bin_id)
+                self._counted_bin_id = record.bin_id
                 self._send_bin_count(record, save_error, why)
             return True
         except Exception as exc:   # noqa: BLE001 - 아래에서 알림. 세기 때문에 목표나 공급기가 끝나지 않음
@@ -902,6 +930,7 @@ class SortGoalReceiver(Node):
             call = self._zone_lock_call = RosArmZoneLockCall()
         self._zone_lock = ArmZoneLock(call, self._table_now_ns, zone_of_slot, self._zone_go_home,
                                       timing=timing or ArmZoneLockTiming(), log=self._zone_log,
+                                      on_status=self._arm_status.zone if self._arm_status else None,
                                       record=self._record)
 
         # 상태 토픽 QoS는 E 발행자와 같음(RELIABLE, TRANSIENT_LOCAL, 구역마다 하나)
@@ -976,7 +1005,9 @@ class SortGoalReceiver(Node):
                                   f"{result.reason} {result.detail}")
         self._record("zone_lock_goal_refused", goal_id=request.goal_id, part_class=request.part_class,
                      slot_id=slot_id, zone_id=result.zone_id, reason=result.reason, detail=result.detail)
-        raise SortFailure(result.reason)
+        failure = SortFailure(result.reason)
+        failure.detail = result.detail
+        raise failure
 
     def _place_table_current(self, request):
         """#535(설계 §5.4 D7): 목표의 place_table_generation이 C가 아는 지금 표의 같은 종류 세대와 같으면 참.
@@ -1138,7 +1169,12 @@ class SortGoalReceiver(Node):
                                    calibration_id=request.calibration_id,
                                    place_table_generation=request.place_table_generation)   # #535
 
+        arm_note = {"detail": "", "bin_id": None}   # 화면 알림에만 쓰는 설명과 상자 이름
+
         def record_result(status, reason="", **fields):
+            if self._arm_status:
+                self._arm_status.goal_finished(request.goal_id, status, reason,
+                                               arm_note["detail"] or fields.get("exception", ""), arm_note["bin_id"])
             if self._event_log:
                 self._event_log.record("goal_result", goal_id=request.goal_id, part_class=request.part_class,
                                        status=status, reason=reason, **fields)
@@ -1173,6 +1209,12 @@ class SortGoalReceiver(Node):
         else:
             def publish(stage):
                 goal_handle.publish_feedback(SortPart.Feedback(stage=stage))
+                if self._arm_status:
+                    self._arm_status.stage(request.goal_id, stage)
+
+            # 팔이 맡은 목표만 화면에 알린다. 비상 정지로 멈춘 목표가 있으면 새 목표는 곧 거절되므로 바꾸지 않음
+            if self._arm_status and request.goal_kind == "PICK_PLACE" and self._paused_goal is None:
+                self._arm_status.goal_started(request.goal_id, request.part_class, self._goal_target(request))
 
             try:
                 if self._managed and (self._run_paused or self._paused_goal is not None or not self._job_id):
@@ -1218,6 +1260,11 @@ class SortGoalReceiver(Node):
                 resume = {}
                 if isinstance(self._backend, GazeboSortExecutor):
                     resume["wait_for_resume"] = lambda: self._wait_for_estop_resume(goal_handle, publish)
+
+                    if self._arm_status:
+                        resume["on_target"] = lambda x, y, cx, cy: self._arm_status.target(
+                            request.goal_id, x * 1000.0, y * 1000.0,
+                            grasp_theta_deg(math.degrees(math.atan2(cy, cx))), "GRIPPER")
                 result.arrived_stamp_ns = self._backend.execute(
                     request, publish, lambda: goal_handle.is_cancel_requested or self._stop_run_requested.is_set(),
                     # #394: only a cancel from A/B ends at home here; stop_run homes in C's _stop_run, e-stop stays
@@ -1225,11 +1272,13 @@ class SortGoalReceiver(Node):
                              and not self._estop_latched),
                     place_table_current=lambda: self._place_table_current(request), **resume)
                 result.status = "SUCCEEDED"
+                self._counted_bin_id = None
                 if request.goal_kind == "PICK_PLACE" and request.part_class in BIN_COUNTED_CLASSES:
                     # #515: 상자 도착을 확인함(execute가 그 시각을 돌려줌). 결과를 보내기 전에 센다.
                     # #534: 실행기가 판정한 상자 이름(파레트 판 P1-A 등, 고정 상자 판 sort_bin_bolt_a 등)
                     self.count_bin_arrival(request.part_class, result.arrived_stamp_ns, f"goal:{request.goal_id}",
                                            bin_id=getattr(self._backend, "placed_bin_id", None))
+                    arm_note["bin_id"] = self._counted_bin_id or getattr(self._backend, "placed_bin_id", None)
                 sent = finish_goal(goal_handle, "succeed", self.get_logger())
                 record_result(result.status, arrived_stamp_ns=result.arrived_stamp_ns, result_sent=sent)
                 self.get_logger().info(f"B_GOAL_ARRIVED goal_id={request.goal_id} stamp={result.arrived_stamp_ns}")
@@ -1247,6 +1296,7 @@ class SortGoalReceiver(Node):
             except SortFailure as exc:
                 result.reason = str(exc)
                 result.status = "EXPIRED" if result.reason == "GOAL_EXPIRED" else "FAILED"
+                arm_note["detail"] = getattr(exc, "detail", "")
                 if result.reason != "STOP_UNCONFIRMED":
                     self._latch_after_failure(result.reason)
                 if result.reason == "STOP_UNCONFIRMED":

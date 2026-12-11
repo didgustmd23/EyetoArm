@@ -109,6 +109,7 @@ class TrackStreamTracker:
         self._reference_yaw = None
         self._known_yaw = None          # last finite axis yaw of this track
         self.grasp_source = None
+        self.used_gripper = False
         self.frames = 0
         self._last_frame_ns = None      # newest frame capture seen, with or without the selected id
         self._history = deque(maxlen=300)   # (capture ns, measured xyz m) of accepted samples
@@ -214,6 +215,8 @@ class TrackStreamTracker:
 
         if not -50_000_000 <= now - sample.stamp_ns <= self.stale_ns:
             raise self.failure("TRACK_STALE")
+
+        self.used_gripper = sample.gripper   # 방금 돌려준 위치가 그리퍼 관측인지(§14.11 goal.target.source)
 
         return sample, now
 

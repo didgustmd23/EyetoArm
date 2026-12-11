@@ -21,6 +21,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/AgentStatus.msg"
   "msg/BinCount.msg"
   "msg/SortPlanEntry.msg"
+  "msg/ArmStatus.msg"
   "action/SortPart.action"
   "srv/GetSortRun.srv"
   "srv/ZoneLock.srv"

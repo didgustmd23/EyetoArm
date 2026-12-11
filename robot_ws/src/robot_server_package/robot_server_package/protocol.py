@@ -504,3 +504,162 @@ def encode_response(response: dict[str, Any]) -> bytes:
         ).encode("utf-8")
     except (TypeError, ValueError) as error:
         raise ProtocolError(f"STATUS 직렬화 실패: {error}") from error
+
+
+# ── TCP 1.2 ARM_STATUS(§14.11) ────────────────────────────────────────
+
+ARM_CODE_PATTERN = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
+ARM_PART_CLASSES = ("BOLT_A", "BOLT_B")
+ARM_STAGES = ("ACCEPTED", "PLANNING", "EXECUTING", "PLACING", "PAUSED")
+ARM_STATUSES = ("SUCCEEDED", "FAILED", "CANCELED", "EXPIRED")
+ARM_ZONE_STATES = ("FREE", "WAITING", "HELD", "REFUSED")
+ARM_TARGET_SOURCES = ("B", "GRIPPER")
+ARM_TEXT_LIMIT = 256      # detail의 코드 포인트 상한
+ARM_NAME_LIMIT = 64       # 구역·상자 이름 상한
+
+
+def _arm_int(value: Any, field: str) -> int:
+    """0 이상, §4.1 안전 정수 범위의 정수만(bool·실수 거부)."""
+    if type(value) is not int or not 0 <= value <= MAX_SAFE_INT:
+        raise ProtocolError(f"{field}는 0..{MAX_SAFE_INT} 정수여야 합니다")
+
+    return value
+
+
+def _arm_keys(value: Any, keys: set[str], field: str) -> dict[str, Any]:
+    """객체이고 키 집합이 정확히 같은지."""
+    if type(value) is not dict or set(value) != keys:
+        raise ProtocolError(f"{field}의 필드가 §14.11과 다릅니다")
+
+    return value
+
+
+def _arm_name(value: Any, field: str) -> None:
+    """null 또는 1~64자 이름."""
+    if value is not None and (not isinstance(value, str) or not 1 <= len(value) <= ARM_NAME_LIMIT):
+        raise ProtocolError(f"{field}는 null 또는 1~{ARM_NAME_LIMIT}자 문자열이어야 합니다")
+
+
+def _arm_detail(value: Any, field: str) -> None:
+    """null 또는 256자 이하 문자열."""
+    if value is not None and (not isinstance(value, str) or len(value) > ARM_TEXT_LIMIT):
+        raise ProtocolError(f"{field}는 null 또는 {ARM_TEXT_LIMIT}자 이하 문자열이어야 합니다")
+
+
+def _arm_code(value: Any, field: str, required: bool) -> None:
+    """코드 형식(대문자·숫자·밑줄 1~64자). required가 아니면 null."""
+    if not required:
+        if value is not None:
+            raise ProtocolError(f"{field}는 null이어야 합니다")
+    elif not isinstance(value, str) or not ARM_CODE_PATTERN.fullmatch(value):
+        raise ProtocolError(f"{field}는 사유 코드여야 합니다")
+
+
+def _arm_real(value: Any, field: str) -> float:
+    """§4.1 실수 필드: binary64로 유한한 JSON 숫자(bool 거부, 거대 정수 거부)."""
+    if type(value) not in (int, float):
+        raise ProtocolError(f"{field}는 숫자여야 합니다")
+
+    try:
+        number = float(value)
+    except OverflowError as error:
+        raise ProtocolError(f"{field}가 binary64 범위를 넘습니다") from error
+
+    if not math.isfinite(number):
+        raise ProtocolError(f"{field}는 유한해야 합니다")
+
+    return number
+
+
+def validate_arm_target(target: Any) -> None:
+    """`goal.target` 객체 검사."""
+    target = _arm_keys(target, {"x_mm", "y_mm", "theta_deg", "source", "since_ms"}, "goal.target")
+    _arm_real(target["x_mm"], "goal.target.x_mm")
+    _arm_real(target["y_mm"], "goal.target.y_mm")
+
+    if not 0 <= _arm_real(target["theta_deg"], "goal.target.theta_deg") < 180:
+        raise ProtocolError("goal.target.theta_deg는 0 이상 180 미만이어야 합니다")
+    if target["source"] not in ARM_TARGET_SOURCES:
+        raise ProtocolError("goal.target.source는 B 또는 GRIPPER여야 합니다")
+
+    _arm_int(target["since_ms"], "goal.target.since_ms")
+
+
+def validate_arm_goal(goal: Any) -> None:
+    """`goal` 객체 검사."""
+    goal = _arm_keys(goal, {"goal_id", "part_class", "stage", "since_ms", "target"}, "goal")
+    _validate_uuid_v4(goal["goal_id"], "goal.goal_id")
+
+    if goal["part_class"] not in ARM_PART_CLASSES or goal["stage"] not in ARM_STAGES:
+        raise ProtocolError("goal.part_class 또는 goal.stage 값이 §14.11 밖입니다")
+
+    _arm_int(goal["since_ms"], "goal.since_ms")
+
+    if goal["target"] is not None:
+        validate_arm_target(goal["target"])
+
+
+def validate_arm_result(result: Any) -> None:
+    """`last_result` 객체 검사."""
+    result = _arm_keys(result, {"goal_id", "part_class", "status", "reason", "detail", "bin_id", "ended_ms"},
+                       "last_result")
+    _validate_uuid_v4(result["goal_id"], "last_result.goal_id")
+
+    if result["part_class"] not in ARM_PART_CLASSES or result["status"] not in ARM_STATUSES:
+        raise ProtocolError("last_result.part_class 또는 status 값이 §14.11 밖입니다")
+
+    succeeded = result["status"] == "SUCCEEDED"
+    _arm_code(result["reason"], "last_result.reason", required=not succeeded)
+    _arm_detail(result["detail"], "last_result.detail")
+    _arm_name(result["bin_id"], "last_result.bin_id")
+
+    if not succeeded and result["bin_id"] is not None:
+        raise ProtocolError("SUCCEEDED가 아니면 last_result.bin_id는 null이어야 합니다")
+
+    _arm_int(result["ended_ms"], "last_result.ended_ms")
+
+
+def validate_arm_zone(zone: Any) -> None:
+    """`zone` 객체 검사(상태별 필드 규칙 포함)."""
+    zone = _arm_keys(zone, {"state", "zone_id", "held_zone_id", "reason", "detail", "since_ms"}, "zone")
+    state = zone["state"]
+
+    if state not in ARM_ZONE_STATES:
+        raise ProtocolError("zone.state 값이 §14.11 밖입니다")
+
+    _arm_name(zone["zone_id"], "zone.zone_id")
+    _arm_name(zone["held_zone_id"], "zone.held_zone_id")
+    _arm_code(zone["reason"], "zone.reason", required=state in ("WAITING", "REFUSED"))
+    _arm_detail(zone["detail"], "zone.detail")
+    _arm_int(zone["since_ms"], "zone.since_ms")
+
+    if state == "FREE" and (zone["zone_id"] is not None or zone["held_zone_id"] is not None):
+        raise ProtocolError("FREE는 zone_id·held_zone_id가 null이어야 합니다")
+    if state == "HELD" and (zone["zone_id"] is None or zone["held_zone_id"] is None):
+        raise ProtocolError("HELD는 zone_id·held_zone_id가 있어야 합니다")
+    if state == "WAITING" and zone["held_zone_id"] is not None:
+        raise ProtocolError("WAITING은 held_zone_id가 null이어야 합니다")
+
+
+def build_arm_status(c_session_id: str, arm_seq: int, available: bool, goal: dict | None,
+                     last_result: dict | None, zone: dict | None, server_time_ms: int) -> dict[str, Any]:
+    """`ARM_STATUS` 한 줄을 만들고 §14.11 규칙으로 검사한다. 어긋나면 ProtocolError."""
+    _validate_uuid_v4(c_session_id, "c_session_id")
+    _arm_int(arm_seq, "arm_seq")
+    _arm_int(server_time_ms, "server_time_ms")
+
+    if type(available) is not bool:
+        raise ProtocolError("available은 bool이어야 합니다")
+    if not available and (goal is not None or zone is not None):
+        raise ProtocolError("available=false면 goal·zone은 null이어야 합니다")
+
+    if goal is not None:
+        validate_arm_goal(goal)
+    if last_result is not None:
+        validate_arm_result(last_result)
+    if zone is not None:
+        validate_arm_zone(zone)
+
+    return {"version": "1.2", "type": "ARM_STATUS", "c_session_id": c_session_id, "arm_seq": arm_seq,
+            "available": available, "goal": goal, "last_result": last_result, "zone": zone,
+            "server_time_ms": server_time_ms}

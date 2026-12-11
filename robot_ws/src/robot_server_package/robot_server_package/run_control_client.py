@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from threading import Event, Thread
 
+ARM_STATUS_NAME = "/c_sort_goal_receiver/arm_status"
+
 
 class RunControlClient:
     """Own a small ROS executor in a background thread and expose blocking calls."""
@@ -50,6 +52,23 @@ class RunControlClient:
         if result is None:
             raise RuntimeError(f"{action} returned no response")
         return result
+
+    def subscribe_arm_status(self, callback) -> None:
+        """C 실행 관리자의 진행 상태(`ArmStatus`)를 구독한다. callback(필드 dict)은 이 객체의 ROS 스레드에서 부른다."""
+        from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+        from eyetoarm_interfaces.msg import ArmStatus
+
+        from .arm_status import ARM_STATUS_DEPTH
+
+        fields = tuple(ArmStatus.get_fields_and_field_types())
+        qos = QoSProfile(depth=ARM_STATUS_DEPTH, reliability=ReliabilityPolicy.RELIABLE,
+                         durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self._node.create_subscription(ArmStatus, ARM_STATUS_NAME,
+                                       lambda msg: callback({name: getattr(msg, name) for name in fields}), qos)
+
+    def arm_status_alive(self) -> bool:
+        """진행 상태를 내는 C 실행 관리자가 있는지."""
+        return self._node.count_publishers(ARM_STATUS_NAME) > 0
 
     def close(self) -> None:
         if self._executor is None:
