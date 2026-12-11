@@ -13,7 +13,13 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "dashboard-client" / "src"))  # canonical D GUI
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.append(str(ROOT))
+
+from tests.support.d_dashboard_path import use_dashboard_src  # noqa: E402
+
+use_dashboard_src(ROOT)  # canonical D GUI
 
 from PySide6.QtWidgets import QApplication  # noqa: E402
 from eyetoarm.gui.client import CommandRecord, StatusLink  # noqa: E402

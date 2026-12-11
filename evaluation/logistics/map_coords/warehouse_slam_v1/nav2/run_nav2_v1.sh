@@ -134,7 +134,7 @@ SIM_CMD=(ros2 launch "$REPO/scripts/sim_sort_cell.launch.py" gui:=false "world:=
 SPAWN_CMD=(ros2 launch "$WRAP" start_world:=false world_name:=sort_cell "x:=$START_X" "y:=$START_Y" "yaw:=$START_YAW")
 NAV_CMD=(ros2 launch "$REPO/scripts/amr_nav2.launch.py" spawn:=false start_world:=false world_name:=sort_cell "map:=$MAP"
          "params_file:=$PARAMS" "docks:=$N/candidate_docks.yaml" "x:=$START_X" "y:=$START_Y" "yaw:=$START_YAW"
-         dock_detector:=false rail_detector:=false footprint_switcher:=false)
+         nav_scan:=scan dock_detector:=false rail_detector:=false footprint_switcher:=false)
 if ((GO == 0)); then
   log "dry-run: 아래는 --go 때 실행할 명령(지금은 아무 프로세스도 띄우지 않음)"
   printf '  %q ' "${SIM_CMD[@]}"; echo
