@@ -48,6 +48,11 @@ _spec = importlib.util.spec_from_file_location("eyetoarm_a_python_select", ROOT 
 a_python_select = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(a_python_select)
 
+# 명령 로그 초기화 인자(init_command_log, #719): TCP 서버를 띄우는 launch가 같이 쓴다
+_spec = importlib.util.spec_from_file_location("eyetoarm_command_log_launch", ROOT / "scripts" / "command_log_launch.py")
+command_log_launch = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(command_log_launch)
+
 
 def _guard_and_watch(context, marker, stamp):
     """시작 전 처리(run_mode)와 종료 정리 감시 프로세스 실행.
@@ -227,6 +232,7 @@ def generate_launch_description():
 
     return LaunchDescription([
         DeclareLaunchArgument("auto_sort", default_value="true"),
+        command_log_launch.declare_argument(),
         DeclareLaunchArgument("world", default_value=str(
             ROOT / "simulation" / "rack_preview" / "worlds" / "sort_warehouse_racks.sdf"),
                               description="Gazebo SDF world path (4-5 week warehouse layout)"),
@@ -306,7 +312,8 @@ def generate_launch_description():
         OpaqueFunction(function=lambda context: _sort_receiver_actions(
             context, c_executables / "sort_goal_receiver"
         )),
-        ExecuteProcess(cmd=[str(c_executables / "tcp_server")], output="screen"),
+        # 서버(init_command_log:=true면 명령 로그가 없을 때만 먼저 초기화한 뒤 서버)
+        command_log_launch.tcp_server_action([str(c_executables / "tcp_server")], output="screen"),
         ExecuteProcess(cmd=[str(c_executables / "display_relay")], output="screen"),
         OpaqueFunction(function=lambda context: _live_pipeline_actions(
             context, ROOT, LIVE_CONFIG, ai_log, stamp

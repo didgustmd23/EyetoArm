@@ -317,6 +317,8 @@ def test_default_plan_includes_everything_with_explicit_arguments(tmp_path):
 
     c = inc["c_stack.launch.py"]
     assert c["logistics"] == "true" and c["zone_lock"] == "true"
+    # 명령 로그 초기화(#719)는 기본 꺼짐, 운영자가 켠 값을 그대로 c_stack에 넘긴다
+    assert c["init_command_log"] == "false"
     assert c["world"] == str(tmp_path / "sort_warehouse_racks_integration.sdf")
     world_copy = Path(c["world"]).read_text(encoding="utf-8")
     assert "<name>amr1</name>" not in world_copy and "<name>part_00</name>" in world_copy
@@ -456,6 +458,15 @@ def test_switch_typo_stops(tmp_path):
     with pytest.raises(Exception, match="yes"):
         mod.plan(_context(mod, agent="yes"), tmp_path / "run")
     assert not (tmp_path / "run").exists()
+
+
+def test_init_command_log_true_passes_through_to_c_stack(tmp_path):
+    """init_command_log:=true를 주면 c_stack에도 true로 넘긴다(#719, 서버 앞 명령 로그 초기화)."""
+    mod = _launch_module()
+
+    inc = _includes(mod.plan(_context(mod, init_command_log="true"), tmp_path))
+
+    assert inc["c_stack.launch.py"]["init_command_log"] == "true"
 
 
 def test_c_stack_sort_receiver_flags():

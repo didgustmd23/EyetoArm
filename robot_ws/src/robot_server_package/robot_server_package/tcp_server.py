@@ -885,11 +885,24 @@ async def _serve_until_signal(config_path: str | Path, execution_manager: Execut
 
 
 def main():
-    parser=argparse.ArgumentParser(description="EyetoArm TCP 1.1/1.2 server"); parser.add_argument("--config",default=str(DEFAULT_CONFIG_PATH)); parser.add_argument("--initialize-command-log",action="store_true"); args=parser.parse_args()
+    parser=argparse.ArgumentParser(description="EyetoArm TCP 1.1/1.2 server"); parser.add_argument("--config",default=str(DEFAULT_CONFIG_PATH))
+    # 두 초기화 옵션은 서버를 띄우지 않고 끝나는 별도 명령이다(명세서 §7.8 명시적 초기화). 함께 줄 수 없다.
+    init_group=parser.add_mutually_exclusive_group()
+    init_group.add_argument("--initialize-command-log",action="store_true",
+                            help="빈 명령 로그를 만들고 끝냄. 파일이 이미 있으면 오류")
+    init_group.add_argument("--initialize-command-log-if-missing",action="store_true",
+                            help="명령 로그가 없을 때만 빈 로그를 만들고 끝냄. 이미 있으면(손상 포함) 건드리지 않음")
+    args=parser.parse_args()
     logging.basicConfig(level=logging.INFO,format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     try:
         cfg=load_tcp_settings(args.config)
         if args.initialize_command_log: CommandLog.initialize(cfg["command_log_path"]); return
+        if args.initialize_command_log_if_missing:
+            if CommandLog.initialize_if_missing(cfg["command_log_path"]):
+                LOG.warning("Command log initialized (explicit launch option, empty log): %s", cfg["command_log_path"])
+            else:
+                LOG.info("Command log already exists, left untouched: %s", cfg["command_log_path"])
+            return
         DEFAULT_SERVER_LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
         file_handler = logging.FileHandler(DEFAULT_SERVER_LOG_PATH, encoding="utf-8")
         file_handler.setLevel(logging.INFO)

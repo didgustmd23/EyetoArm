@@ -14,6 +14,10 @@ class CommandLogError(RuntimeError):
     """명령 로그를 신뢰하거나 저장할 수 없습니다."""
 
 
+class CommandLogExistsError(CommandLogError):
+    """초기화하려는 자리에 이미 파일(또는 다른 항목)이 있습니다. 기존 내용은 건드리지 않았습니다."""
+
+
 def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, value in pairs:
@@ -65,7 +69,7 @@ class CommandLog:
         try:
             fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         except FileExistsError as error:
-            raise CommandLogError(f"로그 파일이 이미 있습니다: {target}") from error
+            raise CommandLogExistsError(f"로그 파일이 이미 있습니다: {target}") from error
         try:
             os.fsync(fd)
         finally:
@@ -75,6 +79,21 @@ class CommandLog:
             os.fsync(dir_fd)
         finally:
             os.close(dir_fd)
+
+    @staticmethod
+    def initialize_if_missing(path: str | Path) -> bool:
+        """그 자리에 아무것도 없을 때만 빈 로그를 만들고 True, 이미 있으면 건드리지 않고 False를 돌려줍니다.
+
+        실행 명령에 운영자가 초기화 인자를 명시했을 때 서버를 띄우기 전에 따로 부르는 용도입니다(명세서 §7.8).
+        이미 있는 파일은 비었든 손상됐든 그대로 두므로, 손상 로그는 서버 시작 점검에서 지금처럼 RECOVERY_FAILED가 됩니다.
+        있는지 확인과 생성은 O_EXCL 한 번으로 하므로 그 사이에 다른 프로세스가 만들어도 덮지 않습니다.
+        """
+        try:
+            CommandLog.initialize(path)
+        except CommandLogExistsError:
+            return False
+
+        return True
 
     def load(self) -> list[dict[str, Any]]:
         """전체 JSONL을 점검하고 순번이 연속인 기록만 반환합니다."""
