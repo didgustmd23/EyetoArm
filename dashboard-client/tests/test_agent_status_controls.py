@@ -1,5 +1,6 @@
 import json
 import os
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -98,3 +99,27 @@ def test_stop_rechecks_freshness_after_confirmation(dashboard, monkeypatch):
     window.logistics_mode_buttons["STOP"].click()
     publish.assert_not_called()
     assert not window.logistics_mode_buttons["STOP"].isEnabled()
+
+
+def test_agent_status_drives_aggregate_counts_and_nut_arrival_stage(dashboard):
+    window, _, _ = dashboard
+    example_dir = Path(__file__).resolve().parents[2] / "docs" / "protocol" / "examples" / "agent_status"
+    status = json.loads((example_dir / "status_running.json").read_text(encoding="utf-8"))
+    window.demo = False  # Exercise the live AgentStatus rendering path.
+
+    window._render_agent_sort_counts(status)
+    window._render_agent_nut_stage(status)
+
+    assert window.count_values["BOLT_A"].text() == "6 / 16"
+    assert window.count_values["BOLT_B"].text() == "6 / 16"
+    assert window.count_values["NUT"].text() == "16 / 16"
+    assert window.count_values["QUARANTINE"].text() == "미제공"
+    assert window.count_values["EXCEPTION"].text() == "미제공"
+    assert window.nut_stages._current == 1  # Arrival only; passing has no source event.
+    assert "누적 도착 16개" in window.nut_caption._full
+
+    nut_pallet = next(pallet for pallet in status["pallets"] if pallet["slot_id"] == "CELL_NUT")
+    nut_pallet["bins"][0]["count"] = 0
+    window._render_agent_nut_stage(status)
+    assert window.nut_stages._current is None
+    assert "도착 대기" in window.nut_caption._full
