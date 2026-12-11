@@ -47,7 +47,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from eyetoarm_amr.order_runner import NavTarget, Outcome
-from eyetoarm_amr.route_graph import BACKUP, DRIVE, GraphEdge, GraphNode, RouteGraph, Step, wrap_angle
+from eyetoarm_amr.route_graph import BACKUP, DRIVE, LANE_BEYOND_SLOT_M, GraphEdge, GraphNode, RouteGraph, Step, wrap_angle
 from eyetoarm_amr.sim_wait import STALLED, WaitClock, stall_text
 
 DRIVE_MODES = ('direct', 'graph')
@@ -241,6 +241,10 @@ class GraphDriver:
                 return turn, ''
             return None, (f'출발 위치 모름, AMCL ({x:.2f}, {y:.2f})이 {lane} 직선 줄 위라 움직이지 않음'
                           f'(돌 수 없는 줄, 곧게 빠져나오기 안 함: {why}, 사람 확인)')
+        end = self._graph.beyond_lane_end(x, y, self._config.cell_lane_tolerance_m)
+        if end:
+            return None, (f'출발 위치 모름, AMCL ({x:.2f}, {y:.2f})이 {end} 직선 줄 끝 너머(자리 node 너머 '
+                          f'{LANE_BEYOND_SLOT_M:.2f} m 넘음)라 움직이지 않음(navigate·후진 안 함, 사람 확인)')
         node = self._graph.nearest_aisle_node(x, y)
         if node is None:
             return None, '그래프에 통로 node가 없음(위치 모를 때 들어갈 곳 없음)'
@@ -262,7 +266,9 @@ class GraphDriver:
         - 줄 가운데 선에서 옆으로 벗어난 거리 ≤ lane_exit_lateral_tolerance_m
         - 방향이 줄에 들어가는 방향(회전 지점 → 첫 node)과 heading_tolerance_rad 안(BA-11 직진 한도와 같음).
           반대로 서 있으면 후진이 줄 안쪽으로 가므로 거부
-        후진 거리 = 회전 지점에서 줄 방향으로 잰 거리, 상한은 줄 길이(회전 지점 ~ 가장 바깥 node).
+        - 회전 지점에서 줄 방향으로 잰 거리가 0보다 크고 줄 길이 + LANE_BEYOND_SLOT_M 이하(on_lane과 같은 범위)
+        후진 거리 = 회전 지점에서 줄 방향으로 잰 거리 그대로(#733). 줄 길이로 줄이면 자리 node 너머에 선 로봇이 회전 지점에
+        못 미쳐 서는데 그 자리를 회전 지점으로 기록해, 다음 단계가 줄 안에서 돌게 된다.
         """
         cfg = self._config
         lane = next(nodes for nodes in self._graph.lanes if nodes[-1] == slot)
@@ -296,11 +302,14 @@ class GraphDriver:
                           f'{math.degrees(cfg.heading_tolerance_rad):.1f}°를 넘음(줄에 들어가는 방향으로 서 있지 않음)')
         if along <= 0.0:
             return None, f'회전 지점 {turn}보다 바깥({along:.3f} m)이라 줄 안으로 볼 수 없음'
+        if along > length + LANE_BEYOND_SLOT_M:
+            return None, (f'회전 지점 {turn}에서 {along:.3f} m라 줄 길이 {length:.3f} m + 자리 너머 '
+                          f'{LANE_BEYOND_SLOT_M:.2f} m를 넘음(줄 위로 볼 수 없음)')
 
-        # 4) 후진(상한 줄 길이)
-        distance = min(along, length)
-        if distance < along:
-            self._log(f'후진 거리 {along:.3f} m가 줄 길이 {length:.3f} m를 넘어 줄 길이로 줄임')
+        # 4) 후진(잰 거리 그대로, 자리 node 너머면 줄 길이보다 김)
+        distance = along
+        if distance > length:
+            self._log(f'자리 {slot} node 너머 {distance - length:.3f} m: 줄 길이 {length:.3f} m보다 긴 {distance:.3f} m 후진')
         self._log(f'줄 {slot}에서 회전 지점 {turn}까지 돌지 않고 {distance:.3f} m 곧게 후진')
         outcome = self._send_straight('backup', distance)
         if not outcome.ok:

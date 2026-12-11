@@ -565,15 +565,72 @@ def test_lane_back_out_failure_is_refused_and_position_unknown():
     assert motion.calls == [('backup', 2.3, 0.10, 46.0)] and d.at is None
 
 
-def test_lane_back_out_distance_capped_at_lane_length():
-    """멈춘 뒤 새 위치가 줄 끝(CELL_1)보다 안쪽으로 나와도 후진 거리는 줄 길이 4.80 m를 넘지 않는다."""
+def test_lane_back_out_distance_beyond_slot_uses_measured_distance():
+    """멈춘 뒤 새 위치가 줄 끝(CELL_1) node 너머(한도 0.30 m 안)면 줄 길이 4.80 m로 줄이지 않고 잰 거리 5.00 m를 후진해
+    회전 지점에 선다(#733: 줄이면 회전 지점에 못 미쳐 선 채 회전 지점으로 기록됨)."""
     motion = FakeMotion(pose=(0.16, -0.6, HALF_PI))
     d = driver(motion)
-    d._ports.settled_pose = lambda _t: ((0.16, -0.3, HALF_PI), '')   # 회전 지점에서 5.00 m
+    d._ports.settled_pose = lambda _t: ((0.16, -0.3, HALF_PI), '')   # 회전 지점에서 5.00 m(자리 너머 0.20 m)
 
     d.navigate('SHIP_1', NODES['SHIP_1'])
 
-    assert motion.calls[0] == ('backup', 4.8, 0.10, 96.0)
+    assert motion.calls[0] == ('backup', 5.0, 0.10, 100.0)
+
+
+def test_lane_back_out_refused_when_settled_pose_beyond_extension():
+    """멈추기 전 AMCL은 줄 위였어도 멈춘 뒤 새 위치가 자리 너머 0.30 m를 넘으면 후진하지 않고 거부한다."""
+    motion = FakeMotion(pose=(0.16, -0.6, HALF_PI))
+    d = driver(motion)
+    d._ports.settled_pose = lambda _t: ((0.16, -0.15, HALF_PI), '')  # 자리 너머 0.35 m
+
+    out = d.navigate('SHIP_1', NODES['SHIP_1'])
+
+    assert not out.ok and '직선 줄 위' in out.detail and '자리 너머 0.30 m를 넘음' in out.detail
+    assert motion.calls == []
+
+
+@pytest.mark.parametrize('beyond', [0.01, 0.05, 0.25])
+def test_lane_back_out_from_beyond_slot_node(beyond):
+    """도킹해 자리 node(CELL_1)보다 더 들어가 선 로봇(위치 모름)도 줄 위로 보고, 돌지 않고 회전 지점까지 곧게 후진한 뒤
+    길을 이어 간다(#733, Gazebo #729 T4: node 너머 8 mm를 줄 밖으로 봐 줄 안에서 navigate함)."""
+    motion = FakeMotion(pose=(0.16, -0.5 + beyond, HALF_PI))
+    d = driver(motion)
+
+    out = d.navigate('SHIP_1', NODES['SHIP_1'])
+
+    assert out.ok, out.detail
+    distance = round(4.8 + beyond, 3)
+    assert motion.calls[0] == ('backup', distance, 0.10, round(distance / 0.10 * 2.0, 1))
+    assert motion.moves[0][2] == pytest.approx((0.16, -5.3, HALF_PI))      # 회전 지점에 섬
+    assert kinds(motion)[1] == 'nav'                                        # 줄 안에서는 navigate 안 함
+
+
+@pytest.mark.parametrize('beyond', [0.01, 0.05, 0.25])
+def test_lane_back_out_from_beyond_ship_slot_node(beyond):
+    """출하 줄 가장 바깥 자리(SHIP_2) node 너머도 같다."""
+    motion = FakeMotion(pose=(-7.425, -0.35 - beyond, -HALF_PI))
+
+    out = driver(motion).navigate('PARK', NODES['PARK'])
+
+    assert out.ok, out.detail
+    distance = round(2.0 + beyond, 3)
+    assert motion.calls[0] == ('backup', distance, 0.10, round(distance / 0.10 * 2.0, 1))
+    assert motion.moves[0][2] == pytest.approx((-7.425, 1.65, -HALF_PI))
+
+
+def test_lane_back_out_failure_then_next_order_with_wobbling_amcl_never_navigates():
+    """Gazebo #729 T4 재현: CELL_1에 도킹해 있다가 연결부를 다시 띄워(도킹 자리 기억 없음) 후진이 실패한 뒤, AMCL이
+    자리 node 앞뒤로 몇 mm 흔들려도 다음 주문은 줄 위로 보고 다시 곧게 후진만 한다(가까운 통로 node로 navigate 안 함)."""
+    motion = FakeMotion(pose=(0.163, -0.508, HALF_PI), fail={0, 1, 2})
+    d = driver(motion)
+
+    for y in (-0.508, -0.492, -0.49):                     # 자리 node(y −0.50) 앞 8 mm, 너머 8·10 mm
+        motion.pose_value = (0.163, y, HALF_PI)
+        out = d.navigate('SHIP_2', NODES['SHIP_2'])
+        assert not out.ok and '직선 줄 위' in out.detail and '후진 실패' in out.detail
+
+    assert kinds(motion) == ['backup', 'backup', 'backup']
+    assert [c[1] for c in motion.calls] == [4.792, 4.808, 4.81]
 
 
 def test_lane_back_out_stops_on_cancel():
@@ -860,6 +917,55 @@ def test_unknown_position_right_at_ship_turn_point_is_not_on_lane():
     out = driver(motion).navigate('SHIP_1', NODES['SHIP_1'])
     assert out.ok, out.detail
     assert motion.calls[:2] == [('nav', -6.865, 1.65, 0.0), ('nav', -7.425, 1.65, round(-HALF_PI, 4))]
+
+
+@pytest.mark.parametrize('point, lane', [
+    ((0.16, -0.49), 'CELL_1'), ((0.16, -0.45), 'CELL_1'), ((0.16, -0.25), 'CELL_1'),     # CELL_1 node 너머 0.01·0.05·0.25 m
+    ((0.16, 0.49), 'CELL_2'), ((0.16, 0.25), 'CELL_2'),                                 # CELL_2 node 너머(반대 방향)
+    ((-7.425, -0.36), 'SHIP_2'), ((-7.425, -0.60), 'SHIP_2'),                           # 출하 줄 SHIP_2 node 너머
+    ((0.40, -0.30), 'CELL_1'),                                                          # 너머 0.20 m, 옆 0.24 m(옆 한도 0.30 안)
+    ((0.16, -0.15), ''), ((0.16, 0.15), ''), ((-7.425, -0.70), ''),                     # 자리 너머 0.35 m: 한도 0.30 m 넘음
+    ((0.50, -0.30), ''),                                                                # 너머 0.20 m지만 옆 0.34 m
+    ((0.16, -5.25), ''), ((0.16, -5.35), ''), ((-7.425, 1.60), ''), ((-7.425, 1.70), ''),  # 회전 지점 둘레·바깥 그대로
+])
+def test_on_lane_covers_beyond_slot_node_only_up_to_limit(point, lane):
+    """on_lane은 자리 node 너머 0.30 m까지 줄 위로 보고, 그보다 멀거나 회전 지점 둘레·바깥은 줄 밖 그대로다(#733)."""
+    assert graph().on_lane(*point, GraphDriveConfig().cell_lane_tolerance_m) == lane
+
+
+def test_on_lane_beyond_slot_limit_is_a_parameter():
+    """자리 너머 거리는 인자다(0이면 고치기 전처럼 자리 node 너머는 줄 밖)."""
+    g = graph()
+    assert g.on_lane(0.16, -0.49, 0.30, beyond_slot_m=0.0) == ''
+    assert g.on_lane(0.16, -0.15, 0.30, beyond_slot_m=0.40) == 'CELL_1'
+
+
+@pytest.mark.parametrize('pose', [
+    (0.16, -0.15, HALF_PI),       # CELL_1 자리 node 너머 0.35 m
+    (0.40, -0.10, HALF_PI),       # CELL_1 너머 0.40 m, 옆 0.24 m(옆 한도 안)
+    (-7.425, -1.30, -HALF_PI),    # 출하 줄 SHIP_2 너머 0.95 m
+])
+def test_unknown_position_beyond_lane_end_is_refused(pose):
+    """줄 옆 한도 안이면서 자리 node 너머 0.30 m를 넘는 곳(셀 안쪽)은 navigate도 후진도 하지 않고 거부한다(#733)."""
+    motion = FakeMotion(pose=pose)
+
+    out = driver(motion).navigate('SHIP_1', NODES['SHIP_1'])
+
+    assert not out.ok and '줄 끝 너머' in out.detail and '사람 확인' in out.detail
+    assert motion.calls == []
+
+
+@pytest.mark.parametrize('pose', [
+    (0.50, -0.15, HALF_PI),       # CELL_1 너머 0.35 m지만 옆 0.34 m(옆 한도 밖)
+    (-7.425, -1.40, -HALF_PI),    # SHIP_2 너머 1.05 m(줄 끝 너머 한도 1.0 m 밖)
+])
+def test_unknown_position_off_lane_and_not_beyond_end_goes_to_nearest_aisle_node(pose):
+    """줄과 상관없는 곳(옆 한도 밖, 줄 끝 너머 1.0 m 밖)은 지금처럼 가까운 통로 node로 navigate한다."""
+    motion = FakeMotion(pose=pose)
+
+    driver(motion).navigate('SHIP_1', NODES['SHIP_1'])
+
+    assert kinds(motion)[0] == 'nav'
 
 
 # ---------------------------------------------------------------- spin 전 멈춤·새 위치(#612)

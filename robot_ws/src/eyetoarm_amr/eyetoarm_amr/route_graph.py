@@ -41,6 +41,16 @@ BACKUP = 'backup'            # 직선 후진
 SPIN_DRIVE = 'spin_drive'    # 제자리 회전 → 직선 전진
 DRIVE = 'drive'              # 직선 전진(회전 없음, 줄 안쪽으로 이어 감)
 LANE_TOLERANCE_M = 0.05      # 직선 줄 node가 한 직선에서 벗어나도 되는 거리
+# 위치 모를 때 가장 바깥 node(자리) 너머로도 「직선 줄 위」로 보는 거리(#733).
+# 근거: 도킹한 로봇은 자리 node보다 몇 mm 더 들어가 설 수 있다(Gazebo #729 T4: CELL_1 node 너머 8 mm). 그때 줄 밖으로 보면
+# 가까운 통로 node로 navigate해 파레트를 든 채 줄 안에서 돈다. 0.30 m는 파레트 윗판 깊이 0.48 m(layout pallet.deck_size_m)
+# 보다 작아 자리 너머 파레트 몸체 안쪽까지만 덮고, 창고 판에서 마주 보는 셀 자리(CELL_1 y −0.5 ↔ CELL_2 y 0.5, 1.0 m)의
+# 절반 0.50 m보다 작아 두 줄의 연장이 겹치지 않는다.
+LANE_BEYOND_SLOT_M = 0.30
+# 줄 옆 한도 안이면서 자리 너머 LANE_BEYOND_SLOT_M보다 멀고 이 거리 이하인 곳은 「줄 끝 너머」로 보고 움직이지 않는다(#733).
+# 셀·출하 자리 안쪽(파레트 밑·벽 쪽)이라 navigate로 돌면 안 되고, 곧게 후진 거리도 믿을 수 없는 곳이다. 1.0 m는 파레트 윗판 깊이
+# 0.48 m의 두 배 남짓으로, 로봇이 도킹으로 밀려 들어갈 수 있는 깊이보다 넉넉하다. 그보다 먼 곳은 줄과 상관없는 곳으로 본다.
+LANE_END_REFUSE_M = 1.0
 
 CELL_KIND = 'CELL'           # layout slots[].kind: 셀 자리(직선 줄)
 
@@ -149,24 +159,44 @@ class RouteGraph:
                    default=None)
         return best[1] if best else None
 
-    def on_lane(self, x: float, y: float, tolerance_m: float) -> str:
+    def on_lane(self, x: float, y: float, tolerance_m: float, beyond_slot_m: float = LANE_BEYOND_SLOT_M) -> str:
         """(x, y)가 직선 줄(가장 바깥 node ~ 회전 지점 선분에서 tolerance_m 안) 위면 그 바깥 node 이름, 아니면 ''.
 
         회전 지점 둘레는 줄 밖으로 본다(거기서는 돌 수 있음). 둘레 반지름 = tolerance_m와 회전 지점 ~ 줄 첫 node 거리의
         절반 가운데 작은 값(출하 줄은 TP_SHIP ~ PRE_SHIP_1이 0.20 m라 0.10 m, 접근점을 회전 지점으로 잘못 보지 않게).
+        가장 바깥 node(자리) 쪽 끝은 그 node 너머 beyond_slot_m까지 줄 위로 본다(#733, 도킹해 자리 node보다 더 들어간 로봇).
         """
         for lane in self.lanes:
             slot, turn = lane[-1], lane[0]
             near_turn = min(tolerance_m, self.distance(turn, lane[1]) / 2)
             a, b = self.nodes[slot], self.nodes[turn]
             dx, dy = b.x - a.x, b.y - a.y
-            length2 = dx * dx + dy * dy
-            t = ((x - a.x) * dx + (y - a.y) * dy) / length2
-            if not 0.0 <= t < 1.0:
+            length = math.hypot(dx, dy)
+            t = ((x - a.x) * dx + (y - a.y) * dy) / (length * length)
+
+            # 자리 쪽은 자리 node 너머 beyond_slot_m까지(t < 0), 회전 지점 쪽(t ≥ 1)은 줄 밖 그대로
+            if not -beyond_slot_m / length <= t < 1.0:
                 continue
-            gap = abs((x - a.x) * dy - (y - a.y) * dx) / math.sqrt(length2)
-            along_turn = (1.0 - t) * math.sqrt(length2)
+            gap = abs((x - a.x) * dy - (y - a.y) * dx) / length
+            along_turn = (1.0 - t) * length
             if gap <= tolerance_m and along_turn > near_turn:
+                return slot
+        return ''
+
+    def beyond_lane_end(self, x: float, y: float, tolerance_m: float,
+                        beyond_slot_m: float = LANE_BEYOND_SLOT_M, refuse_m: float = LANE_END_REFUSE_M) -> str:
+        """(x, y)가 줄 옆 tolerance_m 안이면서 가장 바깥 node(자리) 너머 beyond_slot_m 초과 refuse_m 이하면 그 node 이름, 아니면 ''.
+
+        on_lane이 ''일 때만 쓴다(다른 줄 위인 곳은 on_lane이 먼저 잡음). 이런 곳에서는 navigate도 후진도 하지 않는다(#733).
+        """
+        for lane in self.lanes:
+            slot, turn = lane[-1], lane[0]
+            a, b = self.nodes[slot], self.nodes[turn]
+            dx, dy = b.x - a.x, b.y - a.y
+            length = math.hypot(dx, dy)
+            beyond = -((x - a.x) * dx + (y - a.y) * dy) / length     # 자리 node 너머로 잰 거리(줄 방향 반대쪽 +)
+            gap = abs((x - a.x) * dy - (y - a.y) * dx) / length
+            if gap <= tolerance_m and beyond_slot_m < beyond <= refuse_m:
                 return slot
         return ''
 
