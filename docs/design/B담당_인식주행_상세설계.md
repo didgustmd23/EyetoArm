@@ -92,7 +92,7 @@
 | 빈 로봇 | 0.40 × 0.30 m 직사각형 | 몸체 |
 | 파레트를 든 뒤 | 0.48 × 0.48 m 정사각형 | 파레트 윗판 |
 
-**정함(2026-12-02):** 바꾸는 시점은 A 들기 노드의 `/amr1/lift/load_state` JSON `lifted: true`(되돌림은 `false`, A 구현 BA-02). 방법은 costmap `footprint` 토픽(`geometry_msgs/Polygon`)을 `local_costmap`·`global_costmap` 둘 다에 발행 — `scripts/b_footprint_switcher.py`, `amr_nav2.launch.py`가 기본으로 띄움. costmap이 이 토픽을 VOLATILE로 받아 늦게 뜨거나 다시 켜지면 한 번 보낸 값을 놓치므로, 지금 외곽을 1초마다 다시 보냄(#276). `lifted`가 true/false가 아니면 경고하고 지금 외곽 유지(#278). **확인:** Jazzy costmap이 `/amr1/local_costmap/footprint`·`/amr1/global_costmap/footprint`를 구독(`ros2 topic info`), 가짜 `lifted: true/false`를 보내 `published_footprint`가 0.43 × 0.33 → 0.52 × 0.52 → 0.43 × 0.33 m로 바뀜(여유 `footprint_padding` 포함).
+**정함(2026-12-02):** 바꾸는 시점은 A 들기 노드의 `/amr1/lift/load_state` JSON `lifted: true`(되돌림은 `false`, A 구현 BA-02). 방법은 costmap `footprint` 토픽(`geometry_msgs/Polygon`)을 `local_costmap`·`global_costmap` 둘 다에 발행 — `scripts/b_footprint_switcher.py`, `amr_nav2.launch.py`가 기본으로 띄움. costmap이 이 토픽을 VOLATILE로 받아 늦게 뜨거나 다시 켜지면 한 번 보낸 값을 놓치므로, 지금 외곽을 1초마다 다시 보냄(#276). `lifted`가 true/false가 아니면 경고하고 지금 외곽 유지(#278). **확인:** Jazzy costmap이 `/amr1/local_costmap/footprint`·`/amr1/global_costmap/footprint`를 구독(`ros2 topic info`), 가짜 `lifted: true/false`를 보내 `published_footprint`가 0.43 × 0.33 → 0.52 × 0.52 → 0.43 × 0.33 m로 바뀜(여유 `footprint_padding` 포함). **바꿈(2026-12-11):** 시점을 `lifted` → `attached`(같은 load_state, null이면 유지)로 당김. `lifted`로 바꾸면 pick 응답 3 ms 뒤 backup이 시작해 국소 지도가 새 외곽 안의 다리 칸(들기 전 찍힘)을 지우기 전 모의 후진이 앞 다리 칸을 지나 「Collision Ahead」(통합 `logs/integration_20261211_084935`, behavior_server·b_footprint_switcher 로그). 붙음은 들기 시간만큼 먼저 와서 지도가 갱신될 틈이 생김. 셀 길 레일(x 0.420)과 든 외곽(여유 포함 x 0.41)의 겹침은 이것으로 풀리지 않음(BD-08). 든 외곽 옆폭을 0.43으로 줄이는 안은 12/11 B 단독 Gazebo에서 시작 방향 1.5°면 실제 파레트가 벨트 상판에 닿아 버림(B 협업 §9.2 12/11 통합 재실행 행).
 
 ### 3.4 주의할 점 (확인한 사실 → 영향)
 
@@ -180,7 +180,7 @@ D §6.4 계산대로 기준 자세로만 들어가면 내려놓기 오차와 도
 | A 연결부 → B | 주행 목표(자리 → 지도 좌표) | Nav2 `navigate_to_pose` 액션 | **A 동의·구현** (BA-01) |
 | A 연결부 → B | 도킹·빠져나오기 | `dock_robot`(`navigate_to_staging_pose: false`) / `undock_robot` 액션. `dock_id` 이름은 BA-04 | **A 동의**, 연결은 12/3~12/6 |
 | B → A | 도킹 완료·실패 | 위 액션 결과 (§4.2) | **A 동의** (BA-01) |
-| A → B | 들기 완료(외곽 바꿀 시점) | `/amr1/lift/load_state` JSON `lifted: true`(되돌림 `false`) | **A 구현** (BA-02) |
+| A → B | 들기 완료(외곽 바꿀 시점) | `/amr1/lift/load_state` JSON `lifted: true`(되돌림 `false`). 12/11부터 외곽 전환은 `attached`(§3.3) | **A 구현** (BA-02) |
 | D → B | 지도, `map` 프레임, 자리별 준비 자세·도킹 목표·허용 오차, 충전소 자세 | 설정 파일 | 정할 것 |
 | E → B | 현재 놓을 상자 표 | `PlaceTable` (E 정의, `eyetoarm_interfaces`) | E 확정 |
 | B → D | 색 상자 관측 | D §7.3 `BinObservation` 필드, 지금 `/b/bin_observations` JSON | **B 동의·구현**, 메시지 파일은 D와 정함 |
@@ -212,8 +212,9 @@ VDA 5050은 A의 로봇 쪽 연결부가 받습니다. B는 VDA 메시지를 직
 | 3·4 | `scripts/b_dock_trials.py` | `dock_robot` N번. 앞뒤·옆·각도 오차, D §6.4 허용 안 여부, 파레트 밀림(`--pallet-model`이면 실제 파레트 기준) | `tests/unit/test_b_dock_trials.py` |
 | 5 | `scripts/b_color_bin_observer.py --selftest` | 투영 영상으로 색 찾기·좌표 | `tests/unit/test_b_color_bin_observer.py` |
 
-**통합 실행 중 AMCL·TF − 정답 기록(2026-12-10 추가):** `integration_stack.launch.py`를 띄운 셸과 같은 `ROS_DOMAIN_ID`·`GZ_PARTITION`(launch 인자로 줬으면 그 값을 export)으로 옆 터미널에서 order 전에 켜고, 끝나면 Ctrl-C(그때까지 표본을 CSV로 씀, 2026-12-10 확인):
-`source /opt/ros/jazzy/setup.bash && python3 scripts/b_amcl_accuracy.py --duration 3600 --period 0.5 --csv logs/<실행 폴더>/amcl_truth_$(date +%H%M%S).csv`
+**통합 실행 중 AMCL·TF − 정답 기록(2026-12-10 추가, 12/11 환경 고침):** 옆 터미널도 스택과 같은 DDS 환경이어야 함. `integration_stack.launch.py`(200~209행)는 하위 프로세스에만 `ROS_AUTOMATIC_DISCOVERY_RANGE=SUBNET`·`FASTRTPS_DEFAULT_PROFILES_FILE=config/dds/fastdds_large_image.xml`(127.0.0.1 유니캐스트 탐색, 내장 전송 끔)을 주고, 새 셸은 `~/.bashrc`의 `LOCALHOST`라 스택 노드를 일부만 찾음(12/11 재실행 0표본). 도메인·파티션은 스택 셸 값(모르면 `tr '\0' '\n' < /proc/<gz pid>/environ | grep -E '^(ROS_DOMAIN_ID|GZ_PARTITION)'`). order 전에 켜고 끝나면 Ctrl-C(그때까지 표본을 CSV로 씀):
+`source /opt/ros/jazzy/setup.bash && export ROS_DOMAIN_ID=<스택과 같음> GZ_PARTITION=<스택과 같음> ROS_AUTOMATIC_DISCOVERY_RANGE=SUBNET FASTRTPS_DEFAULT_PROFILES_FILE=$PWD/config/dds/fastdds_large_image.xml && ros2 daemon stop`
+`python3 scripts/b_amcl_accuracy.py --duration 3600 --period 0.5 --csv logs/<실행 폴더>/amcl_truth_$(date +%H%M%S).csv` (`ros2 daemon stop`은 옛 환경으로 뜬 daemon 때문에 `ros2 node list`가 틀리게 보이지 않게)
 열은 정답 x·y·yaw와 TF·`amcl_pose`의 앞뒤·옆·거리·방향 오차, `still`(멈춤 표본), 공분산. 시각 열 `t_s`는 시작부터 지난 벽시계 초라서, 파일 이름의 시작 시각을 더해 연결부·Nav2 로그 시각과 맞춤.
 
 ### 7.1 실측 기록 (2026-12-02, B 임시 시험 월드 — 저장소에 넣지 않음, 파레트 (3.0, 1.0, 0))
