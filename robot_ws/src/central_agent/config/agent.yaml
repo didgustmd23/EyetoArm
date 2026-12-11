@@ -5,6 +5,7 @@ tick_period_s: 1.0                 # 판단 주기, 시뮬 시계 (§3)
 get_run_poll_period_s: 0.5         # C get_run 조회 주기. 임시(12/2 계약, EA-01 회신)
 stale_after_s: 3.0                 # 사본·놓을 상자 표 「오래됨」 기준. 임시(12/2 계약)
 place_table_republish_s: 1.0       # 놓을 상자 표·잠금 상태 재발행. 임시(12/2 계약)
+status_wall_period_s: 5.0          # 화면용 상태(eyetoarm/agent/status) 벽시계 재발행. 시뮬이 느려도 GUI 유효 15 s 안에 들게(C CE-01)
 
 zone_lock:                         # 구역 이름·자리는 D layout.yaml의 zones·slots[].zone_id(12/2 회의: 자리별 두 구역)
   lease_s: 20.0                    # 임대 시간. 임시(12/2 계약, 분류 팔 한 건 시간을 잰 뒤)

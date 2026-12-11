@@ -25,6 +25,7 @@ from eyetoarm_interfaces.msg import (
     BinCount, PlaceTable, PlaceTableEntry, SortPlanEntry, ZoneLockState,
 )
 from eyetoarm_interfaces.srv import GetSortRun, RecoverRun, SetSortPlan, ZoneLock
+from rclpy.clock import Clock, ClockType
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
@@ -135,6 +136,9 @@ class CentralAgentNode(Node):
         self.create_timer(float(a['get_run_poll_period_s']), self._poll_get_run)
         self.create_timer(float(a['place_table_republish_s']), self._publish_table_and_locks)
         self._tick_timer = self.create_timer(float(a['tick_period_s']), self._on_tick)
+        # 판단 주기는 시뮬 시계라 느린 실행·일시정지 때 상태가 실제 시간으로 드물게 나감 → 화면용으로 벽시계 주기도 보냄(CE-01)
+        self.create_timer(float(a.get('status_wall_period_s', 5.0)), self._publish_status,
+                          clock=Clock(clock_type=ClockType.STEADY_TIME))
         self.get_logger().info(f'central_agent 시작 (설정 {config_dir}): {self.config.summary()}')
         self.get_logger().info(f'사건 기록: {self.log.path or "끔"}, '
                                f'상태 파일: {store.path if store else "끔"}')
