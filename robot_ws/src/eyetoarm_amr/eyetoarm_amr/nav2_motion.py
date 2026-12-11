@@ -6,6 +6,8 @@
   (`drive_on_heading.hpp` 70~73행), BackUp은 둘 다 절댓값을 취해 뒤로 간다(`back_up.cpp` 29~31행). 그래서 둘 다 양수로 보낸다.
 - Spin: `target_yaw` = **지금 방향에서의 상대 각**(`spin.cpp` 88·132행)·`time_allowance`.
 - 결과 `error_code`(예: BackUp 714·DriveOnHeading 723 COLLISION_AHEAD, 711·721 TIMEOUT)를 이름과 함께 실패 설명에 넣는다.
+결과 기다림(#710): 한도 = time_allowance + RESULT_MARGIN_S를 `WaitClock`(시뮬이면 노드 시계)으로 센다. 서버의 time_allowance도
+시뮬 시간이라 느린 시뮬에서 연결부가 먼저 포기하지 않는다(#708). 시계가 멈추면 「시계 멈춤」으로 취소하고 실패.
 취소: 지금 도는 목표 하나를 기억했다가 `cancel()`이 취소한다. 보내기 전·받아들여진 뒤 두 번 취소 여부를 본다(놓치지 않게).
 """
 from __future__ import annotations
@@ -19,15 +21,9 @@ from nav2_msgs.action import BackUp, DriveOnHeading, Spin
 from rclpy.action import ActionClient
 
 from eyetoarm_amr.order_runner import Outcome
+from eyetoarm_amr.sim_wait import DONE, STALLED, WALL_CLOCK, WaitClock, stall_text, wait_future
 
-RESULT_MARGIN_S = 10.0       # 결과 기다림 = time_allowance + 이만큼(서버가 시간 초과를 먼저 내게)
-
-
-def _wait(future, timeout_s: float) -> bool:
-    """rclpy Future가 끝날 때까지 부른 스레드에서 기다린다(실행기는 다른 스레드에서 돈다)."""
-    done = threading.Event()
-    future.add_done_callback(lambda _f: done.set())
-    return done.wait(timeout_s)
+RESULT_MARGIN_S = 10.0       # 결과 기다림 = time_allowance + 이만큼(서버가 시간 초과를 먼저 내게). 같은 시계(#710)
 
 
 def error_names(action_type) -> dict[int, str]:
@@ -59,8 +55,10 @@ class Nav2Motion:
     """세 동작을 부르는 클라이언트(실행 스레드에서 부른다)."""
 
     def __init__(self, node, backup_action: str, drive_action: str, spin_action: str, server_wait_s: float,
-                 cancelled: Callable[[], bool] = lambda: False, callback_group=None):
-        """액션 이름은 로봇 이름공간 기준 상대 이름. cancelled: 지금 order가 취소됐는지."""
+                 cancelled: Callable[[], bool] = lambda: False, callback_group=None,
+                 clock: WaitClock = WALL_CLOCK):
+        """액션 이름은 로봇 이름공간 기준 상대 이름. cancelled: 지금 order가 취소됐는지.
+        clock: 결과 기다림 한도를 재는 시계(#710, 시뮬이면 노드 시계). 서버·목표 전송 기다림은 벽시계 그대로."""
         self._clients = {
             'backup': (ActionClient(node, BackUp, backup_action, callback_group=callback_group), BackUp, backup_action),
             'drive': (ActionClient(node, DriveOnHeading, drive_action, callback_group=callback_group), DriveOnHeading,
@@ -70,6 +68,7 @@ class Nav2Motion:
         self._names = {kind: error_names(action) for kind, (_c, action, _n) in self._clients.items()}
         self._wait_s = server_wait_s
         self._cancelled = cancelled
+        self._clock = clock
         self._lock = threading.Lock()
         self._handle = None
 
@@ -112,7 +111,7 @@ class Nav2Motion:
 
         # 2) 보내고 받아들여졌는지
         send = client.send_goal_async(goal)
-        if not _wait(send, self._wait_s) or send.result() is None:
+        if wait_future(send, self._wait_s) != DONE or send.result() is None:
             return Outcome(False, f'{label} 목표 전송 응답 없음')
         handle = send.result()
         if not handle.accepted:
@@ -124,11 +123,15 @@ class Nav2Motion:
         if self._cancelled():
             handle.cancel_goal_async()
 
-        # 4) 결과(서버 시간 여유 + 여분을 넘으면 취소)
+        # 4) 결과(서버 시간 여유 + 여분을 넘거나 시계가 멈추면 취소). 한도는 self._clock 초(시뮬이면 시뮬 초)
         try:
             result = handle.get_result_async()
             limit = time_s + RESULT_MARGIN_S
-            if not _wait(result, limit):
+            why = wait_future(result, limit, self._clock)
+            if why == STALLED:
+                handle.cancel_goal_async()
+                return Outcome(False, f'{label} 결과 없음({stall_text(self._clock)}), 취소 요청')
+            if why != DONE:
                 handle.cancel_goal_async()
                 return Outcome(False, f'{label} 결과 없음({limit:g} s), 취소 요청')
         finally:

@@ -20,6 +20,8 @@
   못 하면 그 파레트를 「붙음 여부 모름」으로 두고 실패한다(연결부는 움직이지 않고 사람 확인).
   모름은 `lift/load_state`에 `attached: null`(키·형식은 그대로, 값만 null)과 그 파레트 이름으로 싣고 `lifted`는 false.
   그 파레트의 state(`attached`·`detached`)를 다시 받으면 모름은 풀린다.
+- 시간 한도(attach·detach·lift_timeout_s)는 `WaitClock`으로 센다(#710, #708 EA-13). 시뮬(use_sim_time)이면 노드 시계라
+  느린 시뮬에서 들기 판이 다 오르기 전에 포기하지 않는다. 시계가 멈추면 실패 글 끝에 「시계 멈춤」을 붙인다.
 """
 from __future__ import annotations
 
@@ -28,6 +30,8 @@ import threading
 import time
 from dataclasses import dataclass, field
 from typing import Callable
+
+from eyetoarm_amr.sim_wait import STALLED, WaitClock, stall_text
 
 
 @dataclass(frozen=True)
@@ -81,12 +85,14 @@ class LiftSequencer:
 
     def __init__(self, cfg: LiftConfig, io: LiftIO,
                  on_load_change: Callable[[str | None], None] = lambda p: None,
-                 monotonic: Callable[[], float] = time.monotonic):
-        """on_load_change(붙은 파레트 또는 None)는 붙은 파레트나 들림(lifted)이 바뀔 때마다."""
+                 monotonic: Callable[[], float] = time.monotonic, clock: WaitClock | None = None):
+        """on_load_change(붙은 파레트 또는 None)는 붙은 파레트나 들림(lifted)이 바뀔 때마다.
+        clock: 시간 한도 시계(#710, 시뮬이면 노드 시계 + 멈춤 검사). 없으면 monotonic(벽시계)으로 전과 같게."""
         self._cfg = cfg
         self._io = io
         self._on_load_change = on_load_change
-        self._now = monotonic
+        self._clock = clock if clock is not None else WaitClock(monotonic)
+        self._last_stalled = False               # 마지막 기다림이 시계 멈춤으로 끝났는지(실패 글용, busy 잠금 안에서만 씀)
         self._cond = threading.Condition()
         self._busy = threading.Lock()
         self._attached: dict[str, bool | None] = {p: None for p in cfg.pallets}   # None = 상태 못 받음
@@ -175,15 +181,23 @@ class LiftSequencer:
         return lambda: self._lift_pos is not None and abs(self._lift_pos - target) <= tol
 
     def _wait(self, predicate: Callable[[], bool], timeout_s: float) -> bool:
-        """predicate가 참이 될 때까지 기다린다. 한도 안에 되면 True."""
-        deadline = self._now() + timeout_s
+        """predicate가 참이 될 때까지 기다린다. 한도 안에 되면 True. 시계 멈춤으로 끝나면 _last_stalled를 세운다."""
+        deadline = self._clock.deadline(timeout_s)
+        self._last_stalled = False
         with self._cond:
             while not predicate():
-                left = deadline - self._now()
-                if left <= 0:
+                why = deadline.status()
+                if why:
+                    self._last_stalled = why == STALLED
                     return False
-                self._cond.wait(timeout=min(left, 0.1))
+                self._cond.wait(timeout=min(deadline.slice(), 0.1))
             return True
+
+    def _failed(self, text: str, stalled: bool | None = None) -> LiftResult:
+        """시간 초과 실패 결과. 기다림이 시계 멈춤으로 끝났으면 글 끝에 그 사실을 붙인다(#710, 앞 글은 그대로)."""
+        if self._last_stalled if stalled is None else stalled:
+            text += f', {stall_text(self._clock)}'
+        return LiftResult(False, text)
 
     # ── 동작 ─────────────────────────────────────────────────────────
     def pick(self, pallet: str) -> LiftResult:
@@ -216,12 +230,12 @@ class LiftSequencer:
                     with self._cond:
                         self._plugin_added.add(pallet)
                 if not self._wait(lambda: self._attached[pallet] is True, cfg.attach_timeout_s):
-                    return self._give_up_attach(pallet)
+                    return self._give_up_attach(pallet, self._last_stalled)
 
             # 4) 들기 판 올림(lift_up_m 0.05 m ±5 mm)
             self._io.publish_lift(cfg.lift_up_m)
             if not self._wait(self._lift_near(cfg.lift_up_m), cfg.lift_timeout_s):
-                return LiftResult(False, f'들기 판 올림 시간 초과({cfg.lift_timeout_s} s, {self._lift_pos} m), 붙은 채')
+                return self._failed(f'들기 판 올림 시간 초과({cfg.lift_timeout_s} s, {self._lift_pos} m), 붙은 채')
 
             # 5) 올림 확인 = 들기 완료 알림(lifted true)
             self._set_lifted(True)
@@ -229,10 +243,10 @@ class LiftSequencer:
         finally:
             self._busy.release()
 
-    def _give_up_attach(self, pallet: str) -> LiftResult:
+    def _give_up_attach(self, pallet: str, stalled: bool = False) -> LiftResult:
         """붙음 확인 시간 초과: 늦게 붙을 수 있으므로 떼기를 보내고 그 뒤 새로 받은 detached를 기다린다
         (#551 r2·r4, A 결정 「가」). 받음 → 붙지 않음으로 실패, 못 받음 → 붙음 여부 모름으로 두고 실패.
-        busy 잠금을 쥔 채 부른다."""
+        busy 잠금을 쥔 채 부른다. stalled: 붙음 기다림이 시계 멈춤으로 끝났는지(실패 글에 붙임)."""
         cfg = self._cfg
 
         # 1) 보내기 전 받은 수를 적고 떼기 보냄 → 그 뒤 새 detached만 확인(이미 False였던 값은 치지 않음)
@@ -241,7 +255,7 @@ class LiftSequencer:
         self._io.publish_detach(pallet)
         if self._wait(lambda: self._detached_seen[pallet] > seen and self._attached[pallet] is False,
                       cfg.detach_timeout_s):
-            return LiftResult(False, f'붙음 확인 시간 초과({cfg.attach_timeout_s} s), 떼기 확인함, 들지 않음')
+            return self._failed(f'붙음 확인 시간 초과({cfg.attach_timeout_s} s), 떼기 확인함, 들지 않음', stalled)
 
         # 2) 떨어짐을 확인하지 못함: 모름으로 알리고 실패(연결부는 움직이지 않음)
         with self._cond:
@@ -249,8 +263,8 @@ class LiftSequencer:
             self._lifted = False
             held = self._holding_locked()
         self._on_load_change(held)
-        return LiftResult(False, f'붙음 확인 시간 초과({cfg.attach_timeout_s} s), 떼기 확인 안 됨'
-                                 f'({cfg.detach_timeout_s} s), 붙음 여부 모름, 들지 않음')
+        return self._failed(f'붙음 확인 시간 초과({cfg.attach_timeout_s} s), 떼기 확인 안 됨'
+                            f'({cfg.detach_timeout_s} s), 붙음 여부 모름, 들지 않음', stalled or self._last_stalled)
 
     def drop(self, pallet: str) -> LiftResult:
         """들기 판 내림 → 위치 확인 → 떼기 → 떨어짐 확인."""
@@ -269,12 +283,12 @@ class LiftSequencer:
             self._set_lifted(False)
             self._io.publish_lift(cfg.lift_down_m)
             if not self._wait(self._lift_near(cfg.lift_down_m), cfg.lift_timeout_s):
-                return LiftResult(False, f'들기 판 내림 시간 초과({cfg.lift_timeout_s} s), 붙은 채')
+                return self._failed(f'들기 판 내림 시간 초과({cfg.lift_timeout_s} s), 붙은 채')
 
             # 3) 떼기
             self._io.publish_detach(pallet)
             if not self._wait(lambda: self._attached[pallet] is False, cfg.detach_timeout_s):
-                return LiftResult(False, f'떨어짐 확인 시간 초과({cfg.detach_timeout_s} s)')
+                return self._failed(f'떨어짐 확인 시간 초과({cfg.detach_timeout_s} s)')
             return LiftResult(True, f'{pallet} 내림·뗌')
         finally:
             self._busy.release()

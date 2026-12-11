@@ -24,6 +24,16 @@ ROS   Nav2 액션 navigate_to_pose(nav2_msgs/NavigateToPose), 동작 서비스(s
 셀은 회전 지점 TP_CELL_n(뒤 직선 4.15 m는 drive_on_heading 그대로), 출하장은 TP_SHIP, 충전소는 PRE_CHARGER_1. 통로 중간
 node·위치 모를 때 가까운 통로 node로 가는 목표는 기본 BT.
 
+줄 지도 지우기(#727, #725 추천안 1·2): 길 그래프 주행이면 줄 위 backup·drive_on_heading 바로 앞에 local costmap 전체
+지우기 서비스를 부르고 지운 뒤 costmap_raw를 받은 다음 보낸다. 든 채 후진이면 그 앞에 published_footprint가 든 외곽인지
+확인하고 costmap을 두 장 받는다(lane_costmap.py). 지우기 실패는 경고 뒤 진행, 든 외곽 확인 실패는 그 edge 실패.
+lane_costmap_clear false거나 direct면 예전 그대로.
+
+기다림 시계(#710, #708 EA-13): Nav2 결과(nav_timeout_s)·동작 서비스 응답(action_timeout_s)·도킹(dock_timeout_s·
+undock_timeout_s)·Nav2 동작(time_allowance + 10 s)·spin 전 멈춤(settle_timeout_s) 한도는 use_sim_time이면 노드 시계(시뮬 초)로
+센다. 시뮬 시계가 clock_stall_timeout_s(벽시계) 동안 전혀 안 흐르면 「시계 멈춤」으로 실패. use_sim_time이 꺼진 실제 로봇은
+전과 같은 벽시계. 서버 기다림·목표 전송 응답·교대 구역 잠금 호출은 중간 계층 응답이라 벽시계 그대로.
+
 교대 구역 잠금: 기본은 꺼짐(`zone_lock_enabled: false`, 지금 동작 그대로). 켜면 E `ZoneLock` 서비스를 부르는
 zone_lock_client.ZoneLockClient를 쓴다(설정 파일 `zone_lock.zones` 표가 비면 시작하지 않음, §6.3).
 """
@@ -36,8 +46,10 @@ import threading
 import paho.mqtt.client as mqtt
 import rclpy
 from action_msgs.msg import GoalStatus
-from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped
+from geometry_msgs.msg import PolygonStamped, PoseStamped, PoseWithCovarianceStamped
 from nav2_msgs.action import NavigateToPose
+from nav2_msgs.msg import Costmap
+from nav2_msgs.srv import ClearEntireCostmap
 from nav_msgs.msg import Odometry
 from rclpy.action import ActionClient
 from rclpy.callback_groups import ReentrantCallbackGroup
@@ -52,11 +64,18 @@ from std_srvs.srv import Empty, Trigger
 from eyetoarm_amr import vda_messages as vm
 from eyetoarm_amr.connector_core import ConnectorCore, Sources, TopicConfig
 from eyetoarm_amr.docking import DockConfig, DockedSlot, DockPorts, UnderPallet, charger_before_drive, with_docking
-from eyetoarm_amr.graph_drive import DRIVE_MODES, GraphDriveConfig, GraphDriver, MotionPorts, PoseSettler, SettleConfig
+from eyetoarm_amr.graph_drive import (DRIVE_MODES, HEADING_RETRY_MAX, HEADING_TOLERANCE_RAD,
+                                      LANE_EXIT_LATERAL_TOLERANCE_M, GraphDriveConfig, GraphDriver, MotionPorts,
+                                      PoseSettler, SettleConfig)
+from eyetoarm_amr.lane_costmap import (COSTMAP_TIMEOUT_S, FOOTPRINT_PADDING_M, FOOTPRINT_TIMEOUT_S,
+                                       LOADED_FOOTPRINT_M, LaneCostmapConfig, LaneCostmapGuard)
 from eyetoarm_amr.nav2_motion import Nav2Motion
 from eyetoarm_amr.nav2_dock_client import Nav2DockClient
 from eyetoarm_amr.order_runner import NavTarget, NoZoneLock, OrderRunner, Outcome, Ports
 from eyetoarm_amr.settings import load_settings, make_precise_arrival
+from eyetoarm_amr.sim_wait import CLOCK_STALL_S, DONE, STALLED, node_wait_clock, stall_text
+from eyetoarm_amr.sim_wait import wait_future as wait_future_on
+from eyetoarm_amr.route_export import DEFAULT_ROUTE_TOPIC, RouteExporter, route_topic
 from eyetoarm_amr.route_graph import load_layout_graph
 from eyetoarm_amr.zone_lock_client import DEFAULT_SERVICE, RosZoneLockCall, ZoneLockClient, ZoneLockTiming
 
@@ -64,10 +83,8 @@ LATCHED = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability
 
 
 def wait_future(future, timeout_s: float) -> bool:
-    """rclpy Future가 끝날 때까지 실행 스레드에서 기다린다(실행기는 다른 스레드에서 돈다)."""
-    done = threading.Event()
-    future.add_done_callback(lambda _f: done.set())
-    return done.wait(timeout_s)
+    """rclpy Future가 끝날 때까지 실행 스레드에서 벽시계로 기다린다(실행기는 다른 스레드에서 돈다). 서버 응답 기다림용."""
+    return wait_future_on(future, timeout_s) == DONE
 
 
 class VdaConnectorNode(Node):
@@ -90,9 +107,9 @@ class VdaConnectorNode(Node):
             'nav_action': 'navigate_to_pose',
             'nav_frame': 'map',
             'nav_server_wait_s': 5.0,         # 가안
-            'nav_timeout_s': 300.0,           # 가안
+            'nav_timeout_s': 300.0,           # 가안(시뮬이면 시뮬 초, #710)
             'precise_arrival_bt': '',         # B-16 정밀 도착 BT 절대 경로. 빈 값 = 끔(모든 주행 기본 BT)
-            'action_timeout_s': 30.0,         # 가안
+            'action_timeout_s': 30.0,         # 가안(시뮬이면 시뮬 초, #710)
             'pose_topic': 'amcl_pose',
             'drive_to_first_node': True,      # 가안: 첫 node(출발 자리)로도 주행
             'zone_lock_enabled': False,       # 기본 꺼짐. 켜면 E ZoneLock 서비스(§6.3)
@@ -106,8 +123,8 @@ class VdaConnectorNode(Node):
             'dock_action': 'dock_robot',
             'undock_action': 'undock_robot',
             'dock_topic': 'dock/state',       # 들기 노드 dock_check: topic이 보는 도킹 신호(가안 형식: 파레트 이름)
-            'dock_timeout_s': 120.0,          # 가안
-            'undock_timeout_s': 60.0,         # 가안
+            'dock_timeout_s': 120.0,          # 가안(시뮬이면 시뮬 초, #710)
+            'undock_timeout_s': 60.0,         # 가안(시뮬이면 시뮬 초, #710)
             'drive_mode': 'direct',           # #582: direct(order node로 navigate_to_pose 한 번) | graph(길 그래프)
             'route_layout_file': '',          # graph일 때 필수: D config/logistics/layout.yaml 경로
             'backup_action': 'backup',
@@ -121,10 +138,32 @@ class VdaConnectorNode(Node):
             # #612: spin 각을 세기 전 「멈춤(odom) → AMCL 갱신 요청 → 새 위치」 기다림(graph일 때만 씀)
             'odom_topic': 'odom',
             'amcl_update_service': 'request_nomotion_update',   # nav2_amcl std_srvs/Empty
-            'settle_timeout_s': 10.0,         # 가안: 기다림 상한(벽시계). 넘기면 spin 안 하고 그 edge 실패
+            'settle_timeout_s': 10.0,         # 가안: 기다림 상한(시뮬이면 시뮬 초, #710). 넘기면 spin 안 하고 그 edge 실패
             'settle_linear_tolerance_mps': 0.01,    # 가안: 멈춤으로 보는 odom 선속도
             'settle_angular_tolerance_radps': 0.02,  # 가안: 멈춤으로 보는 odom 각속도
             'settle_hold_s': 0.5,             # 가안: 멈춤 조건이 이어져야 하는 시간(메시지 stamp 기준)
+            # BA-11: spin 뒤 직진 전에 다시 잰 줄 방향과의 차 한도·다시 도는 횟수(넘으면 직진하지 않고 그 edge 실패)
+            'heading_tolerance_rad': HEADING_TOLERANCE_RAD,   # B 제안 2°
+            'heading_retry_max': HEADING_RETRY_MAX,           # 가안: 첫 spin 뒤 다시 돌기 횟수
+            # #715: 위치 모를 때 줄 위에서 곧게 빠져나오는 옆 거리 한도(방향 한도는 heading_tolerance_rad)
+            'lane_exit_lateral_tolerance_m': LANE_EXIT_LATERAL_TOLERANCE_M,   # 든 파레트 ↔ 벨트 틈 0.05 m
+            # #710: 시뮬 시계(/clock)가 이 벽시계 초 동안 전혀 안 흐르면 기다림을 「시계 멈춤」으로 끝냄(use_sim_time일 때만)
+            'clock_stall_timeout_s': CLOCK_STALL_S,
+            # #721: 길 그래프 주행(graph)이 펼친 주문 길을 MQTT JSON으로 냄(C 대시보드용, A 제안). direct면 쓰지 않음
+            'order_route_enabled': True,      # 가안(보고서에서 제안): 켜짐
+            'order_route_topic': DEFAULT_ROUTE_TOPIC,   # {serial} = serial_number
+            # #727(#725 추천안 1·2): 줄 위 backup·drive_on_heading 바로 앞에 local costmap을 지우고 새 지도를 기다림,
+            # 든 채 후진이면 그 앞에 발행 외곽이 든 외곽인지 확인. graph일 때만 씀(direct·강의실 판은 그대로)
+            'lane_costmap_clear': True,       # 가안(#727 지시): 켜짐. false면 예전 동작
+            'lane_costmap_timeout_s': COSTMAP_TIMEOUT_S,      # 가안: 지운 뒤 새 지도 기다림 한도(근거 lane_costmap.py)
+            'lane_footprint_timeout_s': FOOTPRINT_TIMEOUT_S,  # 가안: 든 외곽 전환 기다림 한도. 넘으면 후진 안 함
+            'lane_clear_service': 'local_costmap/clear_entirely_local_costmap',
+            'lane_costmap_topic': 'local_costmap/costmap_raw',
+            'lane_footprint_topic': 'local_costmap/published_footprint',
+            'loaded_footprint_m': list(LOADED_FOOTPRINT_M),   # B b_footprint_switcher.py PALLET(앞뒤, 좌우)
+            'footprint_padding_m': FOOTPRINT_PADDING_M,       # Nav2 local costmap footprint_padding(기본 0.01)
+            # #732: 충전소 dock_robot 성공 뒤 충전 서비스 전에 멈춤을 기다리는 상한(시뮬 시각, graph + 도킹 nav2일 때만)
+            'charger_settle_s': 2.0,          # 가안. 0이면 기다리지 않음. 벽시계 상한은 settle_timeout_s
         }
         for name, value in p.items():
             self.declare_parameter(name, value)
@@ -143,6 +182,8 @@ class VdaConnectorNode(Node):
         self._nav_wait = float(g('nav_server_wait_s'))
         self._nav_timeout = float(g('nav_timeout_s'))
         self._action_timeout = float(g('action_timeout_s'))
+        # 결과 한도 시계(#710): use_sim_time이면 노드 시계 + 멈춤 검사, 아니면 벽시계(전과 같음)
+        self._wait_clock = node_wait_clock(self, float(g('clock_stall_timeout_s')))
 
         # 2) 다른 노드에서 오는 값
         self._lock = threading.Lock()
@@ -166,6 +207,8 @@ class VdaConnectorNode(Node):
         self._motion = None                                # 그래프 주행의 backup·drive_on_heading·spin(#582)
         self._settler: PoseSettler | None = None           # 그래프 주행 spin 전 멈춤·새 위치 기다림(#612, graph일 때만)
         self._graph_driver: GraphDriver | None = None      # 길 그래프 주행(graph일 때만, 칸 들어가기·나오기에도 씀)
+        self._route_exporter: RouteExporter | None = None  # 주문 길 MQTT 내보내기(graph이고 켰을 때만, #721)
+        self._lane_guard: LaneCostmapGuard | None = None   # 줄 직선 동작 앞 지도 지우기(graph이고 켰을 때만, #727)
         docked_slot = DockedSlot()
 
         # 4) 연결부 중심(MQTT 발행은 아래 클라이언트)
@@ -175,7 +218,8 @@ class VdaConnectorNode(Node):
         under_pallet = UnderPallet()
         if dock_cfg.mode == 'nav2':
             dock_client = Nav2DockClient(self, g('dock_action'), g('undock_action'), self._nav_wait,
-                                         float(g('dock_timeout_s')), float(g('undock_timeout_s')), group)
+                                         float(g('dock_timeout_s')), float(g('undock_timeout_s')), group,
+                                         clock=self._wait_clock)
             self._pub_dock = self.create_publisher(String, g('dock_topic'), LATCHED)
             self._pub_dock.publish(String(data=''))                  # 시작할 때는 도킹 아님
             dock_ports = DockPorts(dock=dock_client.dock, undock=dock_client.undock,
@@ -192,6 +236,13 @@ class VdaConnectorNode(Node):
             dock_ports.leave_slot = self._graph_driver.leave_slot
             settle_timeout = float(g('settle_timeout_s'))
             dock_ports.drop_pose = lambda: self._settler.wait(settle_timeout)
+            # 충전소 도킹 뒤 충전 서비스 전에 멈춤 기다림(#732): 도킹 서버는 접촉 순간 성공을 돌려줌
+            charger_settle = float(g('charger_settle_s'))
+            if not 0.0 <= charger_settle < math.inf:
+                raise ValueError(f'charger_settle_s는 0 이상 유한한 수: {charger_settle}')
+            if charger_settle > 0.0:
+                dock_ports.charger_settle = lambda: self._settler.wait_stopped(charger_settle, settle_timeout)
+                self.get_logger().info(f'충전소 도킹 뒤 정지 기다림: 시뮬 {charger_settle:.1f} s까지')
             self.get_logger().info(f'칸까지 들어가 내려놓기: {self._graph_driver.drive_in_slots}')
         self._log_drop_zone(dock_cfg.drop_zone, dock_ports is not None and self._graph_driver is not None)
         ports = Ports(navigate=navigate, run_action=with_docking(self._run_action, dock_cfg, dock_ports),
@@ -247,31 +298,111 @@ class VdaConnectorNode(Node):
                                   settings.turn_allowed_nodes)
         config = GraphDriveConfig(float(g('straight_speed_mps')), float(g('straight_time_factor')),
                                   float(g('spin_time_allowance_s')), float(g('cell_lane_tolerance_m')),
-                                  float(g('departure_tolerance_rad')), float(g('settle_timeout_s')))
+                                  float(g('departure_tolerance_rad')), float(g('settle_timeout_s')),
+                                  float(g('heading_tolerance_rad')), int(g('heading_retry_max')),
+                                  float(g('lane_exit_lateral_tolerance_m')))
         cancelled = lambda: self._core.runner.cancel_requested  # noqa: E731
         self._motion = Nav2Motion(self, g('backup_action'), g('drive_on_heading_action'), g('spin_action'),
-                                  self._nav_wait, cancelled=cancelled, callback_group=group)
+                                  self._nav_wait, cancelled=cancelled, callback_group=group, clock=self._wait_clock)
 
         # 2) spin 전 멈춤·새 위치 기다림(#612): odom 구독, AMCL 갱신 요청 클라이언트
         settle_cfg = SettleConfig(float(g('settle_linear_tolerance_mps')), float(g('settle_angular_tolerance_radps')),
                                   float(g('settle_hold_s')))
         update_client = self.create_client(Empty, g('amcl_update_service'), callback_group=group)
-        self._settler = PoseSettler(lambda: self._request_amcl_update(update_client), settle_cfg)
+        self._settler = PoseSettler(lambda: self._request_amcl_update(update_client), settle_cfg,
+                                    clock=self._wait_clock)
         self.create_subscription(Odometry, g('odom_topic'), self._on_odom, 10, callback_group=group)
 
-        # 3) 주행 함수
-        # 마지막 navigate는 order nodeId로 불러 정밀 도착 BT를 고르게 하고(#608), 그 밖은 'graph'(정밀 대상 아님)
+        # 3) 줄 위 직선 동작 앞 지도 지우기(#727). 꺼져 있으면 None(직선 동작 앞에 아무것도 안 함)
+        self._lane_guard = self._make_lane_guard(g, group)
+
+        # 4) 주행 함수
+        # 마지막 navigate는 order nodeId로 불러 정밀 도착 BT를 고르게 하고(#608), 그 밖은 'graph'(정밀 대상 아님).
+        # 그래프 주행이 도킹 자리에서 떠나면 도킹 자리 기억을 지운다(BA-12)
         ports = MotionPorts(navigate=lambda target, node_id: self._navigate(node_id or 'graph', target),
                             backup=self._motion.backup, drive_on_heading=self._motion.drive_on_heading,
                             spin=self._motion.spin, pose=self._get_pose, settled_pose=self._settler.wait,
-                            docked_slot=lambda: docked_slot.node_id, cancelled=cancelled)
-        driver = GraphDriver(graph, ports, config, self._map_id, log=lambda text: self.get_logger().info(text))
+                            docked_slot=lambda: docked_slot.node_id, leave_docked=docked_slot.clear,
+                            cancelled=cancelled)
+        if self._lane_guard is not None:
+            ports.before_straight = self._lane_guard.before_straight
+        self._route_exporter = self._make_route_exporter(g)
+        driver = GraphDriver(graph, ports, config, self._map_id, log=lambda text: self.get_logger().info(text),
+                             on_route=self._route_exporter.on_route if self._route_exporter is not None else None,
+                             warn=lambda text: self.get_logger().warn(text))
         self._graph_driver = driver
         self.get_logger().info(f'길 그래프 주행: node {len(graph.nodes)}개, 직선 줄 {graph.lanes}, 회전 허용 {sorted(graph.turn_allowed)}')
         if self._precise.enabled:
             self.get_logger().info('길 그래프 주행 정밀 도착: 정밀 대상 order node로 가는 길의 마지막 navigate에만 '
                                    '(셀 TP_CELL_n, 출하장 TP_SHIP, 충전소 PRE_CHARGER_1)')
         return driver.navigate
+
+    def _make_lane_guard(self, g, group) -> LaneCostmapGuard | None:
+        """줄 직선 동작 앞 지도 지우기(#727). lane_costmap_clear false면 None(시작할 때 한 줄로 남김).
+
+        구독(costmap_raw·published_footprint)은 실행기 콜백에서 값만 넘기고, 기다림은 order 실행 스레드의
+        before_straight가 한다(한 스레드 실행기 전제, main 주석).
+        """
+        log = self.get_logger()
+        if not bool(g('lane_costmap_clear')):
+            log.warn('줄 지도 지우기 안 함: lane_costmap_clear false(줄 직선 동작 앞에 local costmap을 지우지 않음)')
+            return None
+
+        size = tuple(float(v) for v in g('loaded_footprint_m'))
+        config = LaneCostmapConfig(True, float(g('lane_costmap_timeout_s')), float(g('lane_footprint_timeout_s')),
+                                   size, float(g('footprint_padding_m')))
+        client = self.create_client(ClearEntireCostmap, g('lane_clear_service'), callback_group=group)
+        ros_clock = self.get_clock()
+        guard = LaneCostmapGuard(lambda: self._clear_costmap(client, config.costmap_timeout_s),
+                                 now=lambda: ros_clock.now().nanoseconds * 1e-9, clock=self._wait_clock,
+                                 loaded=self._get_attached, config=config, log=log.info, warn=log.warn)
+
+        # costmap_raw 발행은 신뢰·한 장(transient_local)이라 신뢰·휘발로 받으면 맞는다. 옛 한 장은 stamp로 걸러짐
+        raw_qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE)
+        self.create_subscription(Costmap, g('lane_costmap_topic'),
+                                 lambda msg: guard.on_costmap(_stamp_s(msg.header.stamp)), raw_qos,
+                                 callback_group=group)
+        self.create_subscription(PolygonStamped, g('lane_footprint_topic'),
+                                 lambda msg: guard.on_footprint(_stamp_s(msg.header.stamp),
+                                                                [(p.x, p.y) for p in msg.polygon.points]),
+                                 10, callback_group=group)
+        log.info(f'줄 지도 지우기: {g("lane_clear_service")}, 새 지도 한도 {config.costmap_timeout_s:g} s, '
+                 f'든 외곽 {size[0]:.2f} x {size[1]:.2f} m(+여유 {config.footprint_padding_m:g}), '
+                 f'외곽 한도 {config.footprint_timeout_s:g} s')
+        return guard
+
+    def _clear_costmap(self, client, timeout_s: float) -> str:
+        """local costmap 전체 지우기 서비스를 부르고 응답까지 기다린다(order 실행 스레드). 성공 '', 실패 설명."""
+        if not client.wait_for_service(timeout_sec=1.0):
+            return f'서비스 {client.srv_name} 없음'
+
+        future = client.call_async(ClearEntireCostmap.Request())
+        why = wait_future_on(future, timeout_s, self._wait_clock)
+        if why == STALLED:
+            return f'{client.srv_name} 응답 없음({stall_text(self._wait_clock)})'
+        if why != DONE:
+            return f'{client.srv_name} 응답 없음({timeout_s:g} s)'
+        if future.exception() is not None:
+            return f'{client.srv_name} 오류 {future.exception()!r}'
+        return ''
+
+    def _make_route_exporter(self, g) -> RouteExporter | None:
+        """주문 길 내보내기(#721). 꺼져 있으면 None(시작할 때 한 줄로 남김). 토픽이 틀리면 ValueError."""
+        log = self.get_logger()
+        if not bool(g('order_route_enabled')):
+            log.info('주문 길 내보내기 안 함: order_route_enabled false')
+            return None
+        topic = route_topic(g('order_route_topic'), g('serial_number'))
+
+        def order_info() -> tuple[str, int]:
+            """지금 orderId·orderUpdateId(주행 중에만 불림, 그때는 연결부 중심이 이미 있음)."""
+            snap = self._core.runner.snapshot()
+            return snap['orderId'], snap['orderUpdateId']
+
+        exporter = RouteExporter(self._route_publish, topic, g('manufacturer'), g('serial_number'), self._map_id,
+                                 order_info, warn=log.warn, info=log.info)
+        log.info(f'주문 길 내보내기: {topic} (QoS 0, retained, mapId {self._map_id})')
+        return exporter
 
     def _log_drop_zone(self, zone, drive_in: bool) -> None:
         """바닥 구역 검사를 하는지 시작할 때 한 줄로 남긴다(검사하지 않는 것이 조용히 지나가지 않게)."""
@@ -329,6 +460,8 @@ class VdaConnectorNode(Node):
         client.subscribe([(self._core.topics.topic('order'), 0), (self._core.topics.topic('instantActions'), 0)])
         self._core.publish_connection('ONLINE')
         self._core.publish_state()
+        if self._route_exporter is not None:          # 옛 실행이 남긴 retained 길 치우기(이번 실행에서 길을 보내기 전만)
+            self._route_exporter.clear_if_idle()
 
     def _on_mqtt_message(self, _client, _userdata, msg) -> None:
         """받은 MQTT 메시지를 토픽에 따라 order·instantActions로 나눈다(paho 수신 스레드, 오래 막지 않음)."""
@@ -341,11 +474,20 @@ class VdaConnectorNode(Node):
         if info.rc != mqtt.MQTT_ERR_SUCCESS:
             self.get_logger().debug(f'MQTT 발행 못 함 rc={info.rc} {topic}')
 
+    def _route_publish(self, topic: str, payload: str, qos: int, retain: bool) -> None:
+        """주문 길 발행(#721). 못 보내면 예외(RouteExporter가 경고로 남기고 주행은 계속)."""
+        info = self._mqtt.publish(topic, payload, qos=qos, retain=retain)
+        if info.rc != mqtt.MQTT_ERR_SUCCESS:
+            raise ConnectionError(f'MQTT 발행 못 함 rc={info.rc}({mqtt.error_string(info.rc)})')
+
     def shutdown_connection(self) -> None:
-        """정상 종료: OFFLINE을 보내고 끊는다(마지막 메시지는 안 나감). 잠금 갱신도 멈춘다."""
+        """정상 종료: 주문 길 retained를 지우고 OFFLINE을 보내고 끊는다(마지막 메시지는 안 나감). 잠금 갱신도 멈춘다."""
         close = getattr(self._zone_lock, 'close', None)
         if close is not None:
             close()
+        # 주문 길 지우기를 OFFLINE보다 먼저 낸다(같은 연결로 차례대로 나가므로 OFFLINE을 기다리면 이것도 나감)
+        if self._route_exporter is not None:
+            self._route_exporter.clear()
         try:
             info = self._mqtt.publish(self._core.topics.topic('connection'),
                                       self._core.connection_payload('OFFLINE'), qos=1, retain=True)
@@ -479,10 +621,14 @@ class VdaConnectorNode(Node):
         if self._core.runner.cancel_requested:
             handle.cancel_goal_async()
 
-        # 4) 결과(한도 넘으면 취소)
+        # 4) 결과(한도를 넘거나 시계가 멈추면 취소). 한도는 self._wait_clock 초(시뮬이면 시뮬 초, #710)
         try:
             result = handle.get_result_async()
-            if not wait_future(result, self._nav_timeout):
+            why = wait_future_on(result, self._nav_timeout, self._wait_clock)
+            if why == STALLED:
+                handle.cancel_goal_async()
+                return Outcome(False, f'Nav2 {stall_text(self._wait_clock)}, 취소 요청' + why_bt)
+            if why != DONE:
                 handle.cancel_goal_async()
                 return Outcome(False, f'Nav2 시간 초과({self._nav_timeout} s), 취소 요청' + why_bt)
         finally:
@@ -519,14 +665,23 @@ class VdaConnectorNode(Node):
         if not client.wait_for_service(timeout_sec=self._nav_wait):
             return Outcome(False, f'서비스 {service} 없음')
 
+        # 응답 한도는 self._wait_clock 초(#710): 들기 노드도 시뮬 시간으로 기다리므로 같은 시계
         future = client.call_async(Trigger.Request())
-        if not wait_future(future, self._action_timeout) or future.result() is None:
+        why = wait_future_on(future, self._action_timeout, self._wait_clock)
+        if why == STALLED:
+            return Outcome(False, f'{service} 응답 없음({stall_text(self._wait_clock)})')
+        if why != DONE or future.result() is None:
             return Outcome(False, f'{service} 응답 없음({self._action_timeout} s)')
         res = future.result()
         unused = {k: v for k, v in params.items() if k != 'loadId'}     # loadId는 서비스 이름에 이미 씀
         if unused:
             self.get_logger().info(f'{action_type} 매개변수(쓰지 않음): {unused}')
         return Outcome(bool(res.success), res.message)
+
+
+def _stamp_s(stamp) -> float:
+    """builtin_interfaces/Time → 초."""
+    return stamp.sec + stamp.nanosec * 1e-9
 
 
 def main():
