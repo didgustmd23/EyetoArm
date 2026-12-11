@@ -6,11 +6,11 @@ docks:
   CELL_1:
     type: pallet_dock
     frame: map
-    pose: [0.16, -0.50, 1.5708]
+    pose: [0.16, -0.50, 0.0]    # #728 A D-20: 서쪽 통로에서 +x 진입(옛 1.5708)
   CELL_2:
     type: pallet_dock
     frame: map
-    pose: [0.16, 0.50, -1.5708]
+    pose: [0.16, 0.50, 0.0]     # #728 A D-20: 서쪽 통로에서 +x 진입(옛 −1.5708)
   SHIP_1:
     type: pallet_dock
     frame: map

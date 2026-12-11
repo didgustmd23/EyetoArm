@@ -165,15 +165,16 @@ def fit_rail(pts, n_pred, c_pred, rng=None):
 def seat_from_rail(fit, d, seat_nom):
     """레일 맞춤 + 자리↔레일 거리 d + TF로 본 자리(lidar 기준 x, y, yaw) → 자리 (x, y, yaw) lidar 기준.
 
-    옆(레일 법선)과 방향은 레일로, 앞뒤(레일 방향)는 TF로 본 자리를 투영.
+    레일 법선 쪽 위치와 방향은 레일로, 레일 방향 위치는 TF로 본 자리를 투영.
+    방향: 자리 θ는 레일과 나란하거나(옛 y 방향 진입) 수직(#728 A D-20 +x 진입, 레일이 앞에 있음)이라
+    레일 방향 + k·90° 중 TF로 본 자리 방향에 가장 가까운 값(TF 방향 오차 45° 미만 가정, 실측 3°·문턱 GATE_YAW_RAD 10°).
     """
     n, c = fit["n"], fit["c"]
     t = np.array([-n[1], n[0]])
-    h = np.array([math.cos(seat_nom[2]), math.sin(seat_nom[2])])
-    if t @ h < 0:
-        t = -t
     p = (c - d) * n + float(t @ np.asarray(seat_nom[:2])) * t
-    return float(p[0]), float(p[1]), math.atan2(t[1], t[0])
+    rail_yaw = math.atan2(t[1], t[0])
+    k = round(wrap(seat_nom[2] - rail_yaw) / (math.pi / 2))   # #728: 옛 코드는 레일 방향(k 0·2)만 써서 +x 진입에서 90° 틀림
+    return float(p[0]), float(p[1]), wrap(rail_yaw + k * math.pi / 2)
 
 
 def select_seat(base, seats):

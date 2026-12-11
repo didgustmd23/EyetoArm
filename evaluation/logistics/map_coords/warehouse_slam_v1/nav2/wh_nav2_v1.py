@@ -248,13 +248,17 @@ def cmd_check(a):
     # 「든」 판정은 파레트를 들고 지나가는 edge 만 의미. 충전소 갈래는 빈 로봇만.
     empty_only = {"PRE_CHARGER_1", "CHARGER_1", "PRE_PARK", "PARK"}
     rail = []
+    # #728 D-20: 셀 도킹 edge = 셀 자리 ↔ 그 접근점. 셀을 +x 로 들어가면 접근점 x 가 0.16 이 아니므로 x 대신 이름 쌍으로 가림
+    cell_dock_pairs = {frozenset((a["slot_id"], a["node_id"])) for a in lay["approach_points"]
+                       if a["slot_id"] in ("CELL_1", "CELL_2")}
     for r in rows:
         a_, b_ = r["edge"].split("→")
         r["carry_applies"] = not ({a_, b_} & empty_only)
+        # 옛 y 방향 셀 직선(x 0.16) 규칙. #728 +x 진입 뒤로는 해당 edge 없음(옛 그래프 대조용으로 남김)
         on_cell_line = all(abs(nodes[n][0] - 0.16) < 1e-6 for n in (a_, b_))
         bad_e = r["empty"] in ("막힘",)
         bad_c = r["carry_applies"] and r["carry"] in ("막힘",)
-        if (bad_e or bad_c) and on_cell_line and {a_, b_} & {"CELL_1", "CELL_2"}:
+        if (bad_e or bad_c) and frozenset((a_, b_)) in cell_dock_pairs:
             r["note"] = "KNOWN 도킹 edge: 최소 여유 지점 = 자리 파레트 자체(월드 pallet_p*, 로봇이 그 아래로 들어감)"
             rail.append(r["edge"])
         elif (bad_e or bad_c) and on_cell_line:
@@ -464,10 +468,11 @@ def _graph():
 
 
 # 충전·주차 접근점은 맨 끝(TOUR_TAIL)에서 잼: 시작 직후(생성 자세 0.15 m 옆, AMCL 센서 갱신 전)는 정확도 근거가 안 됨(main 033244).
+# #728 A D-20: 셀 회전 지점이 통로와 바로 이어져 AISLE_R_E·AISLE_L_E 경유를 뺌
 TOUR = ["AISLE_B_L", "TP_SHIP_1", "PRE_SHIP_1", "TP_SHIP_1", "TP_SHIP_2", "PRE_SHIP_2",
-        "TP_SHIP_2", "AISLE_R_F", "AISLE_R_E", "TP_CELL_1", "PRE_CELL_1", "TP_CELL_1", "AISLE_R_E", "AISLE_R_F",
-        "TP_SHIP_2", "TP_SHIP_1", "AISLE_B_L", "AISLE_L_F", "AISLE_L_E", "TP_CELL_2", "PRE_CELL_2", "TP_CELL_2",
-        "AISLE_L_E", "AISLE_L_F", "AISLE_B_L"]
+        "TP_SHIP_2", "AISLE_R_F", "TP_CELL_1", "PRE_CELL_1", "TP_CELL_1", "AISLE_R_F",
+        "TP_SHIP_2", "TP_SHIP_1", "AISLE_B_L", "AISLE_L_F", "TP_CELL_2", "PRE_CELL_2", "TP_CELL_2",
+        "AISLE_L_F", "AISLE_B_L"]
 # 같은 자리(-6.225, 2.95)를 두 ID 로 따로 도착·계측(같은 정지 근거를 두 ID 에 쓰지 않음)
 TOUR_TAIL = ["PRE_CHARGER_1", "AISLE_B_L", "VX_STAGE_B", "PRE_PARK", "AISLE_B_L"]
 
@@ -526,8 +531,8 @@ TOURS = {
     "full": None,
     "n4_ship_charger": ["AISLE_B_L", "TP_SHIP_1", "PRE_SHIP_1", "TP_SHIP_1", "TP_SHIP_2", "PRE_SHIP_2", "TP_SHIP_2",
                         "TP_SHIP_1", "AISLE_B_L"] + VERIFY_TOUR + TOUR_TAIL,
-    "cell1": ["AISLE_B_L", "TP_SHIP_1", "TP_SHIP_2", "AISLE_R_F", "AISLE_R_E", "TP_CELL_1", "PRE_CELL_1"],
-    "cell2": ["AISLE_B_L", "AISLE_L_F", "AISLE_L_E", "TP_CELL_2", "PRE_CELL_2"],
+    "cell1": ["AISLE_B_L", "TP_SHIP_1", "TP_SHIP_2", "AISLE_R_F", "TP_CELL_1", "PRE_CELL_1"],   # #728: AISLE_R_E 뺌
+    "cell2": ["AISLE_B_L", "AISLE_L_F", "TP_CELL_2", "PRE_CELL_2"],                           # #728: AISLE_L_E 뺌
 }
 
 
