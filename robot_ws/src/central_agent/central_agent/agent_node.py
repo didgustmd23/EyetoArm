@@ -146,6 +146,8 @@ class CentralAgentNode(Node):
             return None
         client = mqtt.Client(client_id='central_agent', clean_session=True)
         client.on_connect = self._mqtt_on_connect
+        # 비정상 종료면 브로커가 retained 상태를 지움(EF-05: 다음 실행 시작 때 옛 실행 상태가 보이지 않게)
+        client.will_set(self.core.status_topic, b'', qos=1, retain=True)
         client.on_message = lambda _c, _u, msg: self._inbox.put((msg.topic, msg.payload))
         client.reconnect_delay_set(min_delay=1, max_delay=10)
         client.connect_async(str(m['host']), int(m['port']), keepalive=30)
@@ -327,6 +329,12 @@ class CentralAgentNode(Node):
 
     def destroy_node(self) -> None:
         if self._mqtt is not None:
+            # 정상 종료는 will이 안 나가므로 직접 retained 상태를 지움(EF-05). 실패해도 기록 닫기는 계속
+            try:
+                if self._mqtt.is_connected():
+                    self._mqtt.publish(self.core.status_topic, b'', qos=1, retain=True).wait_for_publish(1.0)
+            except (RuntimeError, ValueError) as e:
+                self.get_logger().warn(f'retained 상태 지우기 실패: {e}')
             self._mqtt.loop_stop()
             self._mqtt.disconnect()
         self.log.close()
