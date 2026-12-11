@@ -33,6 +33,10 @@ A 로봇 실행 상세설계 §6.2 「길 그래프 따라 달리기」(A 결정
 - 칸까지 들어가 내려놓기(A 결정 2026-12-09): 출하 칸처럼 설정 직선 줄 끝의 자리(drive_in_slots)에서는 `drop` 차례에
   연결부가 enter_slot(접근점 → 칸 중심 직선 전진) → 들기 drop → leave_slot(칸 → 접근점 직선 후진)을 부른다.
   길 찾기 도착은 그대로 접근점이다(같은 자리의 pick은 지금처럼 접근점에서 도킹). 들어가기가 실패하면 내리지 않는다.
+- 주문 길 알림(#721, A 제안): on_route를 넣으면 길을 펼친 때·단계가 바뀔 때·끝날 때 RouteUpdate를 넘긴다(연결부가 MQTT로
+  내보냄, route_export.py). 칸 들어가기·나오기도 한 단계짜리 길로 알린다. 알림 함수의 예외는 경고 로그만 남기고 주행은
+  그대로 이어 간다(주행 동작·결과는 알림과 관계없음). 길을 펼치기 전 움직임(가까운 통로 node로 가기, 줄에서 곧게
+  빠져나오기)은 길에 넣지 않는다.
 """
 from __future__ import annotations
 
@@ -43,7 +47,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from eyetoarm_amr.order_runner import NavTarget, Outcome
-from eyetoarm_amr.route_graph import BACKUP, DRIVE, GraphEdge, RouteGraph, Step, wrap_angle
+from eyetoarm_amr.route_graph import BACKUP, DRIVE, GraphEdge, GraphNode, RouteGraph, Step, wrap_angle
 from eyetoarm_amr.sim_wait import STALLED, WaitClock, stall_text
 
 DRIVE_MODES = ('direct', 'graph')
@@ -67,6 +71,13 @@ HEADING_RETRY_MAX = 2
 # 그보다 크게 벗어난 것은 들어간 뒤에 무언가(부딪힘·미끄러짐) 있었다는 뜻이라 사람 확인으로 남긴다.
 # 들기 상태를 주행부가 모르므로(연결부가 넘기지 않음) 든 경우에 맞춘 작은 값 하나를 쓴다.
 LANE_EXIT_LATERAL_TOLERANCE_M = 0.05
+
+# 주문 길 알림 상태(#721). 끝난 상태 셋 가운데 하나로 한 번의 주행(navigate·enter_slot·leave_slot 한 번)이 끝난다
+ROUTE_RUNNING = 'running'
+ROUTE_DONE = 'done'
+ROUTE_FAILED = 'failed'
+ROUTE_CANCELLED = 'cancelled'
+ROUTE_STATUSES = (ROUTE_RUNNING, ROUTE_DONE, ROUTE_FAILED, ROUTE_CANCELLED)
 
 
 @dataclass(frozen=True)
@@ -102,6 +113,36 @@ class GraphDriveConfig:
         return distance / self.straight_speed_mps * self.straight_time_factor
 
 
+@dataclass(frozen=True)
+class RouteUpdate:
+    """주문 길 알림 하나(#721). ROS·MQTT 없음, 연결부가 JSON으로 바꿈(route_export.py).
+
+    route_seq: 주행 한 번(navigate·enter_slot·leave_slot 한 번)마다 1씩 느는 번호(1부터). 같은 번호 = 같은 길.
+    order_node_id: 이번 주행의 order node(칸 들어가기·나오기면 그 칸). nodes: 길의 그래프 node(출발 node부터 차례로).
+    steps: 부를 동작 단계(순서대로). current_step: 지금(또는 멈춘) 단계 번호(0부터, 다 마치면 len(steps)).
+    detail: 끝난 설명(실패·취소 사유, 성공 설명). 길을 펼치기 전에 끝나면 nodes·steps가 비어 있다.
+    """
+
+    route_seq: int
+    order_node_id: str
+    status: str
+    nodes: tuple[GraphNode, ...] = ()
+    steps: tuple[Step, ...] = ()
+    current_step: int = 0
+    detail: str = ''
+
+
+@dataclass
+class _RouteProgress:
+    """주행 한 번의 길 진행(그 주행을 부른 스레드만 씀)."""
+
+    route_seq: int
+    order_node_id: str
+    nodes: tuple[GraphNode, ...] = ()
+    steps: tuple[Step, ...] = ()
+    current_step: int = 0
+
+
 @dataclass
 class MotionPorts:
     """Nav2 동작(연결부가 넣음, 시험에서 가짜). 모두 끝까지 기다리고 Outcome을 돌려준다."""
@@ -126,15 +167,22 @@ class GraphDriver:
     """그래프로 길을 펼쳐 달리는 주행 함수(`navigate(node_id, target)`)."""
 
     def __init__(self, graph: RouteGraph, ports: MotionPorts, config: GraphDriveConfig | None = None,
-                 map_id: str = 'map', log: Callable[[str], None] = lambda _t: None):
-        """graph: 길 그래프. map_id: 통로 node로 갈 때 쓰는 지도 이름."""
+                 map_id: str = 'map', log: Callable[[str], None] = lambda _t: None,
+                 on_route: Callable[[RouteUpdate], None] | None = None, warn: Callable[[str], None] | None = None):
+        """graph: 길 그래프. map_id: 통로 node로 갈 때 쓰는 지도 이름.
+
+        on_route: 주문 길 알림 함수(#721, None이면 알리지 않음). warn: 경고 로그(없으면 log).
+        """
         self._graph = graph
         self._ports = ports
         self._config = config or GraphDriveConfig()
         self._map_id = map_id
         self._log = log
+        self._on_route = on_route
+        self._warn = warn if warn is not None else log
         self._lock = threading.Lock()
         self._at: str | None = None            # 지난 주행이 닿은 그래프 node(모르면 None)
+        self._route_seq = 0                    # 주문 길 알림 번호(주행 한 번마다 +1, #721)
 
     @property
     def drive_in_slots(self) -> dict[str, str]:
@@ -150,6 +198,13 @@ class GraphDriver:
     def _set_at(self, node: str | None) -> None:
         with self._lock:
             self._at = node
+
+    def _new_route(self, node_id: str, nodes: tuple[GraphNode, ...] = (),
+                   steps: tuple[Step, ...] = ()) -> _RouteProgress:
+        """주행 한 번의 길 진행을 새 번호로 만든다."""
+        with self._lock:
+            self._route_seq += 1
+            return _RouteProgress(self._route_seq, node_id, nodes, steps)
 
     # ── 출발 ─────────────────────────────────────────────────────────
     def _start_node(self, slot: str) -> tuple[str | None, str]:
@@ -252,16 +307,18 @@ class GraphDriver:
     # ── 주행 ─────────────────────────────────────────────────────────
     def navigate(self, node_id: str, target: NavTarget) -> Outcome:
         """order node 하나로 간다(OrderRunner Ports.navigate). 실패하면 위치를 모름으로 둔다."""
+        progress = self._new_route(node_id)
         try:
-            outcome = self._navigate(node_id, target)
+            outcome = self._navigate(node_id, target, progress)
         except Exception as exc:               # 동작 함수 예외도 실패로 보고(위치 모름으로 두고 내용을 남김)
             outcome = Outcome(False, f'그래프 주행 예외 {type(exc).__name__}: {exc}')
         if not outcome.ok:
             self._set_at(None)
+        self._route_end(progress, outcome)
         return outcome
 
-    def _navigate(self, node_id: str, target: NavTarget) -> Outcome:
-        """길 펼치기 → 단계 실행."""
+    def _navigate(self, node_id: str, target: NavTarget, progress: _RouteProgress) -> Outcome:
+        """길 펼치기 → 단계 실행. progress: 길 알림용 진행(펼친 길·지금 단계를 여기에 적음)."""
         # 1) 도착 node
         goal = self._graph.destination_of(node_id)
         if goal is None:
@@ -274,6 +331,7 @@ class GraphDriver:
         slot = self._ports.docked_slot()
         if slot and slot == node_id:
             self._log(f'그래프 주행 {node_id}: 이미 그 자리에 도킹해 있어 움직이지 않음')
+            progress.nodes = (self._graph.nodes[slot],) if slot in self._graph.nodes else ()
             return Outcome(True, f'{node_id} 도착(이미 그 자리에 도킹해 있음, 움직이지 않음)')
 
         # 3) 출발 node
@@ -288,16 +346,22 @@ class GraphDriver:
             return Outcome(False, f'길 없음 {start} → {goal}')
         steps = self._graph.steps(route, target.theta, (target.x, target.y))
         self._log(f'그래프 길 {node_id}: ' + ' → '.join([start] + [e.end for e in route]))
+        progress.nodes = tuple(self._graph.nodes[name] for name in [start] + [e.end for e in route])
+        progress.steps = tuple(steps)
+        self._route_send(progress, ROUTE_RUNNING)
 
         # 5) 회전 금지 node에서 방향이 맞는지(움직이기 전에)
         why = self._check_departures(steps)
         if why:
             return Outcome(False, why)
 
-        # 6) 단계마다(사이마다 취소 확인)
-        for step in steps:
+        # 6) 단계마다(사이마다 취소 확인). 단계가 바뀌면 알림(첫 단계는 길 펼친 알림이 대신함)
+        for index, step in enumerate(steps):
             if self._ports.cancelled():
                 return Outcome(False, f'cancelOrder: {step.edge.start}→{step.edge.end} 앞에서 멈춤')
+            if index > 0:
+                progress.current_step = index
+                self._route_send(progress, ROUTE_RUNNING)
 
             # 도킹 자리에서 떠나는 첫 단계 직전에 도킹 자리 기억을 지운다(BA-12). 실패해도 다시 채우지 않는다
             if leaving_dock:
@@ -311,6 +375,7 @@ class GraphDriver:
                 return Outcome(False, f'edge {step.edge.start}→{step.edge.end} {step.kind} 실패{straight}: '
                                       f'{outcome.detail}')
 
+        progress.current_step = len(steps)
         self._set_at(goal)
         return Outcome(True, f'{node_id} 도착(그래프 {goal}, edge {len(route)}개)')
 
@@ -326,6 +391,20 @@ class GraphDriver:
         if approach is None:
             return None
 
+        # 접근점 → 칸 한 단계짜리 길(알림용, 실행은 아래 _enter_slot)
+        edge = GraphEdge(approach, node_id, DRIVE, straight=True)
+        step = Step('drive', edge, distance=self._graph.distance(approach, node_id),
+                    departure=self._graph.heading(approach, node_id))
+        progress = self._new_route(node_id, (self._graph.nodes[approach], self._graph.nodes[node_id]), (step,))
+        self._route_send(progress, ROUTE_RUNNING)
+        outcome = self._enter_slot(node_id, approach, step)
+        if outcome.ok:
+            progress.current_step = 1
+        self._route_end(progress, outcome)
+        return outcome
+
+    def _enter_slot(self, node_id: str, approach: str, step: Step) -> Outcome:
+        """enter_slot의 실행(위치 확인 → 방향 확인 → 곧게 전진)."""
         # 1) 지난 주행이 그 접근점에 닿았어야 함(어디서 얼마나 갈지 모르면 움직이지 않음)
         at = self.at
         if at != approach:
@@ -333,9 +412,6 @@ class GraphDriver:
                                   f'움직이지 않음')
 
         # 2) 접근점에서는 돌 수 없음: 로봇이 이미 줄 방향을 보고 있어야 함
-        edge = GraphEdge(approach, node_id, DRIVE, straight=True)
-        step = Step('drive', edge, distance=self._graph.distance(approach, node_id),
-                    departure=self._graph.heading(approach, node_id))
         why = self._check_departures([step])
         if why:
             return Outcome(False, why)
@@ -353,15 +429,51 @@ class GraphDriver:
         approach = self._graph.drive_in_slots.get(node_id)
         if approach is None:
             return None
-        at = self.at
-        if at != node_id:
-            return Outcome(False, f'칸 {node_id}에서 나오려는데 그래프 위치 {at}, 움직이지 않음')
 
+        # 칸 → 접근점 한 단계짜리 길(알림용)
         step = Step('backup', GraphEdge(node_id, approach, BACKUP, straight=True),
                     distance=self._graph.distance(node_id, approach))
-        outcome = self._straight(step, 'backup', f'칸 {node_id}에서 나오기')
-        self._set_at(approach if outcome.ok else None)
+        progress = self._new_route(node_id, (self._graph.nodes[node_id], self._graph.nodes[approach]), (step,))
+        self._route_send(progress, ROUTE_RUNNING)
+
+        at = self.at
+        if at != node_id:
+            outcome = Outcome(False, f'칸 {node_id}에서 나오려는데 그래프 위치 {at}, 움직이지 않음')
+        else:
+            outcome = self._straight(step, 'backup', f'칸 {node_id}에서 나오기')
+            self._set_at(approach if outcome.ok else None)
+        if outcome.ok:
+            progress.current_step = 1
+        self._route_end(progress, outcome)
         return outcome
+
+    # ── 주문 길 알림(#721) ───────────────────────────────────────────
+    def _route_send(self, progress: _RouteProgress, status: str, detail: str = '') -> None:
+        """알림 하나를 넘긴다. 알림 함수가 예외를 내도 주행은 그대로 이어 간다(경고 로그만)."""
+        if self._on_route is None:
+            return
+        update = RouteUpdate(progress.route_seq, progress.order_node_id, status, progress.nodes, progress.steps,
+                             progress.current_step, detail)
+        try:
+            self._on_route(update)
+        except Exception as exc:               # 알림 실패가 주행을 멈추지 않게: 내용을 남기고 이어 감
+            self._warn(f'주문 길 알림 실패(주행은 계속) {progress.order_node_id} {status}: '
+                       f'{type(exc).__name__}: {exc}')
+
+    def _route_end(self, progress: _RouteProgress, outcome: Outcome) -> None:
+        """주행 한 번이 끝남: 성공이면 done, 취소면 cancelled, 그 밖의 실패는 failed."""
+        if self._on_route is None:
+            return
+        if outcome.ok:
+            status = ROUTE_DONE
+        else:
+            try:
+                cancelled = self._ports.cancelled()
+            except Exception as exc:           # 취소 여부를 못 읽어도 끝 알림은 보냄(실패로)
+                self._warn(f'주문 길 알림: 취소 여부 읽기 예외 {type(exc).__name__}: {exc}, failed로 알림')
+                cancelled = False
+            status = ROUTE_CANCELLED if cancelled else ROUTE_FAILED
+        self._route_send(progress, status, outcome.detail)
 
     def _straight(self, step: Step, action: str, what: str) -> Outcome:
         """직선 동작 하나(drive·backup)를 부르고 설명을 붙인다. 취소됐거나 예외면 실패."""

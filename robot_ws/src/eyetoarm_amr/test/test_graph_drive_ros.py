@@ -80,9 +80,19 @@ def connector(request):
 
     param: drive_mode 문자열, (drive_mode, precise_arrival_bt) 짝, NO_AMCL_UPDATE(graph, 갱신 서비스 없음),
     또는 NO_MODE_ARGS(drive_mode·route_layout_file 인자 없음 = 길 그래프 주행이 없던 때와 같은 실행 인자).
+    #721 주문 길: 사전 {'broker': True}면 graph로, MQTT를 시험 브로커(route_broker 고정 장치, 18830~18832)에 붙이고,
+    {'route': False}면 order_route_enabled false.
     #612: 가짜 odom(멈춤, 0.05 s마다)을 내고, 가짜 AMCL 갱신 서비스는 불리면 마지막 set_pose 자세를 새 stamp로 넣는다.
     """
     param = getattr(request, 'param', 'graph')
+    mqtt_port = 1                                 # 닿지 않는 포트(브로커 연결 실패)
+    route_args = []
+    if isinstance(param, dict):
+        if param.get('broker'):
+            mqtt_port = request.getfixturevalue('route_broker')
+        if param.get('route') is False:
+            route_args = ['-p', 'order_route_enabled:=false']
+        param = 'graph'
     amcl_update = param != NO_AMCL_UPDATE
     param = 'graph' if param == NO_AMCL_UPDATE else param
     mode, bt = param if isinstance(param, tuple) else (param, '')
@@ -91,7 +101,8 @@ def connector(request):
     names = {k: f'/graph_test_{k}_{tag}' for k in ('nav', 'backup', 'drive', 'spin', 'odom', 'amcl_update')}
     rclpy.init(args=['--ros-args', '-p', f'nav_action:={names["nav"]}', '-p', f'backup_action:={names["backup"]}',
                      '-p', f'drive_on_heading_action:={names["drive"]}', '-p', f'spin_action:={names["spin"]}',
-                     '-p', 'mqtt_port:=1', '-p', 'nav_server_wait_s:=2.0', *mode_args, '-p', f'config_file:={CONFIG}',
+                     '-p', f'mqtt_port:={mqtt_port}', '-p', 'nav_server_wait_s:=2.0', *mode_args, *route_args,
+                     '-p', f'config_file:={CONFIG}',
                      '-p', f'odom_topic:={names["odom"]}', '-p', f'amcl_update_service:={names["amcl_update"]}',
                      '-p', 'settle_timeout_s:=3.0']
                + (['-p', f'precise_arrival_bt:={bt}'] if bt else []))     # 빈 값은 ROS 인자로 못 넘김(기본 '')

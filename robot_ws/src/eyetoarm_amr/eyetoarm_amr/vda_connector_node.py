@@ -66,6 +66,7 @@ from eyetoarm_amr.order_runner import NavTarget, NoZoneLock, OrderRunner, Outcom
 from eyetoarm_amr.settings import load_settings, make_precise_arrival
 from eyetoarm_amr.sim_wait import CLOCK_STALL_S, DONE, STALLED, node_wait_clock, stall_text
 from eyetoarm_amr.sim_wait import wait_future as wait_future_on
+from eyetoarm_amr.route_export import DEFAULT_ROUTE_TOPIC, RouteExporter, route_topic
 from eyetoarm_amr.route_graph import load_layout_graph
 from eyetoarm_amr.zone_lock_client import DEFAULT_SERVICE, RosZoneLockCall, ZoneLockClient, ZoneLockTiming
 
@@ -139,6 +140,9 @@ class VdaConnectorNode(Node):
             'lane_exit_lateral_tolerance_m': LANE_EXIT_LATERAL_TOLERANCE_M,   # 든 파레트 ↔ 벨트 틈 0.05 m
             # #710: 시뮬 시계(/clock)가 이 벽시계 초 동안 전혀 안 흐르면 기다림을 「시계 멈춤」으로 끝냄(use_sim_time일 때만)
             'clock_stall_timeout_s': CLOCK_STALL_S,
+            # #721: 길 그래프 주행(graph)이 펼친 주문 길을 MQTT JSON으로 냄(C 대시보드용, A 제안). direct면 쓰지 않음
+            'order_route_enabled': True,      # 가안(보고서에서 제안): 켜짐
+            'order_route_topic': DEFAULT_ROUTE_TOPIC,   # {serial} = serial_number
         }
         for name, value in p.items():
             self.declare_parameter(name, value)
@@ -182,6 +186,7 @@ class VdaConnectorNode(Node):
         self._motion = None                                # 그래프 주행의 backup·drive_on_heading·spin(#582)
         self._settler: PoseSettler | None = None           # 그래프 주행 spin 전 멈춤·새 위치 기다림(#612, graph일 때만)
         self._graph_driver: GraphDriver | None = None      # 길 그래프 주행(graph일 때만, 칸 들어가기·나오기에도 씀)
+        self._route_exporter: RouteExporter | None = None  # 주문 길 MQTT 내보내기(graph이고 켰을 때만, #721)
         docked_slot = DockedSlot()
 
         # 4) 연결부 중심(MQTT 발행은 아래 클라이언트)
@@ -287,13 +292,34 @@ class VdaConnectorNode(Node):
                             spin=self._motion.spin, pose=self._get_pose, settled_pose=self._settler.wait,
                             docked_slot=lambda: docked_slot.node_id, leave_docked=docked_slot.clear,
                             cancelled=cancelled)
-        driver = GraphDriver(graph, ports, config, self._map_id, log=lambda text: self.get_logger().info(text))
+        self._route_exporter = self._make_route_exporter(g)
+        driver = GraphDriver(graph, ports, config, self._map_id, log=lambda text: self.get_logger().info(text),
+                             on_route=self._route_exporter.on_route if self._route_exporter is not None else None,
+                             warn=lambda text: self.get_logger().warn(text))
         self._graph_driver = driver
         self.get_logger().info(f'길 그래프 주행: node {len(graph.nodes)}개, 직선 줄 {graph.lanes}, 회전 허용 {sorted(graph.turn_allowed)}')
         if self._precise.enabled:
             self.get_logger().info('길 그래프 주행 정밀 도착: 정밀 대상 order node로 가는 길의 마지막 navigate에만 '
                                    '(셀 TP_CELL_n, 출하장 TP_SHIP, 충전소 PRE_CHARGER_1)')
         return driver.navigate
+
+    def _make_route_exporter(self, g) -> RouteExporter | None:
+        """주문 길 내보내기(#721). 꺼져 있으면 None(시작할 때 한 줄로 남김). 토픽이 틀리면 ValueError."""
+        log = self.get_logger()
+        if not bool(g('order_route_enabled')):
+            log.info('주문 길 내보내기 안 함: order_route_enabled false')
+            return None
+        topic = route_topic(g('order_route_topic'), g('serial_number'))
+
+        def order_info() -> tuple[str, int]:
+            """지금 orderId·orderUpdateId(주행 중에만 불림, 그때는 연결부 중심이 이미 있음)."""
+            snap = self._core.runner.snapshot()
+            return snap['orderId'], snap['orderUpdateId']
+
+        exporter = RouteExporter(self._route_publish, topic, g('manufacturer'), g('serial_number'), self._map_id,
+                                 order_info, warn=log.warn, info=log.info)
+        log.info(f'주문 길 내보내기: {topic} (QoS 0, retained, mapId {self._map_id})')
+        return exporter
 
     def _log_drop_zone(self, zone, drive_in: bool) -> None:
         """바닥 구역 검사를 하는지 시작할 때 한 줄로 남긴다(검사하지 않는 것이 조용히 지나가지 않게)."""
@@ -351,6 +377,8 @@ class VdaConnectorNode(Node):
         client.subscribe([(self._core.topics.topic('order'), 0), (self._core.topics.topic('instantActions'), 0)])
         self._core.publish_connection('ONLINE')
         self._core.publish_state()
+        if self._route_exporter is not None:          # 옛 실행이 남긴 retained 길 치우기(이번 실행에서 길을 보내기 전만)
+            self._route_exporter.clear_if_idle()
 
     def _on_mqtt_message(self, _client, _userdata, msg) -> None:
         """받은 MQTT 메시지를 토픽에 따라 order·instantActions로 나눈다(paho 수신 스레드, 오래 막지 않음)."""
@@ -363,11 +391,20 @@ class VdaConnectorNode(Node):
         if info.rc != mqtt.MQTT_ERR_SUCCESS:
             self.get_logger().debug(f'MQTT 발행 못 함 rc={info.rc} {topic}')
 
+    def _route_publish(self, topic: str, payload: str, qos: int, retain: bool) -> None:
+        """주문 길 발행(#721). 못 보내면 예외(RouteExporter가 경고로 남기고 주행은 계속)."""
+        info = self._mqtt.publish(topic, payload, qos=qos, retain=retain)
+        if info.rc != mqtt.MQTT_ERR_SUCCESS:
+            raise ConnectionError(f'MQTT 발행 못 함 rc={info.rc}({mqtt.error_string(info.rc)})')
+
     def shutdown_connection(self) -> None:
-        """정상 종료: OFFLINE을 보내고 끊는다(마지막 메시지는 안 나감). 잠금 갱신도 멈춘다."""
+        """정상 종료: 주문 길 retained를 지우고 OFFLINE을 보내고 끊는다(마지막 메시지는 안 나감). 잠금 갱신도 멈춘다."""
         close = getattr(self._zone_lock, 'close', None)
         if close is not None:
             close()
+        # 주문 길 지우기를 OFFLINE보다 먼저 낸다(같은 연결로 차례대로 나가므로 OFFLINE을 기다리면 이것도 나감)
+        if self._route_exporter is not None:
+            self._route_exporter.clear()
         try:
             info = self._mqtt.publish(self._core.topics.topic('connection'),
                                       self._core.connection_payload('OFFLINE'), qos=1, retain=True)
