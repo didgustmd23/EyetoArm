@@ -255,8 +255,6 @@ def generate_launch_description():
                                           "기본 포트를 남이 쓰면 거부 / multi: 경고만 하고 시작"),
         DeclareLaunchArgument("arm", default_value="true",
                               description="false면 UR5e·제어기·카메라 없이 월드와 /clock 다리만 띄움(sim_sort_cell에 그대로 넘김)"),
-        DeclareLaunchArgument("camera_rate_hz", default_value="40",
-                              description="링크·그리퍼 카메라 주기(Hz, sim_sort_cell에 그대로 넘김). 기본 40 = 이전 값"),
         DeclareLaunchArgument("logistics", default_value="false",
                               description="true면 중앙 에이전트의 놓을 상자 표로 분류(sort_goal_receiver --logistics)"),
         DeclareLaunchArgument("zone_lock", default_value="false",
@@ -288,8 +286,7 @@ def generate_launch_description():
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(str(SIM_LAUNCH)),
             launch_arguments={"gui": gui, "world": LaunchConfiguration("world"),
-                              "arm": LaunchConfiguration("arm"),
-                              "camera_rate_hz": LaunchConfiguration("camera_rate_hz")}.items(),
+                              "arm": LaunchConfiguration("arm")}.items(),
         ),
 
         GroupAction(actions=[

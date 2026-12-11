@@ -42,7 +42,6 @@ def generate_launch_description():
         ' link_camera_rpy:="', LaunchConfiguration("link_camera_rpy"), '"',
         ' gripper_camera_xyz:="', LaunchConfiguration("gripper_camera_xyz"), '"',
         ' gripper_camera_rpy:="', LaunchConfiguration("gripper_camera_rpy"), '"',
-        " camera_rate_hz:=", LaunchConfiguration("camera_rate_hz"),
     ])
     robot_description = {"robot_description": ParameterValue(description, value_type=str)}
 
@@ -68,9 +67,6 @@ def generate_launch_description():
                               description="robotiq_85_base_link 기준 앞면 중앙 매립 RGB-D 카메라 위치(m). 1/3 그리퍼 앞면 z 0.030 m 기준(xacro 기본값과 같음)"),
         DeclareLaunchArgument("gripper_camera_rpy", default_value="0 -1.57079632679 0",
                               description="그리퍼 기준 자세(rad), 기본값은 손가락 전방(+Z)을 봄"),
-        DeclareLaunchArgument("camera_rate_hz", default_value="40",
-                              description="링크·그리퍼 카메라 주기(Hz, xacro camera_rate_hz). 기본 40 = 이전 값. "
-                                          "월드의 전경 카메라 주기는 월드 SDF가 정한다(통합 launch는 월드 사본에서 같은 값으로 맞춤)"),
         # 대용량 영상용 DDS 설정(모듈 설명 참고). LOCALHOST에서는 rmw가 전송 설정을 덮어쓰므로 SUBNET과 함께 준다
         SetEnvironmentVariable("ROS_AUTOMATIC_DISCOVERY_RANGE", "SUBNET"),
         SetEnvironmentVariable("FASTRTPS_DEFAULT_PROFILES_FILE", str(DDS_PROFILE)),

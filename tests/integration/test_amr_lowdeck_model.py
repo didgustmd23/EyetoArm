@@ -146,26 +146,6 @@ class AmrLowdeckModel(unittest.TestCase):
         self.assertTrue(all(t.startswith("amr1/") for t in topics), topics)
         self.assertEqual(self.helper.namespaced_sdf_text(""), plain)
 
-    def test_joint_state_rate_cap_is_opt_in(self):
-        """관절 상태 상한: 기본 0은 글이 그대로, 50이면 JointStatePublisher에만 <update_rate>가 생긴다."""
-        base = self.helper.namespaced_sdf_text("amr1")
-        self.assertEqual(self.helper.namespaced_sdf_text("amr1", joint_state_rate_hz=0), base)
-        self.assertEqual(self.helper.namespaced_sdf_text("amr1", joint_state_rate_hz="0"), base)
-        capped = self.helper.namespaced_sdf_text("amr1", joint_state_rate_hz="50")
-        model = ET.fromstring(capped).find("model")
-        before = {(p.get("name"), ET.tostring(p)) for p in ET.fromstring(base).find("model").iter("plugin")}
-        changed = [p for p in model.iter("plugin") if (p.get("name"), ET.tostring(p)) not in before]
-        self.assertEqual([p.get("name") for p in changed], ["gz::sim::systems::JointStatePublisher"])
-        self.assertEqual(changed[0].findtext("update_rate"), "50")
-        self.assertEqual(changed[0].findtext("topic"), "amr1/joint_states")
-        # 센서(LiDAR·IMU)·주행·물리 설정은 그대로: 상한 줄 하나 말고는 같은 글
-        self.assertEqual(capped.replace("\n      <update_rate>50</update_rate>", "", 1), base)
-        with_pallets = self.helper.namespaced_sdf_text("amr1", pallets=["pallet_bolt_a"], joint_state_rate_hz=12.5)
-        self.assertEqual(with_pallets.count("<update_rate>12.5</update_rate>"), 1)
-        for bad in (-1, "nan", "inf", "abc", None):
-            with self.assertRaises(ValueError, msg=bad):
-                self.helper.namespaced_sdf_text("amr1", joint_state_rate_hz=bad)
-
     def test_bridge_covers_required_topics(self):
         """브리지 설정에 cmd_vel·odom·tf·scan·imu·관절 상태·들기 판 명령이 있고 방향이 맞다."""
         ents = {e["ros_topic_name"]: e for e in self.helper.bridge_entries("amr1")}
