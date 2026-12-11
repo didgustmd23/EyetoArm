@@ -47,3 +47,15 @@ def test_names_are_independent_and_answered_calls_never_expire():
     assert calls.finish(run) == (True, None)
     now[0] += 5.0
     assert calls.expired() == [('recover_run', '1/4')]
+
+
+def test_per_call_timeout_waits_longer_for_slow_service():
+    # EF-09: 팔 복구 응답은 3 s 넘게 걸려도 잃은 것으로 치면 안 됨
+    now, fn = clock()
+    calls = Calls(2.0, fn)
+    calls.start('get_run')
+    rec = calls.start('recover_run', 'k', 30.0)
+    now[0] += 5.0
+    assert calls.expired() == [('get_run', None)]
+    assert calls.busy('recover_run')
+    assert calls.finish(rec) == (True, 'k')

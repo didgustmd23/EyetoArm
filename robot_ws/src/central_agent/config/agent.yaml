@@ -54,6 +54,7 @@ ros:                               # 이름은 임시(12/2 안건 #2, 담당자 
   zone_lock_state_topic: /central_agent/zone_lock_state
   bin_count_depth: 3               # A 값 「상자 수 이상」(안건 #9)
   service_timeout_s: 2.0           # C 서비스 응답을 기다리는 시간. 넘으면 잃은 것으로(#264)
+  recover_timeout_s: 30.0          # 팔 복구(recover_run)만: 팔을 움직이고 답해 2 s로는 끊김(EF-09, 12/11 3.6 s 넘게 걸림). 벽시계
 
 state_file: outputs/central_agent/state.json   # §9. 저장소 최상위 기준(.gitignore /outputs/)
 event_log_dir: outputs/central_agent/logs   # §10. 저장소 최상위 기준(.gitignore /outputs/)

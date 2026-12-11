@@ -121,6 +121,7 @@ class CentralAgentNode(Node):
         self._recover = self.create_client(RecoverRun, r['recover_run_service'])
         # 보낸 서비스 요청: 시간 안에 응답이 없으면 잃은 것으로 처리(#264)
         self._calls = Calls(float(r.get('service_timeout_s', 2.0)))
+        self._recover_timeout_s = float(r.get('recover_timeout_s', 30.0))
         self.create_service(ZoneLock, r['zone_lock_service'], self._on_zone_lock)
         # ROS 출력
         self._pub_table = self.create_publisher(PlaceTable, r['place_table_topic'], _latched())
@@ -290,7 +291,7 @@ class CentralAgentNode(Node):
         if not self._recover.service_is_ready():
             self.get_logger().warn(self.core.on_recover_result(key, False, 'NO_SERVICE'))
             return
-        token = self._calls.start('recover_run', key)
+        token = self._calls.start('recover_run', key, self._recover_timeout_s)
         fut = self._recover.call_async(RecoverRun.Request(
             lock_id=req['lock_id'], initiator=req['initiator'],
             auto_recovery_switch=req['auto_recovery_switch']))

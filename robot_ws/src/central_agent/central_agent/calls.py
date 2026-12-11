@@ -18,6 +18,7 @@ class _Call:
     name: str
     sent_s: float
     payload: Any
+    timeout_s: float
 
 
 class Calls:
@@ -27,9 +28,11 @@ class Calls:
         self._calls: dict[int, _Call] = {}
         self._seq = 0
 
-    def start(self, name: str, payload: Any = None) -> int:
+    def start(self, name: str, payload: Any = None, timeout_s: float | None = None) -> int:
+        """timeout_s를 주면 이 요청만 그 시간을 기다린다(팔을 움직이는 복구처럼 오래 걸리는 것, EF-09)."""
         self._seq += 1
-        self._calls[self._seq] = _Call(name, self._clock(), payload)
+        self._calls[self._seq] = _Call(name, self._clock(), payload,
+                                       self.timeout_s if timeout_s is None else timeout_s)
         return self._seq
 
     def finish(self, token: int) -> tuple[bool, Any]:
@@ -40,11 +43,11 @@ class Calls:
     def busy(self, name: str) -> bool:
         """그 이름의 요청이 아직 시간 안에 기다리는 중인지."""
         now = self._clock()
-        return any(c.name == name and now - c.sent_s <= self.timeout_s
+        return any(c.name == name and now - c.sent_s <= c.timeout_s
                    for c in self._calls.values())
 
     def expired(self) -> list[tuple[str, Any]]:
         """시간이 지난 요청을 꺼낸다(이름, payload). 꺼낸 것은 다시 나오지 않는다."""
         now = self._clock()
-        gone = [t for t, c in self._calls.items() if now - c.sent_s > self.timeout_s]
+        gone = [t for t, c in self._calls.items() if now - c.sent_s > c.timeout_s]
         return [(self._calls[t].name, self._calls.pop(t).payload) for t in gone]
