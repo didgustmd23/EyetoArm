@@ -24,6 +24,11 @@ ROS   Nav2 액션 navigate_to_pose(nav2_msgs/NavigateToPose), 동작 서비스(s
 셀은 회전 지점 TP_CELL_n(뒤 직선 4.15 m는 drive_on_heading 그대로), 출하장은 TP_SHIP, 충전소는 PRE_CHARGER_1. 통로 중간
 node·위치 모를 때 가까운 통로 node로 가는 목표는 기본 BT.
 
+줄 지도 지우기(#727, #725 추천안 1·2): 길 그래프 주행이면 줄 위 backup·drive_on_heading 바로 앞에 local costmap 전체
+지우기 서비스를 부르고 지운 뒤 costmap_raw를 받은 다음 보낸다. 든 채 후진이면 그 앞에 published_footprint가 든 외곽인지
+확인하고 costmap을 두 장 받는다(lane_costmap.py). 지우기 실패는 경고 뒤 진행, 든 외곽 확인 실패는 그 edge 실패.
+lane_costmap_clear false거나 direct면 예전 그대로.
+
 기다림 시계(#710, #708 EA-13): Nav2 결과(nav_timeout_s)·동작 서비스 응답(action_timeout_s)·도킹(dock_timeout_s·
 undock_timeout_s)·Nav2 동작(time_allowance + 10 s)·spin 전 멈춤(settle_timeout_s) 한도는 use_sim_time이면 노드 시계(시뮬 초)로
 센다. 시뮬 시계가 clock_stall_timeout_s(벽시계) 동안 전혀 안 흐르면 「시계 멈춤」으로 실패. use_sim_time이 꺼진 실제 로봇은
@@ -41,8 +46,10 @@ import threading
 import paho.mqtt.client as mqtt
 import rclpy
 from action_msgs.msg import GoalStatus
-from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped
+from geometry_msgs.msg import PolygonStamped, PoseStamped, PoseWithCovarianceStamped
 from nav2_msgs.action import NavigateToPose
+from nav2_msgs.msg import Costmap
+from nav2_msgs.srv import ClearEntireCostmap
 from nav_msgs.msg import Odometry
 from rclpy.action import ActionClient
 from rclpy.callback_groups import ReentrantCallbackGroup
@@ -60,6 +67,8 @@ from eyetoarm_amr.docking import DockConfig, DockedSlot, DockPorts, UnderPallet,
 from eyetoarm_amr.graph_drive import (DRIVE_MODES, HEADING_RETRY_MAX, HEADING_TOLERANCE_RAD,
                                       LANE_EXIT_LATERAL_TOLERANCE_M, GraphDriveConfig, GraphDriver, MotionPorts,
                                       PoseSettler, SettleConfig)
+from eyetoarm_amr.lane_costmap import (COSTMAP_TIMEOUT_S, FOOTPRINT_PADDING_M, FOOTPRINT_TIMEOUT_S,
+                                       LOADED_FOOTPRINT_M, LaneCostmapConfig, LaneCostmapGuard)
 from eyetoarm_amr.nav2_motion import Nav2Motion
 from eyetoarm_amr.nav2_dock_client import Nav2DockClient
 from eyetoarm_amr.order_runner import NavTarget, NoZoneLock, OrderRunner, Outcome, Ports
@@ -143,6 +152,16 @@ class VdaConnectorNode(Node):
             # #721: 길 그래프 주행(graph)이 펼친 주문 길을 MQTT JSON으로 냄(C 대시보드용, A 제안). direct면 쓰지 않음
             'order_route_enabled': True,      # 가안(보고서에서 제안): 켜짐
             'order_route_topic': DEFAULT_ROUTE_TOPIC,   # {serial} = serial_number
+            # #727(#725 추천안 1·2): 줄 위 backup·drive_on_heading 바로 앞에 local costmap을 지우고 새 지도를 기다림,
+            # 든 채 후진이면 그 앞에 발행 외곽이 든 외곽인지 확인. graph일 때만 씀(direct·강의실 판은 그대로)
+            'lane_costmap_clear': True,       # 가안(#727 지시): 켜짐. false면 예전 동작
+            'lane_costmap_timeout_s': COSTMAP_TIMEOUT_S,      # 가안: 지운 뒤 새 지도 기다림 한도(근거 lane_costmap.py)
+            'lane_footprint_timeout_s': FOOTPRINT_TIMEOUT_S,  # 가안: 든 외곽 전환 기다림 한도. 넘으면 후진 안 함
+            'lane_clear_service': 'local_costmap/clear_entirely_local_costmap',
+            'lane_costmap_topic': 'local_costmap/costmap_raw',
+            'lane_footprint_topic': 'local_costmap/published_footprint',
+            'loaded_footprint_m': list(LOADED_FOOTPRINT_M),   # B b_footprint_switcher.py PALLET(앞뒤, 좌우)
+            'footprint_padding_m': FOOTPRINT_PADDING_M,       # Nav2 local costmap footprint_padding(기본 0.01)
         }
         for name, value in p.items():
             self.declare_parameter(name, value)
@@ -187,6 +206,7 @@ class VdaConnectorNode(Node):
         self._settler: PoseSettler | None = None           # 그래프 주행 spin 전 멈춤·새 위치 기다림(#612, graph일 때만)
         self._graph_driver: GraphDriver | None = None      # 길 그래프 주행(graph일 때만, 칸 들어가기·나오기에도 씀)
         self._route_exporter: RouteExporter | None = None  # 주문 길 MQTT 내보내기(graph이고 켰을 때만, #721)
+        self._lane_guard: LaneCostmapGuard | None = None   # 줄 직선 동작 앞 지도 지우기(graph이고 켰을 때만, #727)
         docked_slot = DockedSlot()
 
         # 4) 연결부 중심(MQTT 발행은 아래 클라이언트)
@@ -284,7 +304,10 @@ class VdaConnectorNode(Node):
                                     clock=self._wait_clock)
         self.create_subscription(Odometry, g('odom_topic'), self._on_odom, 10, callback_group=group)
 
-        # 3) 주행 함수
+        # 3) 줄 위 직선 동작 앞 지도 지우기(#727). 꺼져 있으면 None(직선 동작 앞에 아무것도 안 함)
+        self._lane_guard = self._make_lane_guard(g, group)
+
+        # 4) 주행 함수
         # 마지막 navigate는 order nodeId로 불러 정밀 도착 BT를 고르게 하고(#608), 그 밖은 'graph'(정밀 대상 아님).
         # 그래프 주행이 도킹 자리에서 떠나면 도킹 자리 기억을 지운다(BA-12)
         ports = MotionPorts(navigate=lambda target, node_id: self._navigate(node_id or 'graph', target),
@@ -292,6 +315,8 @@ class VdaConnectorNode(Node):
                             spin=self._motion.spin, pose=self._get_pose, settled_pose=self._settler.wait,
                             docked_slot=lambda: docked_slot.node_id, leave_docked=docked_slot.clear,
                             cancelled=cancelled)
+        if self._lane_guard is not None:
+            ports.before_straight = self._lane_guard.before_straight
         self._route_exporter = self._make_route_exporter(g)
         driver = GraphDriver(graph, ports, config, self._map_id, log=lambda text: self.get_logger().info(text),
                              on_route=self._route_exporter.on_route if self._route_exporter is not None else None,
@@ -302,6 +327,55 @@ class VdaConnectorNode(Node):
             self.get_logger().info('길 그래프 주행 정밀 도착: 정밀 대상 order node로 가는 길의 마지막 navigate에만 '
                                    '(셀 TP_CELL_n, 출하장 TP_SHIP, 충전소 PRE_CHARGER_1)')
         return driver.navigate
+
+    def _make_lane_guard(self, g, group) -> LaneCostmapGuard | None:
+        """줄 직선 동작 앞 지도 지우기(#727). lane_costmap_clear false면 None(시작할 때 한 줄로 남김).
+
+        구독(costmap_raw·published_footprint)은 실행기 콜백에서 값만 넘기고, 기다림은 order 실행 스레드의
+        before_straight가 한다(한 스레드 실행기 전제, main 주석).
+        """
+        log = self.get_logger()
+        if not bool(g('lane_costmap_clear')):
+            log.warn('줄 지도 지우기 안 함: lane_costmap_clear false(줄 직선 동작 앞에 local costmap을 지우지 않음)')
+            return None
+
+        size = tuple(float(v) for v in g('loaded_footprint_m'))
+        config = LaneCostmapConfig(True, float(g('lane_costmap_timeout_s')), float(g('lane_footprint_timeout_s')),
+                                   size, float(g('footprint_padding_m')))
+        client = self.create_client(ClearEntireCostmap, g('lane_clear_service'), callback_group=group)
+        ros_clock = self.get_clock()
+        guard = LaneCostmapGuard(lambda: self._clear_costmap(client, config.costmap_timeout_s),
+                                 now=lambda: ros_clock.now().nanoseconds * 1e-9, clock=self._wait_clock,
+                                 loaded=self._get_attached, config=config, log=log.info, warn=log.warn)
+
+        # costmap_raw 발행은 신뢰·한 장(transient_local)이라 신뢰·휘발로 받으면 맞는다. 옛 한 장은 stamp로 걸러짐
+        raw_qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE)
+        self.create_subscription(Costmap, g('lane_costmap_topic'),
+                                 lambda msg: guard.on_costmap(_stamp_s(msg.header.stamp)), raw_qos,
+                                 callback_group=group)
+        self.create_subscription(PolygonStamped, g('lane_footprint_topic'),
+                                 lambda msg: guard.on_footprint(_stamp_s(msg.header.stamp),
+                                                                [(p.x, p.y) for p in msg.polygon.points]),
+                                 10, callback_group=group)
+        log.info(f'줄 지도 지우기: {g("lane_clear_service")}, 새 지도 한도 {config.costmap_timeout_s:g} s, '
+                 f'든 외곽 {size[0]:.2f} x {size[1]:.2f} m(+여유 {config.footprint_padding_m:g}), '
+                 f'외곽 한도 {config.footprint_timeout_s:g} s')
+        return guard
+
+    def _clear_costmap(self, client, timeout_s: float) -> str:
+        """local costmap 전체 지우기 서비스를 부르고 응답까지 기다린다(order 실행 스레드). 성공 '', 실패 설명."""
+        if not client.wait_for_service(timeout_sec=1.0):
+            return f'서비스 {client.srv_name} 없음'
+
+        future = client.call_async(ClearEntireCostmap.Request())
+        why = wait_future_on(future, timeout_s, self._wait_clock)
+        if why == STALLED:
+            return f'{client.srv_name} 응답 없음({stall_text(self._wait_clock)})'
+        if why != DONE:
+            return f'{client.srv_name} 응답 없음({timeout_s:g} s)'
+        if future.exception() is not None:
+            return f'{client.srv_name} 오류 {future.exception()!r}'
+        return ''
 
     def _make_route_exporter(self, g) -> RouteExporter | None:
         """주문 길 내보내기(#721). 꺼져 있으면 None(시작할 때 한 줄로 남김). 토픽이 틀리면 ValueError."""
@@ -594,6 +668,11 @@ class VdaConnectorNode(Node):
         if unused:
             self.get_logger().info(f'{action_type} 매개변수(쓰지 않음): {unused}')
         return Outcome(bool(res.success), res.message)
+
+
+def _stamp_s(stamp) -> float:
+    """builtin_interfaces/Time → 초."""
+    return stamp.sec + stamp.nanosec * 1e-9
 
 
 def main():

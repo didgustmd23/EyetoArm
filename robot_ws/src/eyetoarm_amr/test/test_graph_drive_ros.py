@@ -18,10 +18,13 @@ pytest.importorskip('nav2_msgs.action')
 
 from geometry_msgs.msg import PoseWithCovarianceStamped  # noqa: E402
 from nav2_msgs.action import BackUp, DriveOnHeading, NavigateToPose, Spin  # noqa: E402
+from nav2_msgs.msg import Costmap  # noqa: E402
+from nav2_msgs.srv import ClearEntireCostmap  # noqa: E402
 from nav_msgs.msg import Odometry  # noqa: E402
 from rclpy.action import ActionServer, CancelResponse  # noqa: E402
 from rclpy.callback_groups import ReentrantCallbackGroup  # noqa: E402
 from rclpy.executors import MultiThreadedExecutor  # noqa: E402
+from std_msgs.msg import Header  # noqa: E402
 from std_srvs.srv import Empty  # noqa: E402
 
 from test_instant_actions import act, instant  # noqa: E402
@@ -42,6 +45,7 @@ class FakeServer:
     def __init__(self, node, action_type, name):
         """서버 하나."""
         self.goals = []
+        self.goal_times = []           # 목표를 받은 벽시계 시각(#727: 지우기가 그 앞인지)
         self.hold = False
         self.abort_bt = False          # 참이면 behavior_tree가 든 목표는 중단(BT를 못 읽은 Nav2와 같은 모양)
         self.on_success = None         # 성공으로 끝내기 직전에 목표로 부를 함수(가짜 spin이 자세를 돌림, BA-11)
@@ -54,6 +58,7 @@ class FakeServer:
     def _execute(self, handle):
         """기록 → (붙잡기) → 결과."""
         self.goals.append(handle.request)
+        self.goal_times.append(time.monotonic())
         self.got_goal.set()
         if self.abort_bt and getattr(handle.request, 'behavior_tree', ''):
             handle.abort()
@@ -83,22 +88,32 @@ def connector(request):
     #721 주문 길: 사전 {'broker': True}면 graph로, MQTT를 시험 브로커(route_broker 고정 장치, 18830~18832)에 붙이고,
     {'route': False}면 order_route_enabled false.
     #612: 가짜 odom(멈춤, 0.05 s마다)을 내고, 가짜 AMCL 갱신 서비스는 불리면 마지막 set_pose 자세를 새 stamp로 넣는다.
+    #727 줄 지도 지우기: 사전 {'lane': True}면 graph로, 가짜 지우기 서비스(불린 시각을 servers['lane_clears']에 남기고
+    응답 뒤 새 costmap_raw 한 장을 냄)를 띄운다. {'lane': False}면 lane_costmap_clear false.
+    그 밖(기본)은 지우기 서비스 이름을 없는 이름으로 두어 「서비스 없음 → 경고 뒤 진행」을 지난다.
     """
     param = getattr(request, 'param', 'graph')
     mqtt_port = 1                                 # 닿지 않는 포트(브로커 연결 실패)
     route_args = []
+    lane = None
     if isinstance(param, dict):
         if param.get('broker'):
             mqtt_port = request.getfixturevalue('route_broker')
         if param.get('route') is False:
             route_args = ['-p', 'order_route_enabled:=false']
+        lane = param.get('lane')
+        if lane is False:
+            route_args += ['-p', 'lane_costmap_clear:=false']
         param = 'graph'
     amcl_update = param != NO_AMCL_UPDATE
     param = 'graph' if param == NO_AMCL_UPDATE else param
     mode, bt = param if isinstance(param, tuple) else (param, '')
     mode_args = [] if mode == NO_MODE_ARGS else ['-p', f'drive_mode:={mode}', '-p', f'route_layout_file:={LAYOUT}']
     tag = f'{os.getpid()}_{uuid.uuid4().hex[:8]}'
-    names = {k: f'/graph_test_{k}_{tag}' for k in ('nav', 'backup', 'drive', 'spin', 'odom', 'amcl_update')}
+    names = {k: f'/graph_test_{k}_{tag}' for k in ('nav', 'backup', 'drive', 'spin', 'odom', 'amcl_update',
+                                                   'clear', 'costmap', 'footprint')}
+    route_args += ['-p', f'lane_clear_service:={names["clear"]}', '-p', f'lane_costmap_topic:={names["costmap"]}',
+                   '-p', f'lane_footprint_topic:={names["footprint"]}']
     rclpy.init(args=['--ros-args', '-p', f'nav_action:={names["nav"]}', '-p', f'backup_action:={names["backup"]}',
                      '-p', f'drive_on_heading_action:={names["drive"]}', '-p', f'spin_action:={names["spin"]}',
                      '-p', f'mqtt_port:={mqtt_port}', '-p', 'nav_server_wait_s:=2.0', *mode_args, *route_args,
@@ -114,6 +129,18 @@ def connector(request):
                'drive': FakeServer(server_node, DriveOnHeading, names['drive']),
                'spin': FakeServer(server_node, Spin, names['spin'])}
     servers['amcl_updates'] = []
+    servers['lane_clears'] = []
+    if lane:
+        costmap_pub = server_node.create_publisher(Costmap, names['costmap'], 1)
+
+        def on_clear(_req, resp):
+            """가짜 지우기: 불린 시각(벽시계)을 남기고, 응답 뒤 지금 stamp의 costmap 한 장을 낸다."""
+            servers['lane_clears'].append(time.monotonic())
+            threading.Timer(0.05, lambda: costmap_pub.publish(
+                Costmap(header=Header(stamp=server_node.get_clock().now().to_msg())))).start()
+            return resp
+        server_node.create_service(ClearEntireCostmap, names['clear'], on_clear,
+                                   callback_group=ReentrantCallbackGroup())
 
     def turn(goal):
         """가짜 spin 성공: 마지막 자세를 target_yaw만큼 돌려 두고, 도는 odom 하나를 낸다(BA-11 방향 검사).

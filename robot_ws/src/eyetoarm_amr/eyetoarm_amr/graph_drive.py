@@ -161,6 +161,11 @@ class MotionPorts:
     # 도킹 자리에서 그래프로 떠남: 도킹 자리 기억을 지운다(BA-12). 연결부는 DockedSlot.clear를 넣는다
     leave_docked: Callable[[], None] = lambda: None
     cancelled: Callable[[], bool] = lambda: False             # 지금 order가 취소됐는지
+    # 줄 위 직선 동작(backup·drive_on_heading) 바로 앞 준비(#727): ('backup' | 'drive') → Outcome.
+    # 연결부는 LaneCostmapGuard.before_straight(장애물 지도 지우기·새 지도·든 외곽 확인)를 넣는다.
+    # 실패면 그 동작을 보내지 않는다(실패는 든 채 후진의 외곽 확인 실패뿐, 지우기 실패는 경고 뒤 성공으로 옴).
+    # 기본은 아무것도 안 함(예전 동작)
+    before_straight: Callable[[str], Outcome] = lambda _kind: Outcome(True, '')
 
 
 class GraphDriver:
@@ -297,7 +302,7 @@ class GraphDriver:
         if distance < along:
             self._log(f'후진 거리 {along:.3f} m가 줄 길이 {length:.3f} m를 넘어 줄 길이로 줄임')
         self._log(f'줄 {slot}에서 회전 지점 {turn}까지 돌지 않고 {distance:.3f} m 곧게 후진')
-        outcome = self._ports.backup(distance, cfg.straight_speed_mps, cfg.straight_time(distance))
+        outcome = self._send_straight('backup', distance)
         if not outcome.ok:
             return None, f'회전 지점 {turn}까지 {distance:.3f} m 후진 실패: {outcome.detail}'
 
@@ -515,17 +520,28 @@ class GraphDriver:
 
     def _run_step(self, step: Step, map_id: str, node_id: str) -> Outcome:
         """단계 하나를 Nav2 동작으로. node_id: 이번 order node(마지막 navigate에만 넘김)."""
-        cfg = self._config
         if step.kind == 'navigate':
             return self._ports.navigate(NavTarget(step.x, step.y, step.theta, map_id), node_id if step.arrival else '')
-        if step.kind == 'backup':
-            return self._ports.backup(step.distance, cfg.straight_speed_mps, cfg.straight_time(step.distance))
-        if step.kind == 'drive':
-            return self._ports.drive_on_heading(step.distance, cfg.straight_speed_mps,
-                                                cfg.straight_time(step.distance))
+        if step.kind in ('backup', 'drive'):
+            return self._send_straight(step.kind, step.distance)
         if step.kind == 'spin':
             return self._spin(step)
         return Outcome(False, f'모르는 단계 {step.kind}')
+
+    def _send_straight(self, kind: str, distance: float) -> Outcome:
+        """줄 위 직선 동작 하나: 바로 앞 준비(before_straight, #727) → backup 또는 drive_on_heading.
+
+        그래프의 backup·drive edge는 모두 직선 줄(셀 줄·출하 줄) 위라 직선 동작은 모두 여기를 지난다.
+        준비가 실패하면(든 채 후진의 외곽 확인 실패) 동작을 보내지 않고 실패로 돌려준다.
+        """
+        cfg = self._config
+        ready = self._ports.before_straight(kind)
+        if not ready.ok:
+            return Outcome(False, ready.detail)
+
+        if kind == 'backup':
+            return self._ports.backup(distance, cfg.straight_speed_mps, cfg.straight_time(distance))
+        return self._ports.drive_on_heading(distance, cfg.straight_speed_mps, cfg.straight_time(distance))
 
     def _spin(self, step: Step) -> Outcome:
         """멈춘 뒤 새로 받은 위치 추정으로 spin 각을 세어 돌고(#612), 직진 전에 다시 재서 줄 방향을 확인한다(BA-11).
