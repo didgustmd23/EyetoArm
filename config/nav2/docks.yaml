@@ -11,11 +11,11 @@ docks:
   CELL_1:             # 분류 셀 자리 1 (벨트 옆, 틈 0.02 m — D DA-05·DB-03)
     type: pallet_dock
     frame: map
-    pose: [0.16, -0.50, 1.5708]
+    pose: [0.16, -0.50, 0.0]      # #728 A D-20: 서쪽 통로에서 +x 진입(candidate_docks와 같음, 옛 1.5708)
   CELL_2:             # 분류 셀 자리 2
     type: pallet_dock
     frame: map
-    pose: [0.16, 0.50, -1.5708]
+    pose: [0.16, 0.50, 0.0]       # #728 A D-20: 서쪽 통로에서 +x 진입(candidate_docks와 같음, 옛 −1.5708)
   SHIP_1:             # 출하장 1 (layout kind DRAIN)
     type: pallet_dock
     frame: map
