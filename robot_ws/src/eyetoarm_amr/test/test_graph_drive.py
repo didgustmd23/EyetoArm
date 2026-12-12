@@ -742,11 +742,13 @@ def test_nearest_aisle_node_never_picks_turn_point():
         assert picked is not None and picked.startswith('AISLE_'), (tp.node_id, picked)
 
 
+# #740: 목적지 PARK 기준으로 고르므로 셀 회전 지점 위에서는 곧은 거리로 가장 가까운 AISLE_L_B·AISLE_R_B(7.03 + 그래프 7.41·
+# 10.71 m)가 아니라 AISLE_M_B(7.92·9.88 + 3.76 m)로 들어간다. 회전 지점을 고르지 않는 것은 그대로.
 @pytest.mark.parametrize('pose, entry', [((-7.425, 1.65, 0.0), (-6.865, 1.65)),     # TP_SHIP 위 → AISLE_M_B
-                                         ((0.16, 5.30, 0.2), (-6.865, 5.3)),       # TP_CELL_2 위 → AISLE_L_B
-                                         ((0.16, -5.30, 0.0), (-6.865, -5.3))])    # TP_CELL_1 위 → AISLE_R_B
+                                         ((0.16, 5.30, 0.2), (-6.865, 1.65)),      # TP_CELL_2 위 → AISLE_M_B
+                                         ((0.16, -5.30, 0.0), (-6.865, 1.65))])    # TP_CELL_1 위 → AISLE_M_B
 def test_unknown_position_at_turn_point_enters_via_aisle_node(pose, entry):
-    """위치 모름이고 회전 지점 위에 있어도 회전 지점으로 navigate하지 않고 가까운 통로 node로 먼저 간다."""
+    """위치 모름이고 회전 지점 위에 있어도 회전 지점으로 navigate하지 않고 통로 node(목적지 기준, #740)로 먼저 간다."""
     motion = FakeMotion(pose=pose)
 
     out = driver(motion).navigate('PARK', NODES['PARK'])

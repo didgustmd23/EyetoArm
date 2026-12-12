@@ -382,8 +382,13 @@ def test_d_graph_node_coords_equal_layout():
     assert graph == coords
 
 
+# A가 더한 통로 edge(D 후보 graph에 없음). #742: 셀 회전 지점끼리 이어 U자 통로를 고리로(D에 알림, D 파일은 고치지 않음)
+A_ONLY_EDGES = {frozenset(('TP_CELL_2', 'TP_CELL_1'))}
+
+
 def test_route_graph_edges_equal_d_graph_edges():
-    """통로 edge + 직선 줄(출하 줄·셀 줄)의 이웃 쌍 + 줄 밖 자리-접근점 쌍 = D 후보 graph edge(방향 없이)이고, D edge는 모두 양방향이다."""
+    """통로 edge + 직선 줄(출하 줄·셀 줄)의 이웃 쌍 + 줄 밖 자리-접근점 쌍 = D 후보 graph edge + A_ONLY_EDGES(방향 없이)이고,
+    D edge는 모두 양방향이다. A 추가 edge는 D에 없어야 한다(D가 넣으면 이 표에서 뺌)."""
     d_edges = [(e['start'], e['end']) for e in _yaml(D_GRAPH)['edges']]
     route = _route()
     lanes = route['straight_lanes'] + _cell_lanes()
@@ -394,8 +399,52 @@ def test_route_graph_edges_equal_d_graph_edges():
     ours += [(a['node_id'], a['slot_id']) for a in _d_layout()['approach_points'] if a['slot_id'] not in in_lane]
 
     assert set(d_edges) == {(b, a) for a, b in d_edges}
-    assert _undirected(ours) == _undirected(d_edges)
+    assert not A_ONLY_EDGES & _undirected(d_edges)
+    assert _undirected(ours) == _undirected(d_edges) | A_ONLY_EDGES
     assert len(_undirected(ours)) == len(ours)       # 같은 연결을 두 번 적지 않음
+
+
+def _wh_route_graph():
+    """창고 판 연결부 설정 + D 후보 layout으로 만든 길 그래프."""
+    from eyetoarm_amr.route_graph import load_layout_graph
+    s = load_settings(str(WH_CONNECTOR), _wh_map_id())
+    return load_layout_graph(str(D_LAYOUT), s.aisle_edges, s.straight_lanes, s.turn_allowed_nodes)
+
+
+def _route_m(g, start, order_node):
+    """도킹한 자리 start → order_node 접근점 길(node 이름 목록, 길이 m)."""
+    route = g.shortest(start, g.destination_of(order_node))
+    return [route[0].start] + [e.end for e in route], sum(g.distance(e.start, e.end) for e in route)
+
+
+@pytest.mark.parametrize('start, order_node, via, length', [
+    ('CELL_1', 'CELL_2', ['CELL_1', 'TP_CELL_1', 'TP_CELL_2', 'PRE_CELL_2'], 2.47),     # 고리 전 22.909
+    ('CELL_2', 'CELL_1', ['CELL_2', 'TP_CELL_2', 'TP_CELL_1', 'PRE_CELL_1'], 2.47),     # 고리 전 22.909
+    ('PARK', 'CELL_1', ['PARK', 'PRE_PARK', 'AISLE_B_L', 'AISLE_L_F', 'TP_CELL_2', 'TP_CELL_1', 'PRE_CELL_1'], 10.154),  # 전 14.705
+    ('SHIP_1', 'CELL_2', ['SHIP_1', 'TP_SHIP_1', 'TP_SHIP_2', 'AISLE_R_F', 'TP_CELL_1', 'TP_CELL_2', 'PRE_CELL_2'], 10.154),  # 전 14.805
+    ('PARK', 'CELL_2', ['PARK', 'PRE_PARK', 'AISLE_B_L', 'AISLE_L_F', 'TP_CELL_2', 'PRE_CELL_2'], 9.154),   # 고리 안 탐(같음)
+    ('SHIP_1', 'CELL_1', ['SHIP_1', 'TP_SHIP_1', 'TP_SHIP_2', 'AISLE_R_F', 'TP_CELL_1', 'PRE_CELL_1'], 9.154),  # 고리 안 탐(같음)
+])
+def test_cell_loop_takes_shorter_way(start, order_node, via, length):
+    """#742 고리에서 길 찾기가 짧은 쪽을 고른다. 셀끼리는 고리 edge 1.0 m로 바로, 먼 셀은 반대쪽으로 돌아 들어간다."""
+    g = _wh_route_graph()
+    names, metres = _route_m(g, start, order_node)
+
+    assert names == via
+    assert metres == pytest.approx(length, abs=1e-3)
+
+
+def test_cell_loop_edge_is_navigate_between_turn_points():
+    """고리 edge는 양방향 navigate이고 양 끝이 회전 지점(제자리 회전 허용, 셀 줄 입구)이다. 교대 구역 node가 아니다."""
+    from eyetoarm_amr.route_graph import NAVIGATE, TURN
+    g = _wh_route_graph()
+    zone_nodes = set(load_settings(str(WH_CONNECTOR), _wh_map_id()).zone_of_node)
+
+    for a, b in (('TP_CELL_1', 'TP_CELL_2'), ('TP_CELL_2', 'TP_CELL_1')):
+        edge = next(e for e in g.edges[a] if e.end == b)
+        assert edge.motion == NAVIGATE and not edge.straight
+        assert g.nodes[a].kind == TURN and a not in zone_nodes
+    assert g.distance('TP_CELL_1', 'TP_CELL_2') == pytest.approx(1.0)
 
 
 def test_route_graph_reverse_exits_match_d_reverse_edges():
