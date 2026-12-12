@@ -20,6 +20,43 @@ MODE_LABELS = {"RUNNING": "운영 중", "PAUSED": "일시정지", "STOPPING": "�
 TASK_LABELS = {"RUNNING": "진행 중", "PENDING": "대기", "DISPATCHED": "전송됨",
                "BLOCKED": "확인 대기", "FAILED": "실패", "CANCELED": "취소됨"}
 PART_LABELS = {"BOLT_A": "볼트 A", "BOLT_B": "볼트 B", "NUT": "너트"}
+
+RouteSegment = tuple[tuple[float, float], tuple[float, float], bool, bool]
+
+
+@dataclass(frozen=True)
+class OrderRoute:
+    order_id: str
+    order_update_id: int
+    map_id: str
+    segments: tuple[RouteSegment, ...]
+
+    @classmethod
+    def from_payload(cls, serial: str, payload: bytes) -> OrderRoute | None:
+        if not payload:
+            return None
+        route = json.loads(payload)
+        if (not isinstance(route, dict) or route.get("version") != "0.1"
+                or route.get("serialNumber") != serial or route.get("status") != "running"):
+            return None
+        order_id, update_id, map_id = (route[key] for key in ("orderId", "orderUpdateId", "mapId"))
+        if (not isinstance(order_id, str) or not order_id or not isinstance(map_id, str)
+                or not map_id or type(update_id) is not int or update_id < 0):
+            return None
+        nodes = {}
+        for node in route["nodes"]:
+            point = (node["x"], node["y"])
+            if not all(type(value) in (int, float) and isfinite(value) for value in point):
+                return None
+            nodes[node["nodeId"]] = point
+        step = route["currentStep"]
+        edges = route["edges"]
+        if type(step) is not int or not 0 <= step < len(edges):
+            return None
+        return cls(order_id, update_id, map_id, tuple(
+            (nodes[edge["startNodeId"]], nodes[edge["endNodeId"]], edge["motion"] == "navigate", index >= step)
+            for index, edge in enumerate(edges)
+        ))
 TASK_REASONS = {"NUT_SWAP_NEEDS_USER": "너트 교체 확인", "NODE_UNREACHABLE": "목적지 도달 실패"}
 ARM_REASONS = {"GRIPPER_JAMMED": "그리퍼 걸림"}
 ROBOT_CONNECTION_LABELS = {

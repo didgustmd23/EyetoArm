@@ -42,6 +42,37 @@ def running_status(window, sequence):
     }).encode()
 
 
+def test_order_route_requires_matching_live_order_and_clears_on_finish(dashboard):
+    window, _, _ = dashboard
+    status = json.loads(running_status(window, 1))
+    status["robots"][0].update(serial="amr_1", order_id="T1#1", order_update_id=0)
+    status["tasks"] = [{"task_id": "T1", "robot_serial": "amr_1", "order_id": "T1#1", "state": "RUNNING"}]
+    route = {
+        "version": "0.1", "serialNumber": "amr_1", "mapId": window.logistics_map.map_id,
+        "orderId": "T1#1", "orderUpdateId": 0, "status": "running", "currentStep": 0,
+        "nodes": [{"nodeId": "a", "x": -4, "y": 2}, {"nodeId": "b", "x": -3, "y": 2}],
+        "edges": [{"startNodeId": "a", "endNodeId": "b", "motion": "navigate"}],
+    }
+    window._show_order_route("amr_1", json.dumps(route).encode())
+    window._show_agent_status(json.dumps(status).encode(), retained=True)
+    assert not window.logistics_map._order_segments
+
+    window._show_agent_status(json.dumps(status).encode(), retained=False)
+    assert window.logistics_map._order_segments == (((-4, 2), (-3, 2), True, True),)
+
+    route["orderUpdateId"] = 1
+    window._show_order_route("amr_1", json.dumps(route).encode())
+    assert not window.logistics_map._order_segments
+
+    status["status_seq"] += 1
+    status["robots"][0]["order_update_id"] = 1
+    window._show_agent_status(json.dumps(status).encode(), retained=False)
+    assert window.logistics_map._order_segments
+    route["status"] = "cancelled"
+    window._show_order_route("amr_1", json.dumps(route).encode())
+    assert not window.logistics_map._order_segments
+
+
 def test_retained_slow_live_status_and_expiry(dashboard, monkeypatch):
     window, clock, publish = dashboard
     stop = window.logistics_mode_buttons["STOP"]

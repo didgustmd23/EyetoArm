@@ -18,7 +18,7 @@ class _FakeClient:
 
     def subscribe(self, topics):
         self.subscriptions.append(topics)
-        return agent_mqtt.MQTT_ERR_SUCCESS, [1, 2]
+        return agent_mqtt.MQTT_ERR_SUCCESS, len(self.subscriptions)
 
     def publish(self, topic, payload, qos, retain):
         self.published.append((topic, payload, qos, retain))
@@ -41,7 +41,7 @@ class AgentMqttTests(unittest.TestCase):
         self.assertEqual(self.fake.subscriptions, [[
             (agent_mqtt.STATUS_TOPIC, 1),
             (agent_mqtt.COMMAND_REPLY_TOPIC, 1),
-        ]])
+        ], [(agent_mqtt.ORDER_ROUTE_TOPIC, 0)]])
         self.assertFalse(self.subscriber.publish_command({"request_id": "r1", "command": "START"}))
 
         self.subscriber._on_subscribe(self.fake, None, 1, [_Reason(), _Reason()], None)
