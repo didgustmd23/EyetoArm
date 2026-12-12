@@ -653,3 +653,363 @@ def test_log_handoff_frames_goes_to_c_stack(tmp_path):
 
     inc = _includes(mod.plan(_context(mod, log_handoff_frames="true"), tmp_path / "on"))
     assert inc["c_stack.launch.py"]["log_handoff_frames"] == "true"
+
+
+# ── Gazebo 화면을 이동 로봇 생성 뒤에 띄우기(#741) ─────────────────────────
+
+def _exit_event(cmd, returncode=0):
+    """처리기에 넘길 프로세스 종료 사건(명령·종료 코드만)."""
+    return type("Exit", (), {"cmd": cmd, "returncode": returncode})()
+
+
+def _gui_handlers(actions):
+    """동작 목록 안의 화면 처리기(RegisterEventHandler) 목록."""
+    _, acts = _ros()
+    return [a for a in actions if isinstance(a, acts.RegisterEventHandler)]
+
+
+def _call(handler, event):
+    """처리기를 사건 하나로 불러 돌려준 동작 목록(없으면 None)."""
+    launch, _ = _ros()
+    return handler.event_handler._OnActionEventBase__on_event(event, launch.LaunchContext())
+
+
+def _gui_processes(entities):
+    """돌려받은 동작(묶음 안 포함) 가운데 Gazebo 화면 프로세스."""
+    _, acts = _ros()
+    found = []
+    for entity in entities or []:
+        inner = entity.get_sub_entities() if isinstance(entity, acts.GroupAction) else [entity]
+        found += [a for a in inner if isinstance(a, acts.ExecuteProcess) and _text(a.name) == "gazebo_gui"]
+    return found
+
+
+_AMR_CREATE = ["/opt/ros/jazzy/lib/ros_gz_sim/create", "-world", "sort_cell", "-file", "/x/amr.sdf", "-name", "amr1",
+               "--ros-args"]
+_ARM_CREATE = ["/opt/ros/jazzy/lib/ros_gz_sim/create", "-topic", "robot_description", "-name", "ur5e_2f85"]
+
+
+def test_is_amr_create_matches_only_amr_spawn():
+    """이동 로봇 생성 명령만 맞고, 팔 생성·다른 프로세스·빈 명령은 아니다."""
+    mod = _launch_module()
+
+    assert mod._is_amr_create(_AMR_CREATE)
+    assert not mod._is_amr_create(_ARM_CREATE)
+    assert not mod._is_amr_create(["/usr/bin/gz", "sim", "-name", "amr1"])
+    assert not mod._is_amr_create(["/opt/ros/jazzy/lib/ros_gz_sim/create", "-name"])
+    assert not mod._is_amr_create([])
+    assert not mod._is_amr_create(None)
+
+
+def test_gui_cmd_matches_sim_sort_cell():
+    """통합 launch가 띄우는 화면 명령은 sim_sort_cell.launch.py gazebo_gui 명령과 같다."""
+    mod = _launch_module()
+
+    text = (_ROOT / "scripts" / "sim_sort_cell.launch.py").read_text(encoding="utf-8")
+    assert f'cmd={list(mod.GUI_CMD)!r}'.replace("'", '"') in text
+
+
+@pytest.mark.parametrize("cell, world_launch", [("true", "c_stack.launch.py"), ("false", "sim_sort_cell.launch.py")])
+def test_gui_with_amr_starts_after_amr_create(tmp_path, cell, world_launch):
+    """gui·amr 둘 다 켜면 월드 launch 화면은 끄고, 이동 로봇 생성이 끝날 때 한 번만 화면을 띄운다."""
+    mod = _launch_module()
+    _, acts = _ros()
+
+    actions = mod.plan(_context(mod, gui="true", cell=cell), tmp_path)
+    later = _after_world_actions(actions)
+    handlers = _gui_handlers(later)
+
+    assert _includes(actions)[world_launch]["gui"] == "false"
+    assert len(handlers) == 1
+    # 처리기는 로봇 생성 묶음보다 앞에 있어야 생성 종료를 놓치지 않는다
+    spawn_at = next(i for i, a in enumerate(later) if "amr_spawn.launch.py" in _includes([a]))
+    assert later.index(handlers[0]) < spawn_at
+
+    assert _call(handlers[0], _exit_event(_ARM_CREATE)) is None
+    started = _call(handlers[0], _exit_event(_AMR_CREATE))
+    gui = _gui_processes(started)
+    assert len(gui) == 1 and [_text(p) for p in gui[0].cmd] == list(mod.GUI_CMD)
+    assert isinstance(gui[0]._ExecuteLocal__on_exit, acts.Shutdown)   # 창을 닫으면 전체를 끔(sim_sort_cell과 같음)
+    group = [a for a in started if isinstance(a, acts.GroupAction)][0]
+    assert group._GroupAction__scoped and group._GroupAction__forwarding
+
+    # 두 번째 생성 종료에는 다시 띄우지 않는다
+    assert _call(handlers[0], _exit_event(_AMR_CREATE)) is None
+
+
+def test_gui_starts_even_when_amr_create_fails(tmp_path):
+    """생성이 실패해도 화면은 띄우고, 실패 종료 코드를 기록 줄에 남긴다."""
+    mod = _launch_module()
+    _, acts = _ros()
+
+    handler = _gui_handlers(_after_world_actions(mod.plan(_context(mod, gui="true"), tmp_path)))[0]
+    started = _call(handler, _exit_event(_AMR_CREATE, returncode=1))
+
+    assert len(_gui_processes(started)) == 1
+    notes = [_text(a.msg) for a in started if isinstance(a, acts.LogInfo)]
+    assert any("종료 코드 1" in n for n in notes)
+
+
+@pytest.mark.parametrize("gui, amr, cell, world_launch, expected", [
+    ("true", "false", "true", "c_stack.launch.py", "true"),
+    ("true", "false", "false", "sim_sort_cell.launch.py", "true"),
+    ("false", "true", "true", "c_stack.launch.py", "false"),
+    ("false", "false", "false", "sim_sort_cell.launch.py", "false"),
+])
+def test_gui_stays_in_world_launch_otherwise(tmp_path, gui, amr, cell, world_launch, expected):
+    """amr:=false거나 gui:=false면 전처럼 월드 launch가 gui 값을 그대로 받고, 늦게 띄우는 처리기는 없다."""
+    mod = _launch_module()
+
+    actions = mod.plan(_context(mod, gui=gui, amr=amr, cell=cell), tmp_path)
+
+    assert _includes(actions)[world_launch]["gui"] == expected
+    assert not _gui_handlers(_after_world_actions(actions))
+
+
+# ── 영상 부하 줄이기: 보조 카메라 lazy 다리·중계 구독 방식(#747) ─────────────
+
+def test_aux_camera_arguments_default_to_previous_bridge_and_on_demand_relay(tmp_path):
+    """기본값은 lazy 꺼짐(이전 다리)·중계 on-demand이고 c_stack에 그대로 넘어간다."""
+    mod = _launch_module()
+    defaults = dict((n, d) for n, d, _t in mod.ARGUMENTS)
+
+    assert defaults["aux_camera_lazy"] == "false"
+    assert defaults["relay_aux_cameras"] == "on-demand"
+    c = _includes(mod.plan(_context(mod), tmp_path))["c_stack.launch.py"]
+    assert c["aux_camera_lazy"] == "false"
+    assert c["relay_aux_cameras"] == "on-demand"
+
+
+def test_aux_camera_arguments_pass_through_to_c_stack(tmp_path):
+    """lazy 1(=참)은 true로, always는 그대로 c_stack에 넘어간다."""
+    mod = _launch_module()
+
+    c = _includes(mod.plan(_context(mod, aux_camera_lazy="1", relay_aux_cameras="always"), tmp_path))["c_stack.launch.py"]
+
+    assert c["aux_camera_lazy"] == "true"
+    assert c["relay_aux_cameras"] == "always"
+
+
+@pytest.mark.parametrize("name, value", [("relay_aux_cameras", "lazy"), ("relay_aux_cameras", ""),
+                                         ("aux_camera_lazy", "maybe")])
+def test_bad_aux_camera_values_stop_before_launch(tmp_path, name, value):
+    """중계 구독 방식·lazy 오타는 실행 폴더 사본을 만들기 전에 오류로 멈춘다."""
+    mod = _launch_module()
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+
+    with pytest.raises(Exception, match=name if name == "relay_aux_cameras" else "maybe"):
+        mod.plan(_context(mod, **{name: value}), run_dir)
+
+    assert list(run_dir.iterdir()) == []
+
+
+# ── #752 월드 부하 옵션(그림자·물리 걸음) ─────────────────────────────────
+
+def test_sim_options_default_leaves_world_text_unchanged():
+    """기본값(그림자 켬, 걸음 1 ms)이면 월드 글을 한 글자도 바꾸지 않는다."""
+    text = _WORLD.read_text(encoding="utf-8")
+
+    assert setup.apply_sim_options(text) == text
+    assert setup.apply_sim_options(text, shadows=True, step_ms=1.0) == text
+
+
+def test_sim_options_shadows_off_changes_only_lights():
+    """그림자를 끄면 <light> 안의 cast_shadows만 false가 되고 나머지 글은 그대로다."""
+    text = ("<world><light type='directional' name='sun'><cast_shadows>true</cast_shadows></light>"
+            "<model><visual><cast_shadows>true</cast_shadows></visual></model></world>")
+
+    out = setup.apply_sim_options(text, shadows=False)
+
+    assert "<light type='directional' name='sun'><cast_shadows>false</cast_shadows></light>" in out
+    assert "<visual><cast_shadows>true</cast_shadows></visual>" in out
+
+
+def test_sim_options_shadows_off_on_real_world():
+    """D 창고 월드에서 그림자를 끄면 그림자 켠 빛이 하나도 남지 않는다."""
+    out = setup.apply_sim_options(_WORLD.read_text(encoding="utf-8"), shadows=False)
+
+    lights = re.findall(r"<light\b.*?</light>", out, re.S)
+    assert lights and not any(re.search(r"<cast_shadows>\s*(true|1)\s*<", b) for b in lights)
+
+
+def test_sim_options_shadows_off_rejects_world_without_shadow_light():
+    """끌 그림자가 없으면(월드가 바뀜) 조용히 넘어가지 않고 거부한다."""
+    with pytest.raises(ValueError, match="그림자"):
+        setup.apply_sim_options("<world><light><cast_shadows>false</cast_shadows></light></world>", shadows=False)
+
+
+def test_sim_options_step_two_ms():
+    """걸음 2 ms면 max_step_size가 0.002가 되고, real_time_update_rate가 있으면 500으로 맞춘다."""
+    out = setup.apply_sim_options(_WORLD.read_text(encoding="utf-8"), step_ms=2.0)
+    assert re.findall(r"<max_step_size>([^<]*)<", out) == ["0.002"]
+
+    text = "<physics><max_step_size>0.001</max_step_size><real_time_update_rate>1000</real_time_update_rate></physics>"
+    out = setup.apply_sim_options(text, step_ms=2.0)
+    assert "<max_step_size>0.002</max_step_size>" in out and "<real_time_update_rate>500</real_time_update_rate>" in out
+
+
+@pytest.mark.parametrize("count", [0, 2])
+def test_sim_options_step_rejects_missing_or_duplicate(count):
+    """max_step_size가 없거나 둘 이상이면 거부한다."""
+    text = "<world>" + "<max_step_size>0.001</max_step_size>" * count + "</world>"
+
+    with pytest.raises(ValueError, match="정확히 하나"):
+        setup.apply_sim_options(text, step_ms=2.0)
+
+
+@pytest.mark.parametrize("value", ["abc", "", "0", "0.4", "11", "-2"])
+def test_parse_sim_step_ms_rejects_bad_values(value):
+    """숫자가 아니거나 0.5~10 ms 밖이면 거부한다."""
+    with pytest.raises(ValueError, match="sim_step_ms"):
+        setup.parse_sim_step_ms(value)
+
+
+def test_parse_sim_step_ms_accepts_range():
+    """범위 안 숫자는 그대로 받는다(정수 글도)."""
+    assert setup.parse_sim_step_ms("2") == 2.0
+    assert setup.parse_sim_step_ms(" 0.5 ") == 0.5
+    assert setup.parse_sim_step_ms("10") == 10.0
+
+
+def test_launch_default_sim_options_keep_world(tmp_path):
+    """launch 기본값이면 월드 사본의 그림자·걸음이 원본과 같다(지금 동작 그대로)."""
+    mod = _launch_module()
+
+    inc = _includes(mod.plan(_context(mod), tmp_path))
+
+    out = Path(inc["c_stack.launch.py"]["world"]).read_text(encoding="utf-8")
+    assert re.findall(r"<max_step_size>([^<]*)<", out) == ["0.001"]
+    assert "<cast_shadows>true</cast_shadows>" in out
+
+
+def test_launch_sim_options_reach_world_copy(tmp_path):
+    """sim_shadows:=false·sim_step_ms:=2를 주면 하위 launch에 넘기는 월드 사본에 반영된다."""
+    mod = _launch_module()
+
+    inc = _includes(mod.plan(_context(mod, sim_shadows="false", sim_step_ms="2"), tmp_path))
+
+    out = Path(inc["c_stack.launch.py"]["world"]).read_text(encoding="utf-8")
+    assert re.findall(r"<max_step_size>([^<]*)<", out) == ["0.002"]
+    assert "<cast_shadows>true</cast_shadows>" not in out
+
+
+def test_launch_sim_options_alone_make_copy(tmp_path):
+    """다른 사본 이유가 없어도(amr:=false, 시작 부품 없음) 그림자를 끄면 사본을 만들어 넘긴다."""
+    mod = _launch_module()
+
+    inc = _includes(mod.plan(_context(mod, amr="false", start_parts="", sim_shadows="false"), tmp_path))
+
+    world = Path(inc["c_stack.launch.py"]["world"])
+    assert world != _WORLD and world.parent == tmp_path
+    assert "<cast_shadows>false</cast_shadows>" in world.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("over", [{"sim_step_ms": "abc"}, {"sim_step_ms": "20"}, {"sim_shadows": "maybe"}])
+def test_launch_rejects_bad_sim_options_before_copy(tmp_path, over):
+    """오타·범위 밖이면 사본을 만들기 전에 멈춘다."""
+    mod = _launch_module()
+
+    with pytest.raises(Exception):
+        mod.plan(_context(mod, **over), tmp_path)
+    assert not list(tmp_path.glob("*.sdf"))
+
+
+# ── #754 월드 접촉 수 상한(sim_max_contacts) ─────────────────────────────
+
+def test_sim_max_contacts_default_leaves_world_text_unchanged():
+    """기본값 0이면 월드 글을 바꾸지 않고 <max_contacts>도 넣지 않는다."""
+    text = _WORLD.read_text(encoding="utf-8")
+
+    out = setup.apply_sim_options(text, max_contacts=0)
+
+    assert out == text and "<max_contacts>" not in out
+
+
+def test_sim_max_contacts_inserted_into_physics_on_real_world():
+    """D 창고 월드에 4를 주면 <physics> 안에 <max_contacts>4</max_contacts>가 하나 들어가고 나머지는 그대로다."""
+    text = _WORLD.read_text(encoding="utf-8")
+
+    out = setup.apply_sim_options(text, max_contacts=4)
+
+    physics = re.findall(r"<physics\b.*?</physics>", out, re.S)
+    assert len(physics) == 1 and re.findall(r"<max_contacts>([^<]*)<", physics[0]) == ["4"]
+    assert out.count("<max_contacts>") == 1
+    assert re.sub(r"\s*<max_contacts>4</max_contacts>", "", out) == text
+
+
+def test_sim_max_contacts_replaces_existing_value():
+    """월드 <physics>에 이미 <max_contacts>가 있으면 새로 더하지 않고 값만 바꾼다."""
+    text = "<world><physics name='1ms' type='ignored'><max_contacts>20</max_contacts></physics></world>"
+
+    out = setup.apply_sim_options(text, max_contacts=4)
+
+    assert out == "<world><physics name='1ms' type='ignored'><max_contacts>4</max_contacts></physics></world>"
+
+
+@pytest.mark.parametrize("count", [0, 2])
+def test_sim_max_contacts_rejects_missing_or_duplicate_physics(count):
+    """<physics>가 없거나 둘 이상이면 거부한다."""
+    text = "<world>" + "<physics name='p'><max_step_size>0.001</max_step_size></physics>" * count + "</world>"
+
+    with pytest.raises(ValueError, match="physics"):
+        setup.apply_sim_options(text, max_contacts=4)
+
+
+@pytest.mark.parametrize("value", ["abc", "", "4.0", "-1", "101", "4x"])
+def test_parse_sim_max_contacts_rejects_bad_values(value):
+    """정수가 아니거나 0·1~100 밖이면 거부한다(오타가 조용히 기본값이 되지 않게)."""
+    with pytest.raises(ValueError, match="sim_max_contacts"):
+        setup.parse_sim_max_contacts(value)
+
+
+def test_parse_sim_max_contacts_accepts_off_and_range():
+    """0(넣지 않음)과 1~100 정수는 그대로 받는다."""
+    assert setup.parse_sim_max_contacts("0") == 0
+    assert setup.parse_sim_max_contacts(" 4 ") == 4
+    assert setup.parse_sim_max_contacts("1") == 1
+    assert setup.parse_sim_max_contacts("100") == 100
+
+
+def test_launch_default_has_no_max_contacts(tmp_path):
+    """launch 기본값이면 하위 launch에 넘기는 월드 사본에 <max_contacts>가 없다(지금 동작 그대로)."""
+    mod = _launch_module()
+
+    inc = _includes(mod.plan(_context(mod), tmp_path))
+
+    out = Path(inc["c_stack.launch.py"]["world"]).read_text(encoding="utf-8")
+    assert "<max_contacts>" not in out
+
+
+def test_launch_sim_max_contacts_reaches_world_copy(tmp_path):
+    """sim_max_contacts:=4를 주면 하위 launch에 넘기는 월드 사본 <physics>에 들어간다."""
+    mod = _launch_module()
+
+    inc = _includes(mod.plan(_context(mod, sim_max_contacts="4"), tmp_path))
+
+    out = Path(inc["c_stack.launch.py"]["world"]).read_text(encoding="utf-8")
+    physics = re.findall(r"<physics\b.*?</physics>", out, re.S)
+    assert len(physics) == 1 and "<max_contacts>4</max_contacts>" in physics[0]
+
+
+def test_launch_sim_max_contacts_alone_makes_copy(tmp_path):
+    """다른 사본 이유가 없어도(amr:=false, 시작 부품 없음) 접촉 수 상한을 주면 사본을 만들어 넘기고 원본은 그대로다."""
+    mod = _launch_module()
+    original = _WORLD.read_text(encoding="utf-8")
+
+    inc = _includes(mod.plan(_context(mod, amr="false", start_parts="", sim_max_contacts="4"), tmp_path))
+
+    world = Path(inc["c_stack.launch.py"]["world"])
+    assert world != _WORLD and world.parent == tmp_path
+    assert "<max_contacts>4</max_contacts>" in world.read_text(encoding="utf-8")
+    assert _WORLD.read_text(encoding="utf-8") == original
+
+
+@pytest.mark.parametrize("value", ["abc", "4.5", "-1", "500"])
+def test_launch_rejects_bad_sim_max_contacts_before_copy(tmp_path, value):
+    """sim_max_contacts 오타·범위 밖이면 사본을 만들기 전에 멈춘다."""
+    mod = _launch_module()
+
+    with pytest.raises(ValueError, match="sim_max_contacts"):
+        mod.plan(_context(mod, sim_max_contacts=value), tmp_path)
+    assert not list(tmp_path.glob("*.sdf"))

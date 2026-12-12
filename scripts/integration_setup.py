@@ -6,6 +6,7 @@ E 설정·A 이동 로봇 설정)은 고치지 않는다.
 
 - 월드 사본: D 창고 월드에 들어 있는 이동 로봇 include(이름 amr1)를 뺀다. 로봇은 launch가 이름공간 토픽을
   붙여 따로 생성하므로(amr_spawn.launch.py), 월드에 같은 이름이 있으면 생성이 실패한다.
+  #752 부하 줄이기용 그림자 끄기·물리 걸음 바꾸기도 사본에서만 한다(기본값이면 글을 바꾸지 않음).
 - 이동 로봇 노드 설정 사본: 창고 판 amr_nodes_warehouse.yaml에 통합 실행 값(MQTT 포트, 도킹 방식, 파레트 이름,
   구역 잠금, 길 그래프 layout 절대 경로)만 덮어쓴다.
 - Nav2 설정 사본: B 설정에 전역 keepout 필터, 장애물 스캔 토픽(다리 지우기 필터 출력), AMCL 프로필을 덮어쓴다.
@@ -80,13 +81,112 @@ def add_start_parts(world_text: str, parts: list[str]) -> str:
     return world_text[:end] + block + world_text[end:]
 
 
-def write_world_copy(world: Path, out: Path, *, strip: str | None = None, parts_from: Path | None = None) -> Path:
-    """월드 사본을 out에 쓰고 경로를 돌려준다(strip: 뺄 include 이름, parts_from: 시작 부품을 가져올 월드)."""
+# #752 물리 걸음 인자의 허용 범위(ms). 0.5 미만은 지금보다 무겁기만 하고, 10 넘으면 잡기 접촉이 깨질 것이 뻔하다
+SIM_STEP_MS_RANGE = (0.5, 10.0)
+DEFAULT_SIM_STEP_MS = 1.0
+
+
+def parse_sim_step_ms(value) -> float:
+    """launch 인자 sim_step_ms를 숫자로 바꾼다. 숫자가 아니거나 범위 밖이면 ValueError(오타로 조용히 기본값이 되지 않게)."""
+    try:
+        step = float(str(value).strip())
+    except ValueError:
+        raise ValueError(f"sim_step_ms는 숫자여야 합니다: {value!r}") from None
+
+    low, high = SIM_STEP_MS_RANGE
+    if not low <= step <= high:
+        raise ValueError(f"sim_step_ms {step}는 {low}~{high} ms 범위여야 합니다")
+    return step
+
+
+# #754 물리 접촉 수 상한 인자. 0 = 넣지 않음(지금 동작 그대로). 근거: 서버 단독 벨트 측정에서 4로 실시간 비율 0.712→0.784.
+# 2는 너트가 벨트를 뚫고 떨어져 쓰지 못했다. 부품 모델마다 <max_contacts>를 넣는 방법은 dartsim이 무시해서 월드
+# <physics>에 넣는다. 위쪽 한도는 오타(예: 400) 막기용
+SIM_MAX_CONTACTS_RANGE = (1, 100)
+DEFAULT_SIM_MAX_CONTACTS = 0
+
+
+def parse_sim_max_contacts(value) -> int:
+    """launch 인자 sim_max_contacts를 정수로 바꾼다. 0은 넣지 않음, 그 밖에는 범위 안 정수만(오타가 조용히 기본값이 되지 않게)."""
+    text = str(value).strip()
+    try:
+        count = int(text)
+    except ValueError:
+        raise ValueError(f"sim_max_contacts는 정수여야 합니다: {value!r}") from None
+
+    low, high = SIM_MAX_CONTACTS_RANGE
+    if count != DEFAULT_SIM_MAX_CONTACTS and not low <= count <= high:
+        raise ValueError(f"sim_max_contacts {count}는 0(넣지 않음) 또는 {low}~{high} 범위여야 합니다")
+    return count
+
+
+def apply_sim_options(world_text: str, *, shadows: bool = True, step_ms: float = DEFAULT_SIM_STEP_MS,
+                      max_contacts: int = DEFAULT_SIM_MAX_CONTACTS) -> str:
+    """#752·#754 부하 줄이기: 그림자·물리 걸음·접촉 수 상한을 바꾼 월드 글을 돌려준다. 기본값이면 글을 그대로 돌려준다.
+
+    - shadows=False: 모든 <light>의 <cast_shadows>를 false로 바꾼다. 카메라마다 그림자 그리기가 빠진다.
+    - step_ms: <physics>의 <max_step_size>를 step_ms/1000 s로 바꾼다. <real_time_update_rate>가 있으면 1000/step_ms로
+      맞춘다(gz-sim은 걸음 주기를 max_step_size ÷ real_time_factor로 정하므로, 없으면 넣지 않는다).
+    - max_contacts>0: <physics>에 <max_contacts>N</max_contacts>를 넣는다(이미 있으면 그 값을 바꾼다).
+    바꿀 곳이 하나도 없으면 ValueError를 낸다. 월드가 바뀌어 인자가 조용히 먹히지 않는 것을 막으려는 것이다.
+    """
+    text = world_text
+
+    # 1) 그림자: <light> 덩어리 안의 cast_shadows만 고친다(모델 visual의 cast_shadows는 건드리지 않음)
+    if not shadows:
+        lights = re.findall(r"<light\b.*?</light>", text, re.S)
+        if not any(re.search(r"<cast_shadows>\s*(true|1)\s*</cast_shadows>", block) for block in lights):
+            raise ValueError("그림자를 끌 <light><cast_shadows>true</cast_shadows>가 월드에 없습니다")
+
+        def no_shadow(match: re.Match) -> str:
+            return re.sub(r"<cast_shadows>\s*(true|1)\s*</cast_shadows>", "<cast_shadows>false</cast_shadows>",
+                          match.group(0))
+
+        text = re.sub(r"<light\b.*?</light>", no_shadow, text, flags=re.S)
+
+    # 2) 물리 걸음: 기본값(1 ms)이면 손대지 않는다
+    if step_ms != DEFAULT_SIM_STEP_MS:
+        step_ms = parse_sim_step_ms(step_ms)
+        found = re.findall(r"<max_step_size>[^<]*</max_step_size>", text)
+        if len(found) != 1:
+            raise ValueError(f"월드에서 <max_step_size>를 정확히 하나 찾아야 하는데 {len(found)}개를 찾았습니다")
+
+        text = text.replace(found[0], f"<max_step_size>{step_ms / 1000:g}</max_step_size>")
+        text = re.sub(r"<real_time_update_rate>[^<]*</real_time_update_rate>",
+                      f"<real_time_update_rate>{1000 / step_ms:g}</real_time_update_rate>", text)
+
+    # 3) 접촉 수 상한: 0(기본)이면 손대지 않는다. <physics> 덩어리가 정확히 하나여야 한다
+    if max_contacts != DEFAULT_SIM_MAX_CONTACTS:
+        max_contacts = parse_sim_max_contacts(max_contacts)
+        blocks = re.findall(r"<physics\b[^>]*>.*?</physics>", text, re.S)
+        if len(blocks) != 1:
+            raise ValueError(f"월드에서 <physics>를 정확히 하나 찾아야 하는데 {len(blocks)}개를 찾았습니다")
+
+        old = blocks[0]
+        tag = f"<max_contacts>{max_contacts}</max_contacts>"
+        if re.search(r"<max_contacts>[^<]*</max_contacts>", old):
+            new = re.sub(r"<max_contacts>[^<]*</max_contacts>", tag, old)
+        else:
+            new = re.sub(r"(<physics\b[^>]*>)", lambda m: f"{m.group(1)}\n      {tag}", old, count=1)
+        text = text.replace(old, new)
+
+    return text
+
+
+def write_world_copy(world: Path, out: Path, *, strip: str | None = None, parts_from: Path | None = None,
+                     shadows: bool = True, step_ms: float = DEFAULT_SIM_STEP_MS,
+                     max_contacts: int = DEFAULT_SIM_MAX_CONTACTS) -> Path:
+    """월드 사본을 out에 쓰고 경로를 돌려준다.
+
+    strip: 뺄 include 이름, parts_from: 시작 부품을 가져올 월드,
+    shadows·step_ms·max_contacts: #752·#754 부하 줄이기 옵션(apply_sim_options).
+    """
     text = world.read_text(encoding="utf-8")
     if strip:
         text = strip_world_model(text, strip)
     if parts_from is not None:
         text = add_start_parts(text, start_parts(parts_from.read_text(encoding="utf-8")))
+    text = apply_sim_options(text, shadows=shadows, step_ms=step_ms, max_contacts=max_contacts)
 
     out.write_text(text, encoding="utf-8")
     return out

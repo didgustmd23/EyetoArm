@@ -69,7 +69,8 @@ class LiftNode(Node):
                  'dock_check': 'distance', 'dock_tolerance_m': gz_attach.DOCK_TOLERANCE_M,   # 가안
                  'dock_topic': 'dock/state',                                                  # 가안(형식 미정)
                  'dock_mode': 'none',                                  # #522: nav2이면 dock_check는 topic이어야 함
-                 'clock_stall_timeout_s': CLOCK_STALL_S}               # #710: 시뮬 시계가 이 벽시계 초 동안 안 흐르면 「시계 멈춤」
+                 'clock_stall_timeout_s': CLOCK_STALL_S,               # #710: 시뮬 시계가 이 벽시계 초 동안 안 흐르면 「시계 멈춤」
+                 'service_use_sim_time': True}                         # #752b: False면 서비스 노드만 /clock을 받지 않음
         for name, value in extra.items():
             self.declare_parameter(name, value)
         values = {k: self.get_parameter(k).value for k in defaults.__dict__}
@@ -139,6 +140,12 @@ class LiftNode(Node):
             self._inputs_executor.shutdown()
             self._inputs.destroy_node()
             raise
+
+        # 7-1) #752b: 서비스 노드는 자기 시계를 쓰지 않는다(시간 한도는 입력 노드 시계, 발행에 시각 없음).
+        #      service_use_sim_time:=false면 이 노드의 use_sim_time만 꺼서 /clock 구독을 푼다. 입력 노드는 위에서
+        #      처음 use_sim_time 값으로 이미 만들었으므로 그대로 시뮬 시계를 따른다. 기본(true)은 전과 같다
+        if not bool(g('service_use_sim_time')):
+            self.set_parameters([Parameter('use_sim_time', Parameter.Type.BOOL, False)])
 
         # 8) 서비스(서비스 노드 실행기 하나라 한 번에 하나)
         for p in cfg.pallets:

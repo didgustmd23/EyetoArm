@@ -12,20 +12,81 @@ ROS_AUTOMATIC_DISCOVERY_RANGE=SUBNET을 준다(기본 SHM 512 KiB에서 2.76 MB 
 """
 
 import os
+import sys
 from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import AppendEnvironmentVariable, DeclareLaunchArgument, ExecuteProcess, SetEnvironmentVariable, Shutdown
-from launch.conditions import IfCondition, UnlessCondition
+from launch.actions import (AppendEnvironmentVariable, DeclareLaunchArgument, ExecuteProcess, OpaqueFunction,
+                            SetEnvironmentVariable, Shutdown)
+from launch.conditions import IfCondition, evaluate_condition_expression
 from launch.substitutions import Command, FindExecutable, LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import ExecutableInPackage
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gz_clock_relay  # noqa: E402  #752a /clock 솎기 중계기
+
 SIM = Path(__file__).resolve().parent.parent / "simulation"
 DDS_PROFILE = Path(__file__).resolve().parent.parent / "config" / "dds" / "fastdds_large_image.xml"
 ROBOT = SIM / "models" / "ur5e_2f85"
+
+CLOCK_BRIDGE = "/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock"
+# 팔 카메라 다리 항목(순서는 이전 단일 다리와 같다)
+CAMERA_BRIDGES = (
+    "/link_cam/image@sensor_msgs/msg/Image[gz.msgs.Image",
+    "/link_cam/camera_info@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo",
+    "/gripper_cam/image@sensor_msgs/msg/Image[gz.msgs.Image",
+    "/gripper_cam/depth_image@sensor_msgs/msg/Image[gz.msgs.Image",
+    "/gripper_cam/camera_info@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo",
+    "/overview_cam/image@sensor_msgs/msg/Image[gz.msgs.Image",
+)
+# #747: aux_camera_lazy:=true일 때 따로 lazy 다리로 옮기는 표시 전용 영상(그리퍼 RGB·고정 관전)
+LAZY_CAMERA_BRIDGES = (
+    "/gripper_cam/image@sensor_msgs/msg/Image[gz.msgs.Image",
+    "/overview_cam/image@sensor_msgs/msg/Image[gz.msgs.Image",
+)
+
+
+def bridge_specs(arm, aux_camera_lazy, clock_relay=False):
+    """parameter_bridge 묶음 [(다리 항목, lazy)]. 기본(lazy 끔, 중계기 끔)은 이전과 같은 다리 하나다.
+
+    lazy를 켜면 그리퍼 RGB·고정 관전 영상만 lazy 다리로 옮긴다: ROS 구독자가 없을 때 Gazebo 토픽을 받지 않는다.
+    /clock·링크 카메라·그리퍼 깊이·카메라 정보는 늘 받는 다리에 남긴다.
+    clock_relay(#752a)면 /clock 항목을 다리에서 빼고(중계기가 낸다), 항목이 비는 다리는 만들지 않는다.
+    """
+    clock = () if clock_relay else (CLOCK_BRIDGE,)
+    if not arm:
+        specs = [(clock, False)]
+    elif not aux_camera_lazy:
+        specs = [((*clock, *CAMERA_BRIDGES), False)]
+    else:
+        eager = tuple(item for item in CAMERA_BRIDGES if item not in LAZY_CAMERA_BRIDGES)
+        specs = [((*clock, *eager), False), (LAZY_CAMERA_BRIDGES, True)]
+
+    return [(items, lazy) for items, lazy in specs if items]
+
+
+def _on(context, name):
+    """launch 인자를 IfCondition과 같은 규칙(true/false/1/0, 그 밖은 오류)으로 읽는다."""
+    return evaluate_condition_expression(context, [LaunchConfiguration(name)])
+
+
+def _bridge_actions(context):
+    """arm·aux_camera_lazy·clock_rate_hz 값으로 parameter_bridge 노드(와 /clock 중계기)를 만든다."""
+    # #752a: clock_rate_hz > 0이면 /clock은 다리 대신 중계기가 그 빈도로 낸다(0 = 이전처럼 다리)
+    rate = gz_clock_relay.parse_rate_arg(LaunchConfiguration("clock_rate_hz", default="0").perform(context))
+
+    nodes = []
+    for items, lazy in bridge_specs(_on(context, "arm"), _on(context, "aux_camera_lazy"), clock_relay=rate > 0):
+        kwargs = {"parameters": [{"lazy": True}]} if lazy else {}
+        nodes.append(Node(package="ros_gz_bridge", executable="parameter_bridge", output="screen",
+                          arguments=list(items), **kwargs))
+
+    if rate > 0:
+        nodes.append(ExecuteProcess(cmd=gz_clock_relay.relay_command(rate), name="gz_clock_relay", output="screen"))
+    return nodes
 
 
 def generate_launch_description():
@@ -57,6 +118,12 @@ def generate_launch_description():
         DeclareLaunchArgument("gui", default_value="true"),
         DeclareLaunchArgument("arm", default_value="true",
                               description="false면 UR5e·제어기·카메라 없이 월드와 /clock 다리만 띄움"),
+        DeclareLaunchArgument("aux_camera_lazy", default_value="false",
+                              description="#747: true면 그리퍼 RGB·고정 관전 영상을 lazy 다리로 옮김(ROS 구독자가 없으면 "
+                                          "Gazebo 토픽을 받지 않음). 기본 false = 이전과 같은 다리 하나"),
+        DeclareLaunchArgument("clock_rate_hz", default_value="0",
+                              description="#752a: 0보다 크면 /clock을 다리 대신 gz_clock_relay가 초당 이 횟수까지 솎아 냄"
+                                          "(Gazebo는 물리 걸음마다 냄). 기본 0 = 이전과 같은 다리"),
         DeclareLaunchArgument("physics_engine", default_value="gz-physics-dartsim-plugin",
                               description="Gazebo physics engine"),
         DeclareLaunchArgument("link_camera_xyz", default_value="-0.3420864 -0.0601521 0.1400000",
@@ -89,17 +156,8 @@ def generate_launch_description():
              parameters=[{"use_sim_time": True, "publish_frequency": 50.0}, robot_description]),
         Node(package="ros_gz_sim", executable="create", output="screen", condition=IfCondition(arm),
              arguments=["-topic", "robot_description", "-name", "ur5e_2f85"]),
-        # 팔을 끄면 /clock 다리만 띄운다(카메라는 팔에 붙어 있으므로 함께 뺌)
-        Node(package="ros_gz_bridge", executable="parameter_bridge", output="screen", condition=UnlessCondition(arm),
-             arguments=["/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock"]),
-        Node(package="ros_gz_bridge", executable="parameter_bridge", output="screen", condition=IfCondition(arm),
-             arguments=["/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock",
-                        "/link_cam/image@sensor_msgs/msg/Image[gz.msgs.Image",
-                        "/link_cam/camera_info@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo",
-                        "/gripper_cam/image@sensor_msgs/msg/Image[gz.msgs.Image",
-                        "/gripper_cam/depth_image@sensor_msgs/msg/Image[gz.msgs.Image",
-                        "/gripper_cam/camera_info@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo",
-                        "/overview_cam/image@sensor_msgs/msg/Image[gz.msgs.Image"]),
+        # 팔을 끄면 /clock 다리만 띄운다(카메라는 팔에 붙어 있으므로 함께 뺌). aux_camera_lazy·clock_rate_hz는 bridge_specs 참고
+        OpaqueFunction(function=_bridge_actions),
         spawner("joint_state_broadcaster"),
         spawner("joint_trajectory_controller"),
         spawner("gripper_controller"),

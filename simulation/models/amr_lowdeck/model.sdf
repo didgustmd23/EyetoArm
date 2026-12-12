@@ -191,6 +191,8 @@
     </plugin>
     <plugin filename="gz-sim-joint-state-publisher-system" name="gz::sim::systems::JointStatePublisher">
       <topic>joint_states</topic>
+      <!-- #752b 부하 줄이기: 시뮬 50 Hz(없으면 물리 한 걸음마다 약 1000 Hz). 받는 쪽은 들기 노드뿐이고 올림 확인 ±5 mm·한도 5 s라 20 ms 간격이면 충분 -->
+      <update_rate>50</update_rate>
     </plugin>
     <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
       <joint_name>lift_joint</joint_name>
