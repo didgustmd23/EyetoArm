@@ -19,6 +19,9 @@
   연결부가 `dock_mode: nav2`로 `dock_robot` 성공 뒤 이 토픽에 파레트 이름을 낸다(#522).
 - `dock_mode: nav2`인데 `dock_check`가 `topic`이 아니면 시작하지 않는다(거리 가안으로 조용히 돌지 않게).
 확인 없이 붙이는 방식은 두지 않는다.
+자세 기록(#764): pick·drop이 성공하면 따로 된 스레드에서 gz `pose/info`를 한 번 읽어 파레트·로봇 x·y·yaw와
+상대 yaw를 INFO 한 줄로 남긴다(셀에 놓인 파레트가 얼마나 틀어졌는지 보려고). 기록만 하고 판단·응답에는 쓰지 않으며,
+못 읽으면 「자세 없음」 한 줄이다. 도킹 확인 방식과 상관없이 남긴다.
 새 메시지 정의에 기대지 않으려고 표준 메시지만 쓴다(#507 지시).
 
 실행 구조(#750): 노드 둘, 단일 스레드 실행기 둘.
@@ -32,6 +35,7 @@
 """
 from __future__ import annotations
 
+import math
 import threading
 import traceback
 
@@ -52,6 +56,75 @@ from eyetoarm_amr.sim_wait import CLOCK_STALL_S, node_wait_clock
 LATCHED = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 INPUTS_NODE_NAME = 'lift_inputs'          # 입력 노드 이름(서비스 노드와 같은 이름공간)
 INPUTS_JOIN_S = 5.0                       # 끌 때 입력 스레드를 기다리는 벽시계 초
+POSE_LOG_MAX_AGE_S = 2.0                  # #764 자세 기록: 이보다 오래된 자세는 「자세 없음」으로
+POSE_LOG_WAIT_S = 2.0                     # #764 자세 기록: gz 자세 묶음 하나를 기다리는 벽시계 초
+
+
+def yaw_from_quaternion(x: float, y: float, z: float, w: float) -> float:
+    """사원수(x, y, z, w)의 z축 회전(rad, −π~π)."""
+    return math.atan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z))
+
+
+def wrap_angle(a: float) -> float:
+    """각을 −π~π로."""
+    return math.atan2(math.sin(a), math.cos(a))
+
+
+def read_gz_poses_once(world: str, names, timeout_s: float = POSE_LOG_WAIT_S) -> dict:
+    """gz `/world/<월드>/pose/info`를 잠깐 구독해 이름들의 (x, y, yaw, 0.0)을 한 번 읽는다(#764 기록 전용).
+
+    이름이 모두 든 묶음이 오거나 timeout_s(벽시계)가 지나면 구독을 풀고 그때까지 본 것만 돌려준다.
+    늘 구독해 두지 않는 까닭: pose/info는 물리 한 걸음마다 오므로 파이썬으로 계속 풀면 부하가 된다(붙임·뗌 때만 읽음).
+    gz 파이썬 모듈이 없거나 구독이 안 되면 예외를 낸다(부르는 쪽이 「자세 없음」으로 바꿈).
+    """
+    from gz.msgs10.pose_v_pb2 import Pose_V
+    from gz.transport13 import Node as GzNode
+
+    wanted = set(names)
+    found: dict[str, tuple[float, float, float, float]] = {}
+    lock = threading.Lock()
+    done = threading.Event()
+
+    def on_pose(msg) -> None:
+        """자세 묶음 하나에서 찾는 이름만 옮긴다."""
+        with lock:
+            for p in msg.pose:
+                if p.name in wanted:
+                    q = p.orientation
+                    found[p.name] = (p.position.x, p.position.y, yaw_from_quaternion(q.x, q.y, q.z, q.w), 0.0)
+            if wanted <= set(found):
+                done.set()
+
+    topic = f'/world/{world}/pose/info'
+    node = GzNode()
+    if not node.subscribe(Pose_V, topic, on_pose):
+        raise RuntimeError(f'{topic} 구독 실패')
+    try:
+        done.wait(timeout_s)
+    finally:
+        node.unsubscribe(topic)
+    with lock:
+        return dict(found)
+
+
+def pose_log_line(event: str, pallet: str, robot: str, robot_pose, pallet_pose) -> str:
+    """#764 붙임·뗌 직후 자세 기록 한 줄. 자세는 (x, y, yaw rad, 지난 초) 또는 None.
+
+    상대 yaw = 파레트 yaw − 로봇 yaw(−π~π). 붙인 동안은 DetachableJoint가 이 값을 붙인 순간 그대로 묶는다.
+    둘 중 하나라도 없거나 POSE_LOG_MAX_AGE_S보다 오래됐으면 「자세 없음」 줄.
+    """
+    head = f'자세 기록 {event} {pallet}'
+    missing = [name for name, pose in ((robot, robot_pose), (pallet, pallet_pose))
+               if pose is None or pose[3] > POSE_LOG_MAX_AGE_S]
+    if missing:
+        return f'{head}: 자세 없음({", ".join(missing)})'
+
+    rx, ry, ryaw, _ = robot_pose
+    px, py, pyaw, _ = pallet_pose
+    rel = wrap_angle(pyaw - ryaw)
+    return (f'{head}: 파레트 x {px:.4f} y {py:.4f} yaw {math.degrees(pyaw):.2f}° / '
+            f'로봇 {robot} x {rx:.4f} y {ry:.4f} yaw {math.degrees(ryaw):.2f}° / '
+            f'상대 yaw {math.degrees(rel):.2f}° (gz 자세, 기록만)')
 
 
 class LiftNode(Node):
@@ -83,6 +156,10 @@ class LiftNode(Node):
         self._namespace = self.get_namespace().strip('/')
         self._robot_model = g('robot_model') or self._namespace
         self._gz_timeout = float(g('gz_timeout_s'))
+
+        # #764 붙임·뗌 직후 자세 기록(기록만, 판단에 안 씀). 시험에서 가짜로 바꾼다
+        self._read_poses = lambda names: read_gz_poses_once(self._world, names)
+        self._pose_log_thread: threading.Thread | None = None
 
         # 2) 공통 발행
         self._pub_lift = self.create_publisher(Float64, 'lift/cmd_pos', 10)
@@ -149,8 +226,8 @@ class LiftNode(Node):
 
         # 8) 서비스(서비스 노드 실행기 하나라 한 번에 하나)
         for p in cfg.pallets:
-            self.create_service(Trigger, f'lift/{p}/pick', lambda _q, res, p=p: self._answer(self._seq.pick(p), res))
-            self.create_service(Trigger, f'lift/{p}/drop', lambda _q, res, p=p: self._answer(self._seq.drop(p), res))
+            self.create_service(Trigger, f'lift/{p}/pick', lambda _q, res, p=p: self._on_pick(p, res))
+            self.create_service(Trigger, f'lift/{p}/drop', lambda _q, res, p=p: self._on_drop(p, res))
         self._publish_load()
 
         # 9) 입력 스레드 시작(모든 준비가 끝난 뒤)
@@ -223,6 +300,43 @@ class LiftNode(Node):
     def _publish_load(self) -> None:
         """붙음 상태를 낸다."""
         self._pub_load.publish(String(data=self._seq.load_state_json()))
+
+    def _on_pick(self, pallet: str, res: Trigger.Response) -> Trigger.Response:
+        """pick 서비스: 순서를 돌려 답하고, 성공이면(붙임·올림 끝) 자세 기록을 따로 남긴다."""
+        result = self._seq.pick(pallet)
+        if result.ok:
+            self._log_pose_later('붙임', pallet)
+        return self._answer(result, res)
+
+    def _on_drop(self, pallet: str, res: Trigger.Response) -> Trigger.Response:
+        """drop 서비스: 순서를 돌려 답하고, 성공이면(내림·뗌 끝) 자세 기록을 따로 남긴다."""
+        result = self._seq.drop(pallet)
+        if result.ok:
+            self._log_pose_later('뗌', pallet)
+        return self._answer(result, res)
+
+    def _log_pose_later(self, event: str, pallet: str) -> None:
+        """자세 기록을 따로 된 스레드에서 남긴다. 서비스 응답은 자세 읽기(최대 POSE_LOG_WAIT_S)를 기다리지 않는다."""
+        self._pose_log_thread = threading.Thread(target=self._log_pose, args=(event, pallet),
+                                                 name='lift_pose_log', daemon=True)
+        self._pose_log_thread.start()
+
+    def _log_pose(self, event: str, pallet: str) -> None:
+        """gz 자세(정답)로 파레트·로봇 x·y·yaw·상대 yaw를 INFO 한 줄로 남긴다(#764).
+
+        정답 격리 규칙의 예외: 실행 기록 한 줄로만 쓰고 순서·판단·응답에는 쓰지 않는다. 읽기가 실패해도
+        「자세 없음」 한 줄로 끝내고 예외를 내지 않는다(기록 때문에 들기 동작이 바뀌지 않게).
+        """
+        try:
+            poses = self._read_poses([self._robot_model, pallet])
+            line = pose_log_line(event, pallet, self._robot_model, poses.get(self._robot_model), poses.get(pallet))
+        except Exception as exc:               # noqa: BLE001  기록 전용: 어떤 실패도 「자세 없음」 한 줄로
+            line = f'자세 기록 {event} {pallet}: 자세 없음(읽기 실패 {type(exc).__name__}: {exc})'
+
+        try:
+            self.get_logger().info(line)       # 심각도 하나(INFO)만 쓰는 호출 자리
+        except Exception:                      # noqa: BLE001  끄는 중 노드가 없어진 뒤면 기록을 버린다
+            pass
 
     def _answer(self, result, res: Trigger.Response) -> Trigger.Response:
         """결과를 서비스 응답과 기록에 옮긴다."""
