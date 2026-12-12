@@ -125,6 +125,31 @@ def test_zone_table_rejects_bad_layout(tmp_path, text, message):
         load_zone_table(path)
 
 
+def test_slot_bins_from_d_layout():
+    """#739: D layout.yaml에서 자리별 볼트 상자 기준 중심(m). CELL_1·CELL_2는 A·B 상자 자리가 서로 반대."""
+    from robot_server_package.place_retarget import load_slot_bins
+    bins = load_slot_bins(REPO / "config/logistics/layout.yaml")
+    assert bins["CELL_1"] == {"BOLT_A": (.235, -.35), "BOLT_B": (.085, -.35)}
+    assert bins["CELL_2"] == {"BOLT_A": (.085, .35), "BOLT_B": (.235, .35)}
+
+
+@pytest.mark.parametrize("text, message", [
+    ("slots: []\n", "slots 목록이 없음"),
+    ("slots:\n  - {zone_id: HZ}\n", "slot_id가 빈 자리"),
+    ("slots:\n  - {slot_id: A}\n  - {slot_id: A}\n", "slot_id 중복"),
+    ("slots:\n  - {slot_id: A, bins: [{part_class: BOLT_A, ref_center_m: [.1, .nan]}]}\n", "수 두 개"),
+    ("slots:\n  - {slot_id: A, bins: [{part_class: BOLT_A, ref_center_m: [.1, .2]},"
+     " {part_class: BOLT_A, ref_center_m: [.3, .2]}]}\n", "상자가 둘"),
+])
+def test_slot_bins_reject_bad_layout(tmp_path, text, message):
+    """#739: 틀린 자리 기준값은 읽지 않는다(엉뚱한 곳에 놓지 않게)."""
+    from robot_server_package.place_retarget import SlotBinError, load_slot_bins
+    path = tmp_path / "layout.yaml"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(SlotBinError, match=message):
+        load_slot_bins(path)
+
+
 # ---------------------------------------------------------------- 받기(목표 받기 전)
 
 def test_acquire_once_then_hold_without_asking_again():
@@ -338,6 +363,16 @@ def test_slot_change_without_home_keeps_old_zone():
     assert [z for z, _a, _l in e.actions()] == ["HZ_CELL_1"]
 
 
+def test_slot_change_uses_the_given_home_check():
+    """#739: ensure에 준 HOME 확인(쥔 채 바꾸기용)을 기본 확인 대신 쓴다. 거짓이면 옛 구역을 쥔 채 거부."""
+    lock, e, _, homes = make()
+    lock.ensure("CELL_1")
+    asked = []
+    assert not lock.ensure("CELL_2", go_home=lambda: asked.append(1) or False).ok
+    assert lock.held()[0] == "HZ_CELL_1" and asked == [1] and homes == []
+    assert lock.ensure("CELL_2", go_home=lambda: True).ok and lock.held()[0] == "HZ_CELL_2" and homes == []
+
+
 def test_nut_goal_keeps_bolt_zone():
     """너트(구역 없음) 목표는 쥔 볼트 구역을 반납하지 않는다."""
     lock, e, _, homes = make()
@@ -465,6 +500,62 @@ def test_receiver_slot_change_switches_zone(ros, tmp_path):
         assert pt.run_goal(node, "BOLT_B", 2).status == "SUCCEEDED"
         assert e.actions() == [("HZ_CELL_1", "ACQUIRE", ""), ("HZ_CELL_1", "RELEASE", "L1"),
                                ("HZ_CELL_2", "ACQUIRE", "")]
+    finally:
+        node.destroy_node()
+
+
+def holding_zone_switch(node, backend, at_home=True):
+    """실행기 가짜: 집은 뒤 표를 CELL_2(세대 2)로 바꾸고, 새 놓을 곳의 구역 바꾸기를 HOME에서 부른다.
+    HOME 판정은 `at_home`(관절 기준 확인). 돌려주는 것: 새 놓을 곳 목록."""
+    seen = []
+    backend.home = at_home
+
+    def execute(request, publish, cancel_requested, *args, **kwargs):
+        backend.calls.append("execute")
+        backend.holding_object = True
+        slot_table(node, a="CELL_2", b="CELL_2", stamp=2, generation=2)
+        assert kwargs["place_table_current"]() is False
+        target = kwargs["place_retarget"]()
+        seen.append(target)
+        target.switch_zone()
+        backend.holding_object = False
+        return 5
+    backend.execute = execute
+    return seen
+
+
+def test_receiver_switches_zone_while_holding_for_new_bin(ros, tmp_path):
+    """#739: 쥔 채 표가 CELL_1 → CELL_2. 새 놓을 곳에 구역 바꾸기가 붙고, HOME(관절 기준)에서 옛 구역 반납 →
+    새 구역 받기. 부품을 쥐고 있어도 잠그지 않고 목표는 성공한다."""
+    e = FakeE()
+    node, backend, events_ = zone_node(tmp_path, e)
+    node._slot_bins = {"CELL_1": {"BOLT_A": (.235, -.35)}, "CELL_2": {"BOLT_A": (.085, .35)}}
+    try:
+        slot_table(node)
+        seen = holding_zone_switch(node, backend)
+        assert pt.run_goal(node, "BOLT_A", 1).status == "SUCCEEDED"
+        assert seen[0].slot_id == "CELL_2" and seen[0].center_xy_m == (.085, .35)
+        assert e.actions() == [("HZ_CELL_1", "ACQUIRE", ""), ("HZ_CELL_1", "RELEASE", "L1"),
+                               ("HZ_CELL_2", "ACQUIRE", "")]
+        assert pt.events_of(events_, "place_retarget")[0]["zone_switch"] is True
+    finally:
+        node.destroy_node()
+
+
+def test_receiver_zone_switch_refused_while_holding_fails_with_zone_reason(ros, tmp_path):
+    """#739: 새 구역을 이동 로봇이 쥐고 있으면 쥔 채 구역 바꾸기가 ZONE_LOCK_NOT_GRANTED로 실패. 옛 구역은
+    반납했고(HOME 확인됨) 새 구역은 못 받았으며, 거부가 holding = True로 기록된다."""
+    e = FakeE()
+    e.zones["HZ_CELL_2"].holder = "AMR"
+    node, backend, events_ = zone_node(tmp_path, e)
+    node._slot_bins = {"CELL_2": {"BOLT_A": (.085, .35)}}
+    try:
+        slot_table(node)
+        holding_zone_switch(node, backend)
+        result = pt.run_goal(node, "BOLT_A", 1)
+        assert result.reason == "ZONE_LOCK_NOT_GRANTED"
+        refused = pt.events_of(events_, "zone_lock_goal_refused")
+        assert refused and refused[-1]["holding"] is True
     finally:
         node.destroy_node()
 

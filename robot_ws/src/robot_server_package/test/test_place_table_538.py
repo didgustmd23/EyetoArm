@@ -207,6 +207,88 @@ def test_table_change_while_holding_fails_before_place(ros, tmp_path):
         node.destroy_node()
 
 
+# #739: 쥔 채 표가 바뀌면 새 표의 같은 종류 상자로. 표 가짜의 slot_id는 CELL_<종류>이므로 그 이름으로 기준값을 둔다.
+SLOT_BINS = {"CELL_BOLT_A": {"BOLT_A": (.085, .35), "BOLT_B": (.235, .35)}}
+
+
+def holding_switch(node, backend, **new_table):
+    """실행기 가짜: 집은 뒤 표를 `new_table`로 바꾸고, 놓기 직전 확인·새 놓을 곳을 차례로 부른다.
+    돌려주는 것: 실행기가 본 (확인 결과, 새 놓을 곳) 목록."""
+    seen = []
+
+    def execute(request, publish, cancel_requested, *args, **kwargs):
+        backend.calls.append("execute")
+        table(node, stamp=2, **new_table)
+        current = kwargs["place_table_current"]()
+        target = None if current else kwargs["place_retarget"]()
+        seen.append((current, target))
+        if not current and target is None:
+            raise SM.SortFailure("PLACE_TABLE_STALE")
+        if target is not None:
+            backend.placed_bin_id = "P2-A"
+            current = kwargs["place_table_current"]()     # 바꾼 뒤에는 새 세대가 기준
+            seen.append((current, None))
+        return 5
+    backend.execute = execute
+    return seen
+
+
+def test_table_change_while_holding_places_in_new_bin_and_counts_there(ros, tmp_path):
+    """#739: 집은 뒤 BOLT_A 세대 3(P1) → 4(P2). 새 놓을 곳은 새 표의 자리 기준값, 개수는 새 bin_id·새 세대로 낸다.
+    「표 바뀜 → 새 상자」가 실행 기록에 남고 목표는 성공한다."""
+    node, backend, events = node_with(tmp_path)
+    node._slot_bins = SLOT_BINS
+    try:
+        table(node, BOLT_A={"generation": 3})
+        seen = holding_switch(node, backend, BOLT_A={"generation": 4, "pallet": "P2"})
+        assert run_goal(node, "BOLT_A", 3).status == "SUCCEEDED"
+
+        target = seen[0][1]
+        assert seen[0][0] is False and seen[1] == (True, None)
+        assert (target.bin_id, target.generation, target.slot_id, target.center_xy_m) == \
+            ("P2/sort_bin_bolt_a", 4, "CELL_BOLT_A", (.085, .35))
+        assert target.switch_zone is None
+        assert sent(node) == [("BOLT_A", "P2/sort_bin_bolt_a", 4, 1)]
+        row_ = events_of(events, "place_retarget")
+        assert len(row_) == 1 and row_[0]["reason"] == "표 바뀜 → 새 상자"
+        assert (row_[0]["goal_generation"], row_[0]["place_table_generation"]) == (3, 4)
+    finally:
+        node.destroy_node()
+
+
+@pytest.mark.parametrize("new_table, slot_bins, why", [
+    ({"BOLT_A": {"generation": 4, "active": False}}, SLOT_BINS, "class_on_hold"),
+    ({"BOLT_A": {"generation": 4, "pallet": "P2"}}, {}, "no_bin_for_slot"),
+])
+def test_table_change_while_holding_without_new_bin_fails(ros, tmp_path, new_table, slot_bins, why):
+    """#739: 새 표의 그 종류가 active = false이거나 그 자리의 상자 기준값이 없으면 새 놓을 곳 없음 →
+    지금처럼 PLACE_TABLE_STALE로 실패, 개수는 내지 않는다. 거부 사유가 실행 기록에 남는다."""
+    node, backend, events = node_with(tmp_path)
+    node._slot_bins = slot_bins
+    try:
+        table(node, BOLT_A={"generation": 3})
+        seen = holding_switch(node, backend, **new_table)
+        assert run_goal(node, "BOLT_A", 3).reason == "PLACE_TABLE_STALE"
+        assert seen == [(False, None)] and sent(node) == []
+        assert [r["why"] for r in events_of(events, "place_retarget_refused")] == [why]
+    finally:
+        node.destroy_node()
+
+
+def test_retarget_needs_known_goal_generation(ros, tmp_path):
+    """#739: 목표의 세대가 0(모름)이면 바뀐 것인지 알 수 없으므로 새 놓을 곳을 정하지 않는다."""
+    node, _, events = node_with(tmp_path)
+    node._slot_bins = SLOT_BINS
+    try:
+        table(node, BOLT_A={"generation": 3})
+        request = rec.managed_request(node)
+        request.part_class, request.place_table_generation = "BOLT_A", 0
+        assert node._place_retarget(request, {"generation": 0}) is None
+        assert [r["why"] for r in events_of(events, "place_retarget_refused")] == ["goal_generation_unknown"]
+    finally:
+        node.destroy_node()
+
+
 def test_inactive_class_is_refused_like_hold(ros, tmp_path):
     """active = false인 종류의 새 목표는 팔을 움직이지 않고 PART_CLASS_ON_HOLD. 다른 종류는 계속된다."""
     node, backend, _ = node_with(tmp_path)

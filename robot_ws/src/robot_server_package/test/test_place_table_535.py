@@ -35,14 +35,100 @@ def released(ex):
 
 
 def test_executor_fails_before_place_when_table_is_stale(monkeypatch):
-    """놓기 직전에 표 세대가 맞지 않으면 손을 열지 않고 PLACE_TABLE_STALE로 실패한다(실패 뒤 동작은 지금
-    실패 경로 그대로: HOME으로 돌아감, 부품은 쥔 채)."""
+    """놓기 직전에 표 세대가 맞지 않고 새 놓을 곳도 받지 못하면(#739 place_retarget이 None) 손을 열지 않고
+    PLACE_TABLE_STALE로 실패한다(실패 뒤 동작은 지금 실패 경로 그대로: HOME으로 돌아감, 부품은 쥔 채)."""
     ex, world = base.make(NEW, monkeypatch=monkeypatch)
     ex.place_table_current = lambda: False
+    asked = []
+    ex.place_retarget = lambda: asked.append("retarget")
     calls = released(ex)
     out, _ = base.run_pick(ex, world, base.goal(world))
     assert out == ("SortFailure", "PLACE_TABLE_STALE")
-    assert calls == [] and ex.holding_object
+    assert calls == [] and ex.holding_object and asked == ["retarget"]
+
+
+# #739: 쥔 부품은 새 표의 같은 종류 상자로 옮겨 놓는다(BOLT_B 상자 둘: 옛 P1-B, 새 P2-B)
+OLD_B = (.72, .17)
+NEW_B = (.60, .40)
+
+
+def two_bin_layout():
+    """BOLT_B 상자 둘(옛 상자 = 고정 판 자리, 새 상자)과 BOLT_A 상자 하나인 자리 표."""
+    from robot_server_package.bin_layout import BinLayout, BinSpot
+    return BinLayout("t739", "never", (
+        BinSpot("P1-A", "BOLT_A", (.72, -.05), 0., (.12, .16, .08)),
+        BinSpot("P1-B", "BOLT_B", OLD_B, 0., (.12, .16, .08)),
+        BinSpot("P2-B", "BOLT_B", NEW_B, 0., (.12, .16, .08)),
+    ))
+
+
+def retarget_to(center, switch_zone=None):
+    """새 표 BOLT_B 세대 4, 자리 CELL_2의 놓을 곳."""
+    from robot_server_package.place_retarget import PlaceRetarget
+    return PlaceRetarget("BOLT_B", 4, "P2/sort_bin_bolt_b", "P2", "CELL_2", center, switch_zone)
+
+
+class Events:
+    """실행기 사건 기록 가짜."""
+
+    def __init__(self):
+        self.rows = []
+
+    def record(self, event, **fields):
+        self.rows.append({"event": event, **fields})
+
+
+def retarget_executor(monkeypatch, target):
+    """옛 상자 세대가 바뀐 실행기(놓기 직전 확인 거짓), 새 놓을 곳은 `target`. (실행기, 세계, 손 열기, 기록)."""
+    ex, world = base.make(NEW, monkeypatch=monkeypatch)
+    ex.bin_layout = two_bin_layout()
+    ex.event_log = Events()
+    ex.place_table_current = lambda: False
+    ex.place_retarget = lambda: target
+    return ex, world, released(ex), ex.event_log
+
+
+def test_executor_places_in_the_new_bin_when_the_table_changed_while_holding(monkeypatch):
+    """#739: 놓기 직전 세대가 다르고 새 놓을 곳을 받으면 옛 상자가 아니라 새 상자에 놓고 성공한다. 도착 상자
+    이름(개수의 실행기 판정)은 새 상자, 사건 기록에 「표 바뀜 → 새 상자」가 남는다."""
+    ex, world, calls, log = retarget_executor(monkeypatch, retarget_to(NEW_B))
+    out, _ = base.run_pick(ex, world, base.goal(world))
+    assert out[0] == "ok" and calls == ["release"]
+    assert ex.placed_bin_id == "P2-B" and not ex.holding_object
+    assert abs(world.part()[0] - NEW_B[0]) < .05 and abs(world.part()[1] - NEW_B[1]) < .07
+    rows = [r for r in log.rows if r["event"] == "place_retarget"]
+    assert len(rows) == 1 and rows[0]["reason"] == "표 바뀜 → 새 상자"
+    assert (rows[0]["to_bin_id"], rows[0]["place_table_generation"]) == ("P2-B", 4)
+    assert rows[0]["from_bin_id"] != "P2-B"
+    assert [r["bin_id"] for r in log.rows if r["event"] == "bin_arrival"] == ["P2-B"]
+
+
+def test_executor_fails_when_the_new_target_is_not_on_a_bin(monkeypatch):
+    """#739: 새 놓을 곳의 xy가 이 종류의 어느 상자에도 맞지 않으면 옛 상자에 놓지 않고 PLACE_TABLE_STALE."""
+    ex, world, calls, log = retarget_executor(monkeypatch, retarget_to((.45, .60)))
+    out, _ = base.run_pick(ex, world, base.goal(world))
+    assert out == ("SortFailure", "PLACE_TABLE_STALE") and calls == [] and ex.holding_object
+    assert [r["why"] for r in log.rows if r["event"] == "place_retarget_refused"] == ["no_bin_at_target"]
+
+
+def test_executor_switches_zone_at_home_before_the_new_bin(monkeypatch):
+    """#739: 구역을 바꿔야 하는 새 놓을 곳이면 쥔 채 HOME으로 간 뒤 구역을 바꾸고, 그 뒤 새 상자에 놓는다."""
+    seen = []
+    ex, world, calls, _ = retarget_executor(monkeypatch, None)
+    ex.place_retarget = lambda: retarget_to(
+        NEW_B, lambda: seen.append((ex.holding_object, float(abs(ex.arm.joints() - ex.home).max()))))
+    out, _ = base.run_pick(ex, world, base.goal(world))
+    assert out[0] == "ok" and calls == ["release"] and ex.placed_bin_id == "P2-B"
+    assert len(seen) == 1 and seen[0][0] is True and seen[0][1] < .01
+
+
+def test_executor_zone_switch_refusal_keeps_the_part_and_fails(monkeypatch):
+    """#739: 쥔 채 HOME에서 새 구역을 받지 못하면 그 사유로 실패하고 손을 열지 않는다(받는 쪽이 지금처럼 잠금)."""
+    def refuse():
+        raise NEW.SortFailure("ZONE_LOCK_NOT_GRANTED")
+    ex, world, calls, _ = retarget_executor(monkeypatch, retarget_to(NEW_B, refuse))
+    out, _ = base.run_pick(ex, world, base.goal(world))
+    assert out == ("SortFailure", "ZONE_LOCK_NOT_GRANTED") and calls == [] and ex.holding_object
 
 
 def test_executor_places_when_table_is_current(monkeypatch):

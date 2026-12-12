@@ -25,7 +25,8 @@ from eyetoarm_interfaces.action import SortPart
 from eyetoarm_interfaces.msg import BinCount, PlaceTable, ZoneLockState
 from eyetoarm_interfaces.msg import ArmStatus
 from eyetoarm_interfaces.srv import GetSortRun, RecoverRun, SetSortPlan
-from .gazebo_sort_executor import POSE_SOURCES, TRACK_TOPIC, GazeboSortExecutor, SortCanceled, SortFailure
+from .gazebo_sort_executor import (MOVING_SETTLE_MAX_S, POSE_SOURCES, TRACK_TOPIC, GazeboSortExecutor,
+                                   SortCanceled, SortFailure)
 from .action_server_guard import ActionServerConflict, acquire_action_server_guard
 from .arm_status import (ARM_STATUS_DEPTH, ARM_STATUS_TOPIC, ArmStatusReporter, grasp_theta_deg,
                          target_fields)
@@ -33,6 +34,8 @@ from .sort_event_log import SortEventLog
 from .bin_count import DEFAULT_BIN_IDS, BinCounter
 from .bin_layout import BinLayoutError, load_layout
 from .place_table import PLACE_TABLE_TOPIC, PlaceTableError, PlaceTableView
+from .place_retarget import RETARGET_REASON, PlaceRetarget, SlotBinError, load_slot_bins
+from .sim_clock import SimClock
 from .arm_zone_lock import (ZONE_LOCK_STATE_TOPIC, ArmZoneLock, ArmZoneLockTiming, RosArmZoneLockCall,
                             ZoneTableError, load_zone_table)
 
@@ -49,6 +52,10 @@ BIN_COUNTED_CLASSES = ("BOLT_A", "BOLT_B")  # 볼트는 C의 상자 도착 확�
 PLACE_TABLE_CHECK_PERIOD_S = 0.5           # #538: 놓을 상자 표가 오래됐는지 보는 주기(실행 기록용)
 ZONE_LOCK_SETTLE_PERIOD_S = 0.5            # #578: 진행 중 목표가 없을 때 넘김 요청을 처리하는 주기(가안)
 ZONE_LOCK_LAYOUT = "config/logistics/layout.yaml"   # #578: 구역 표(D slots[].zone_id), --gazebo-project-root 기준
+# #753c: 팔이 HOME이 아닐 때 구역을 넘기는 데 드는 SIM 시간 추정. HOME 궤적 3 s / ARM_SPEED_MULTIPLIER 2 = 1.5 s에
+# 도착 뒤 정착·정지 확인 0.3 s를 더함. 측정 근거: 752 step2 0896df11의 「HOME start」→「HOME done」이 SIM 1.80 s.
+# 남은 유효 시간이 이보다 짧으면 HOME·반납·새 구역 잡기를 하기 전에 GOAL_EXPIRED로 바로 거절한다.
+ZONE_SWITCH_HOME_S = 1.8
 
 # #514 B1(EA-01, 로봇 실행 설계 §9.1): get_run이 알리는 잠금 원인(E가 정한 이름, A 결정 2026-12-01).
 LOCK_USER_E_STOP = "USER_E_STOP"            # 사용자 ~/e_stop
@@ -135,15 +142,29 @@ class SortGoalReceiver(Node):
                  bin_counter=None, bin_count_depth: int = BIN_COUNT_DEPTH,
                  require_place_table_generation: bool = False, logistics: bool = False,
                  zone_lock_enabled: bool = False, zone_of_slot=None, zone_lock_call=None,
-                 zone_lock_timing=None) -> None:
+                 zone_lock_timing=None, slot_bins=None, table_clock=None,
+                 zone_switch_home_s: float = ZONE_SWITCH_HOME_S) -> None:
         """zone_lock_enabled(#578): 교대 구역 잠금을 쓸지(기본 꺼짐, 이동 로봇 연결부와 같음). 물류 연동(logistics)을
         끈 실행에서는 켜도 무시한다(§5.6). zone_of_slot: slot_id → zone_id(D layout.yaml). zone_lock_call: 시험용
-        서비스 대체(없으면 ROS 서비스)."""
+        서비스 대체(없으면 ROS 서비스). slot_bins(#739): {slot_id: {part_class: (x, y)}}(D layout.yaml 상자 기준값).
+        있으면 쥔 부품을 놓기 직전 표가 바뀌었을 때 새 표의 같은 종류 상자로 옮겨 놓는다.
+        table_clock(#749): 표 오래됨·교대 구역 임대 갱신을 재는 SIM 시계 `() -> ns`(0 이하는 시각 모름). 목표 사이에도
+        흘러야 한다(`sim_clock.SimClock.now_ns`). 없으면 예전처럼 실행기 시계, 그것도 없으면 이 노드 시계.
+        zone_switch_home_s(#753c): 팔이 HOME이 아닐 때 구역 넘김에 드는 SIM 초 추정(0 이상 유한). 남은 유효 시간이
+        이보다 짧은 목표는 넘김을 하기 전에 GOAL_EXPIRED로 거절한다."""
+        if not math.isfinite(zone_switch_home_s) or zone_switch_home_s < 0:
+            raise ValueError(f"zone_switch_home_s must be finite and >= 0: {zone_switch_home_s!r}")
+
         super().__init__("c_sort_goal_receiver")
+        self._table_clock = table_clock
+        self._zone_switch_home_ns = int(round(zone_switch_home_s * 1e9))
+        self._switch_time_refused_zone = None   # #753c: 시간 부족으로 거절한 넘김의 새 구역(같은 넘김은 한 번만 거절)
         # #538(설계 §5.6): 물류 연동을 켠 실행만 E의 놓을 상자 표를 받아 쓴다. 끈 실행은 표가 없을 때와 같음
         self._place_table = PlaceTableView() if logistics else None
         # #535 r1(A 결정 2026-12-02): 참이면 세대 0(모름)인 목표도 실패. 지도·좌표 기능이 목표에 세대를 채우면 켬
         self._require_place_table_generation = require_place_table_generation
+        # #739: 자리별 볼트 상자 기준값. 비면 놓기 직전 표가 바뀌었을 때 예전처럼 실패
+        self._slot_bins = {slot: dict(bins) for slot, bins in (slot_bins or {}).items()}
         self._feeder = feeder
         self._bin_counter = bin_counter
         self._bin_count_pub = None
@@ -841,8 +862,14 @@ class SortGoalReceiver(Node):
     # ---------------------------------------------------------------- #538 놓을 상자 표
 
     def _table_now_ns(self):
-        """표 받은 시각과 오래됨을 재는 시계. 팔 노드가 있으면 그 SIM 시계(E 발행 주기도 SIM 시계), 없으면 이
-        노드 시계."""
+        """표 받은 시각·오래됨과 교대 구역 임대 갱신을 재는 시계(E 발행 주기·임대도 SIM 시계).
+
+        #749: table_clock(늘 도는 SIM 시계)이 있으면 그것. 팔 노드 시계는 목표를 실행할 때만 돌아 목표 사이에 멈추므로
+        main은 Gazebo 실행에서 table_clock을 준다. 없으면 예전처럼 팔 노드(실행기) 시계, 그것도 없으면 이 노드 시계.
+        0 이하는 시각 모름이다(표는 오래됨, 임대는 갱신)."""
+        if self._table_clock is not None:
+            return int(self._table_clock())
+
         now_ns = getattr(self._backend, "_now_ns", None)
         return now_ns() if now_ns is not None else self.get_clock().now().nanoseconds
 
@@ -998,8 +1025,13 @@ class SortGoalReceiver(Node):
             return
         entry = self._table_entry(request.part_class)
         slot_id = entry.slot_id if entry is not None else ""
+
+        # #753c: HOME·반납·새 구역 잡기를 하기 전에 남은 유효 시간으로 끝낼 수 있는지 본다
+        self._refuse_switch_without_time(request, slot_id)
+
         result = self._zone_lock.ensure(slot_id)
         if result.ok:
+            self._switch_time_refused_zone = None
             return
         self.get_logger().warning(f"SortPart goal={request.goal_id} part={request.part_class} slot={slot_id!r}: "
                                   f"{result.reason} {result.detail}")
@@ -1009,12 +1041,72 @@ class SortGoalReceiver(Node):
         failure.detail = result.detail
         raise failure
 
-    def _place_table_current(self, request):
+    def _refuse_switch_without_time(self, request, slot_id):
+        """#753c: 구역 넘김(HOME 확인 → 옛 구역 반납 → 새 구역 잡기)에 HOME 이동이 필요하고, 목표의 남은 유효 시간이
+        그 추정 시간보다 짧으면 넘김을 하지 않고 GOAL_EXPIRED로 거절한다(결과 상태 EXPIRED).
+
+        추정 = 성공 뒤 보낸 HOME 궤적이 아직 돌고 있으면 그 남은 시간 + zone_switch_home_s(멈춤 확인 뒤 HOME 궤적을 한 번
+        더 보냄, 0896df11). 넘김이 필요 없거나, 팔이 HOME이거나(그 HOME 궤적이 끝났거나 관절이 HOME), 유효 기한·SIM
+        시각을 모르면 아무것도 하지 않는다(예전 동작). 같은 새 구역으로의 넘김은 한 번만 거절한다: 팔이 HOME이 아닌
+        채 멈춰 있으면 다음 목표도 넘김을 해야 하므로(계속 거절하면 그 구역 목표를 영영 받지 못함)."""
+        if request.valid_until_ns <= 0 or not self._zone_lock.needs_leave(slot_id):
+            return
+
+        now_ns = self._table_now_ns()
+        if now_ns <= 0:
+            return
+
+        need_ns = self._switch_home_need_ns(now_ns)
+        if need_ns <= 0:
+            return
+
+        _known, zone = self._zone_lock.zone_for_slot(slot_id)
+        left_ns = int(request.valid_until_ns) - int(now_ns)
+        if left_ns >= need_ns:
+            return
+        if self._switch_time_refused_zone == zone:
+            # 같은 넘김을 이미 한 번 거절함: 이번에는 예전처럼 넘김을 한다(만료되면 실행기가 GOAL_EXPIRED)
+            self.get_logger().warning(f"SortPart goal={request.goal_id} part={request.part_class} slot={slot_id!r}: "
+                                      f"zone switch to {zone} already refused once for time, switching now "
+                                      f"(left {left_ns / 1e6:.0f} ms, need {need_ns / 1e6:.0f} ms)")
+            self._switch_time_refused_zone = None
+            return
+
+        self._switch_time_refused_zone = zone
+        held = self._zone_lock.held()
+        detail = f"zone switch needs HOME (~{need_ns / 1e6:.0f} ms SIM), goal valid for {left_ns / 1e6:.0f} ms more"
+        self.get_logger().warning(f"SortPart goal={request.goal_id} part={request.part_class} slot={slot_id!r}: "
+                                  f"GOAL_EXPIRED before zone switch {held[0] if held else '-'} -> {zone}: {detail}")
+        self._record("zone_switch_time_refused", goal_id=request.goal_id, part_class=request.part_class,
+                     slot_id=slot_id, zone_id=zone, held_zone_id=held[0] if held else "",
+                     left_ns=left_ns, need_ns=need_ns)
+        failure = SortFailure("GOAL_EXPIRED")
+        failure.detail = detail
+        raise failure
+
+    def _switch_home_need_ns(self, now_ns):
+        """#753c: 지금 구역 넘김의 HOME 확인에 드는 SIM ns 추정. 0이면 HOME 이동이 없거나 모름(거절하지 않음).
+
+        성공 뒤 보낸 HOME 궤적이 남아 있으면: 끝났으면 0(HOME 확인이 관절로 바로 통과), 아직이면 남은 시간 +
+        zone_switch_home_s. 그런 궤적이 없으면 관절 기준 HOME이면 0, 아니면 zone_switch_home_s. 실행기가 이 조회를
+        못 하면 0."""
+        deferred_end = getattr(self._backend, "deferred_home_end_ns", None)
+        end_ns = deferred_end() if deferred_end is not None else 0
+        if end_ns > 0:
+            return 0 if now_ns >= end_ns else end_ns - now_ns + self._zone_switch_home_ns
+
+        seen_home = getattr(self._backend, "last_seen_at_home", None)
+        if seen_home is None or seen_home():
+            return 0
+        return self._zone_switch_home_ns
+
+    def _place_table_current(self, request, generation=None):
         """#535(설계 §5.4 D7): 목표의 place_table_generation이 C가 아는 지금 표의 같은 종류 세대와 같으면 참.
+        generation(#739)을 주면 목표 값 대신 그 세대와 비교한다(놓기 직전 새 상자로 바꾼 뒤의 세대).
         지금 세대는 ~/set_sort_plan으로 받은 그 종류의 세대(§9.2)이고, 계획이 없는 종류는 0(표 없음).
         목표 진행 중에 받아 아직 적용하지 않은 계획의 세대도 지금 표로 본다(놓기 직전 확인용).
         r1(A 결정 2026-12-02): 목표 세대 0은 「세대를 모름」으로 보고 참. 엄격 설정이 켜져 있으면 거짓."""
-        generation = int(request.place_table_generation)
+        generation = int(request.place_table_generation if generation is None else generation)
         if generation == 0:
             return not self._require_place_table_generation
         table = self._table_entry(request.part_class)
@@ -1024,6 +1116,68 @@ class SortGoalReceiver(Node):
         with self._plan_lock:
             entry = (self._pending_plan or {}).get(request.part_class) or self._sort_plan.get(request.part_class)
         return generation == (entry[1] if entry else 0)
+
+    def _place_retarget(self, request, place_state):
+        """#739(설계 §5.4 D7): 놓기 직전 그 종류의 세대가 바뀌었을 때 새 표의 같은 종류 놓을 곳(PlaceRetarget).
+
+        물류 연동 표가 있고, 표가 오래되지 않았고, 그 종류가 active이고, 그 자리의 상자 기준값을 알 때만 정한다.
+        못 정하면 None(실행기가 예전처럼 PLACE_TABLE_STALE로 실패). 정하면 place_state의 세대를 새 세대로 바꾼다.
+        교대 구역 잠금을 켰고 새 자리의 구역이 쥔 구역과 다르면 switch_zone(실행기가 HOME에서 부름)을 붙인다.
+        """
+        part_class = request.part_class
+        entry = self._table_entry(part_class)
+        why = ""
+        if entry is None:
+            why = "no_table"
+        elif self._place_table.is_stale(self._table_now_ns()):
+            why = "table_stale"
+        elif self._class_on_hold(part_class):
+            why = "class_on_hold"
+        elif int(request.place_table_generation) == 0:
+            why = "goal_generation_unknown"
+        center = None if why else self._slot_bins.get(entry.slot_id, {}).get(part_class)
+        if not why and center is None:
+            why = "no_bin_for_slot"
+
+        switch = None
+        if not why and self._zone_lock is not None:
+            known, zone = self._zone_lock.zone_for_slot(entry.slot_id)
+            held = self._zone_lock.held()
+            if not known:
+                why = "unknown_zone_slot"
+            elif zone and (held is None or held[0] != zone):
+                switch = lambda: self._switch_zone_holding(request, entry.slot_id)  # noqa: E731
+
+        if why:
+            self.get_logger().error(f"SortPart goal={request.goal_id} part={part_class}: place table changed while "
+                                    f"holding, no new bin ({why})")
+            self._record("place_retarget_refused", goal_id=request.goal_id, part_class=part_class, why=why,
+                         goal_generation=int(request.place_table_generation),
+                         table=None if entry is None else vars(entry))
+            return None
+
+        place_state["generation"] = entry.generation
+        self._record("place_retarget", goal_id=request.goal_id, part_class=part_class, reason=RETARGET_REASON,
+                     goal_generation=int(request.place_table_generation), table_bin_id=entry.bin_id,
+                     place_table_generation=entry.generation, pallet_id=entry.pallet_id, slot_id=entry.slot_id,
+                     center_xy_m=list(center), zone_switch=switch is not None)
+        return PlaceRetarget(part_class, entry.generation, entry.bin_id, entry.pallet_id, entry.slot_id,
+                             center, switch)
+
+    def _switch_zone_holding(self, request, slot_id):
+        """#739: 쥔 채 HOME에 온 실행기가 새 자리의 교대 구역으로 바꾼다. 옛 구역 반납 전 HOME 확인은 팔 관절로만
+        한다(기본 확인은 HOME에서 부품을 쥐고 있으면 잠그므로 쓰지 않음). 못 받으면 그 사유로 SortFailure."""
+        result = self._zone_lock.ensure(slot_id, go_home=lambda: bool(self._backend.at_home()))
+        if result.ok:
+            return
+        self.get_logger().warning(f"SortPart goal={request.goal_id} part={request.part_class} slot={slot_id!r}: "
+                                  f"zone switch while holding failed: {result.reason} {result.detail}")
+        self._record("zone_lock_goal_refused", goal_id=request.goal_id, part_class=request.part_class,
+                     slot_id=slot_id, zone_id=result.zone_id, reason=result.reason, detail=result.detail,
+                     holding=True)
+        failure = SortFailure(result.reason)
+        failure.detail = result.detail
+        raise failure
 
     def _auto_recovery_allowed(self, cause, attempts):
         """#514 B1(§5.2 표): 자동 허용 후보 원인이고 이 잠금에서 아직 복구를 시도하지 않았으면 참.
@@ -1257,6 +1411,8 @@ class SortGoalReceiver(Node):
                     if request.goal_id in self._seen:
                         raise SortFailure("DUPLICATE_GOAL")
                     self._seen.add(request.goal_id)
+                # #739: 놓기 직전 새 상자로 바꾸면 그 뒤 확인은 새 세대와 비교
+                place_state = {"generation": int(request.place_table_generation)}
                 resume = {}
                 if isinstance(self._backend, GazeboSortExecutor):
                     resume["wait_for_resume"] = lambda: self._wait_for_estop_resume(goal_handle, publish)
@@ -1270,7 +1426,8 @@ class SortGoalReceiver(Node):
                     # #394: only a cancel from A/B ends at home here; stop_run homes in C's _stop_run, e-stop stays
                     lambda: (goal_handle.is_cancel_requested and not self._stop_run_requested.is_set()
                              and not self._estop_latched),
-                    place_table_current=lambda: self._place_table_current(request), **resume)
+                    place_table_current=lambda: self._place_table_current(request, place_state["generation"]),
+                    place_retarget=lambda: self._place_retarget(request, place_state), **resume)
                 result.status = "SUCCEEDED"
                 self._counted_bin_id = None
                 if request.goal_kind == "PICK_PLACE" and request.part_class in BIN_COUNTED_CLASSES:
@@ -1361,8 +1518,19 @@ def main(args=None) -> int:
                         help="#578: hold the handover zone lock (E /central_agent/zone_lock) of the place table slot "
                              "before each goal. Ignored with a warning unless --logistics")
     parser.add_argument("--zone-lock-layout", default=ZONE_LOCK_LAYOUT,
-                        help="D layout YAML with slots[].zone_id for --zone-lock-enabled. Relative paths are under "
+                        help="D layout YAML with slots[].zone_id for --zone-lock-enabled and slots[].bins[].ref_center_m "
+                             "for the place retarget of --logistics (#739). Relative paths are under "
                              f"--gazebo-project-root (default {ZONE_LOCK_LAYOUT})")
+    parser.add_argument("--zone-switch-home-s", type=float, default=ZONE_SWITCH_HOME_S,
+                        help="#753c: SIM 초 추정, 팔이 HOME이 아닐 때 구역 넘김(HOME·반납·잡기)에 드는 시간. 남은 유효 "
+                             f"시간이 이보다 짧으면 넘김 전에 GOAL_EXPIRED로 거절(기본 {ZONE_SWITCH_HOME_S})")
+    parser.add_argument("--moving-settle-max-s", type=float, default=MOVING_SETTLE_MAX_S,
+                        help="#753c: 움직이는 부품을 따라 잡는 단계의 궤적마다 관절 정착을 기다리는 SIM 초 상한. 넘으면 "
+                             f"경고를 남기고 다음 단계로 감(기본 {MOVING_SETTLE_MAX_S}, 다른 동작은 벽시계 30 s 그대로)")
+    parser.add_argument("--single-clock", action="store_true",
+                        help="#752b: subscribe /clock once in this process (SIM clock node with a public rclpy "
+                             "TimeSource; the arm node clock is attached to it). Needs --logistics and "
+                             "--gazebo-project-root; default off = the SIM clock node and the arm node each subscribe")
     parser.add_argument("--bin-count-depth", type=int, default=BIN_COUNT_DEPTH,
                         help=f"BinCount QoS depth (not decided; default {BIN_COUNT_DEPTH} = number of bins)")
     parser.add_argument("--bin-layout", default="",
@@ -1371,6 +1539,8 @@ def main(args=None) -> int:
     parsed, ros_args = parser.parse_known_args(args)
     if parsed.feed_parts and (not parsed.moving_belt or parsed.pose_source != 'track'):
         parser.error('--feed-parts requires --moving-belt --pose-source track')
+    if parsed.single_clock and not (parsed.logistics and parsed.gazebo_project_root):
+        parser.error("--single-clock requires --logistics and --gazebo-project-root")
     if parsed.run_state and not parsed.gazebo_project_root:
         parser.error("--run-state requires --gazebo-project-root")
     if parsed.moving_belt and not parsed.run_state:
@@ -1385,6 +1555,10 @@ def main(args=None) -> int:
         parser.error("--bin-count-file requires --run-state")
     if parsed.bin_count_depth < 1:
         parser.error("--bin-count-depth must be at least 1")
+    for option, value in (("--zone-switch-home-s", parsed.zone_switch_home_s),
+                          ("--moving-settle-max-s", parsed.moving_settle_max_s)):
+        if not math.isfinite(value) or value < 0:
+            parser.error(f"{option} must be finite and >= 0")
     bin_layout = None
     if parsed.bin_layout:
         if not parsed.gazebo_project_root:
@@ -1396,6 +1570,16 @@ def main(args=None) -> int:
             bin_layout = load_layout(layout_path)
         except (OSError, BinLayoutError) as exc:
             parser.error(f"--bin-layout {layout_path}: {type(exc).__name__}: {exc}")
+    slot_bins = None
+    if parsed.logistics and parsed.gazebo_project_root:
+        # #739: 놓기 직전 표가 바뀌면 새 표의 같은 종류 상자로 옮겨 놓는다. 상자 기준값은 구역 표와 같은 D 파일
+        slot_layout = Path(parsed.zone_lock_layout)
+        if not slot_layout.is_absolute():
+            slot_layout = parsed.gazebo_project_root / slot_layout
+        try:
+            slot_bins = load_slot_bins(slot_layout)
+        except SlotBinError as exc:
+            parser.error(f"--zone-lock-layout (slot bins): {exc}")
     zone_of_slot = None
     if parsed.zone_lock_enabled and parsed.logistics:
         zone_layout = Path(parsed.zone_lock_layout)
@@ -1409,6 +1593,7 @@ def main(args=None) -> int:
     # goal could not send its result (C items 1·9①).
     rclpy.init(args=ros_args, signal_handler_options=SignalHandlerOptions.NO)
     arm_node = None
+    sim_clock = None
     node = None
     # A blocking STOP can wait for the action execution callback while GET_RUN
     # must remain serviceable. Reserve executor capacity for both plus ROS work.
@@ -1420,16 +1605,25 @@ def main(args=None) -> int:
                                             (Path.cwd() / "logs" / "sort_runs.jsonl"))
         event_log = SortEventLog(log_path)
         if parsed.gazebo_project_root is not None:
+            # #752b --single-clock: 팔 노드는 /clock을 따로 구독하지 않고 아래 SIM 시계에 시계를 붙인다
             arm_node = Node("c_sort_gazebo_arm", parameter_overrides=[
-                Parameter("use_sim_time", value=True),
+                Parameter("use_sim_time", value=not parsed.single_clock),
             ])
             backend = GazeboSortExecutor(arm_node, parsed.gazebo_project_root.resolve(),
                                          moving=parsed.moving_belt, pose_source=parsed.pose_source,
                                          track_topic=parsed.track_topic, sim_truth_log=parsed.sim_truth_log,
                                          grasp_height_offset_m=(None if parsed.m3_grasp_offset_mm is None else
                                                                 {"BOLT_A": parsed.m3_grasp_offset_mm / 1000.}),
-                                         bin_layout=bin_layout)
+                                         bin_layout=bin_layout, moving_settle_max_s=parsed.moving_settle_max_s)
             backend.event_log = event_log
+            if parsed.logistics:
+                # #749: 표 오래됨·구역 임대 갱신은 목표 사이에도 도는 SIM 시계로 잰다(팔 노드 시계는 목표 중에만 돎)
+                if parsed.single_clock:
+                    # #752b: /clock 구독 하나(SIM 시계 노드)로 팔 노드 시계까지 맞춘다
+                    sim_clock = SimClock(share_clock=True)
+                    sim_clock.attach_clock(arm_node.get_clock())
+                else:
+                    sim_clock = SimClock()
         feeder = None
         if parsed.feed_parts:
             from .gazebo_part_feeder import GazeboPartFeeder
@@ -1442,7 +1636,9 @@ def main(args=None) -> int:
                                 bin_counter, parsed.bin_count_depth,
                                 require_place_table_generation=parsed.require_place_table_generation,
                                 logistics=parsed.logistics, zone_lock_enabled=parsed.zone_lock_enabled,
-                                zone_of_slot=zone_of_slot)
+                                zone_of_slot=zone_of_slot, slot_bins=slot_bins,
+                                table_clock=sim_clock.now_ns if sim_clock is not None else None,
+                                zone_switch_home_s=parsed.zone_switch_home_s)
         node.get_logger().info(f"SortPart runtime log: {event_log.path}")
         executor.add_node(node)
 
@@ -1469,6 +1665,8 @@ def main(args=None) -> int:
             node.destroy_node()
         if arm_node is not None:
             arm_node.destroy_node()
+        if sim_clock is not None:
+            sim_clock.close()
         rclpy.try_shutdown()
     return 0
 
