@@ -9,7 +9,9 @@ ROS 없는 순수 로직이다. C 실행기(gazebo_sort_executor.py)는 예전�
 판정 허용값은 상자 크기와 바닥 높이에서 나온다. 고정 상자(월드 x 0.12 · y 0.16 · 높이 0.08, 바닥 0)에서
 예전 상수와 같아지도록 여유를 정했다.
 
-- 놓는 xy 허용: 상자 반폭 − 0.025 m. 고정 상자에서 (0.035, 0.055).
+- 놓는 xy 허용: 상자 반폭 − 놓는 여유. 여유는 표마다 `place_margin_m`(없으면 0.025 m). 고정 상자에서 (0.035, 0.055).
+  파레트 판은 0.010 m라 (0.050, 0.070) = 아래 「상자 안」 경계와 같다(#761·#764: 셀에 내려놓은 파레트가 틀어지면
+  상자 가운데가 자리표에서 옆으로 수 cm 움직일 수 있음, D 지도·좌표 상세설계 §6.4).
 - 상자 안(도착·놓기 직전 확인): 반폭 − 0.01 m. 고정 상자에서 (0.05, 0.07).
 - 놓는 높이: 바닥 + 0.10 ~ 바닥 + 0.24. 고정 상자에서 0.10~0.24이고, 파레트(바닥 0.10, #542)에서 0.20~0.34라
   B 식 놓는 점 0.28(바닥 + 상자 0.08 + 0.10)을 받는다.
@@ -28,7 +30,7 @@ FILE_VERSION = 1
 RISE_FIRST_MODES = ("auto", "always", "never")
 PART_CLASSES = ("BOLT_A", "BOLT_B")        # C 실행기가 집어 놓는 종류(너트는 상자로 옮기지 않음)
 
-PLACE_MARGIN_M = .025
+PLACE_MARGIN_M = .025                       # 놓는 여유 기본값(표에 place_margin_m이 없을 때)
 INSIDE_MARGIN_M = .01
 RECOVER_MARGIN_M = .035
 PLACE_Z_ABOVE_FLOOR_M = (.10, .24)
@@ -49,13 +51,17 @@ class BinLayoutError(ValueError):
 
 @dataclass(frozen=True)
 class BinSpot:
-    """상자 하나. 좌표는 base_link 기준 m, 크기는 월드 축 기준(yaw를 돌린 뒤의 x 폭, y 폭, 높이)."""
+    """상자 하나. 좌표는 base_link 기준 m, 크기는 월드 축 기준(yaw를 돌린 뒤의 x 폭, y 폭, 높이).
+
+    place_margin_m은 놓는 xy 허용 여유(반폭 − 여유까지 받음). 표 파일의 `place_margin_m`이 모든 상자에 들어간다(#764).
+    """
 
     bin_id: str
     part_class: str
     center_xy_m: tuple[float, float]
     floor_z_m: float
     size_xyz_m: tuple[float, float, float]
+    place_margin_m: float = PLACE_MARGIN_M
 
     @property
     def half_xy_m(self):
@@ -73,10 +79,10 @@ class BinSpot:
                 and abs(xy[1] - self.center_xy_m[1]) < _limit(hy - margin))
 
     def accepts_place_xy(self, xy):
-        """놓는 xy가 이 상자 허용 안인지(예전 `|place − bin| <= (0.035, 0.055)`와 같은 경계)."""
+        """놓는 xy가 이 상자 허용(반폭 − 놓는 여유) 안인지. 여유 0.025면 예전 `|place − bin| <= (0.035, 0.055)`와 같은 경계."""
         hx, hy = self.half_xy_m
-        return bool(abs(xy[0] - self.center_xy_m[0]) <= _limit(hx - PLACE_MARGIN_M)
-                and abs(xy[1] - self.center_xy_m[1]) <= _limit(hy - PLACE_MARGIN_M))
+        return bool(abs(xy[0] - self.center_xy_m[0]) <= _limit(hx - self.place_margin_m)
+                and abs(xy[1] - self.center_xy_m[1]) <= _limit(hy - self.place_margin_m))
 
     def accepts_place_z(self, z):
         """놓는 높이가 바닥 기준 범위 안인지."""
@@ -151,7 +157,9 @@ class BinLayout:
         """로그용 한 줄."""
         spots = " ".join(f"{s.bin_id}:{s.part_class}@({s.center_xy_m[0]:.3f},{s.center_xy_m[1]:.3f},"
                          f"{s.floor_z_m:.3f})" for s in self.bins)
-        return f"name={self.name} rise_first={self.rise_first} bins=[{spots}]"
+        margins = sorted({s.place_margin_m for s in self.bins})
+        return (f"name={self.name} rise_first={self.rise_first} "
+                f"place_margin_m={','.join(f'{m:.3f}' for m in margins)} bins=[{spots}]")
 
 
 def _finite(value):
@@ -160,7 +168,7 @@ def _finite(value):
 
 
 def _check_layout(layout):
-    """표 전체 확인: 이름·방식·상자 값, 상자 이름 중복, 종류마다 상자 하나 이상, 같은 종류 허용 범위 겹침."""
+    """표 전체 확인: 이름·방식·상자 값·놓는 여유, 상자 이름 중복, 종류마다 상자 하나 이상, 같은 종류 허용 범위 겹침."""
     if not isinstance(layout.name, str) or not layout.name:
         raise BinLayoutError("layout name must be a non-empty string")
     if layout.rise_first not in RISE_FIRST_MODES:
@@ -185,17 +193,33 @@ def _check_layout(layout):
             raise BinLayoutError(f"{spot.bin_id}: size_xyz_m too small or too tall: {spot.size_xyz_m}")
         if math.hypot(*spot.center_xy_m) > .9:
             raise BinLayoutError(f"{spot.bin_id}: center beyond 0.9 m of the arm base")
+        _check_place_margin(spot.place_margin_m, spot)
     for part in PART_CLASSES:
         spots = layout.for_part(part)
         if not spots:
             raise BinLayoutError(f"no bin for {part}")
         for i, a in enumerate(spots):
             for b in spots[i + 1:]:
-                reach_x = (a.half_xy_m[0] - PLACE_MARGIN_M) + (b.half_xy_m[0] - PLACE_MARGIN_M)
-                reach_y = (a.half_xy_m[1] - PLACE_MARGIN_M) + (b.half_xy_m[1] - PLACE_MARGIN_M)
+                reach_x = (a.half_xy_m[0] - a.place_margin_m) + (b.half_xy_m[0] - b.place_margin_m)
+                reach_y = (a.half_xy_m[1] - a.place_margin_m) + (b.half_xy_m[1] - b.place_margin_m)
                 if (abs(a.center_xy_m[0] - b.center_xy_m[0]) <= reach_x
                         and abs(a.center_xy_m[1] - b.center_xy_m[1]) <= reach_y):
                     raise BinLayoutError(f"place regions of {a.bin_id} and {b.bin_id} overlap")
+
+
+def _check_place_margin(margin, spot=None):
+    """놓는 여유 확인: bool 아닌 유한한 수, 「상자 안」 여유(0.01) 이상, 상자의 짧은 반폭 미만.
+
+    여유가 「상자 안」 여유보다 작으면 놓는 점은 받았는데 놓기 직전·도착 판정(`contains_xy`)이 그 점을 상자 밖으로
+    보는 일이 생긴다. 반폭 이상이면 허용 범위가 없어진다.
+    """
+    where = "place_margin_m" if spot is None else f"{spot.bin_id}: place_margin_m"
+    if not _finite(margin):
+        raise BinLayoutError(f"{where} must be a finite number: {margin!r}")
+    if margin < INSIDE_MARGIN_M:
+        raise BinLayoutError(f"{where} must be >= {INSIDE_MARGIN_M} (inside margin): {margin}")
+    if spot is not None and margin >= min(spot.half_xy_m):
+        raise BinLayoutError(f"{where} must be smaller than the bin half width {min(spot.half_xy_m)}: {margin}")
 
 
 # 1~3주차 고정 상자(sort_cell.sdf, config/robot/frames.yaml bins). 모델 0.16 × 0.12를 yaw π/2로 둬 월드 x 0.12 · y 0.16.
@@ -205,6 +229,7 @@ FIXED_LAYOUT = BinLayout("fixed", "auto", (
 ))
 
 _FILE_KEYS = {"format", "version", "name", "rise_first", "bins"}
+_OPTIONAL_FILE_KEYS = {"place_margin_m"}     # #764: 없으면 PLACE_MARGIN_M(예전 경계)
 _BIN_KEYS = {"bin_id", "part_class", "center_xy_m", "floor_z_m", "size_xyz_m"}
 
 
@@ -217,12 +242,18 @@ def _numbers(value, count, what):
 
 def parse_layout(data):
     """yaml.safe_load 결과(dict)를 BinLayout으로. 모르는 키·빠진 키·값 잘못은 BinLayoutError."""
-    if not isinstance(data, dict) or set(data) != _FILE_KEYS:
-        raise BinLayoutError(f"layout file must have exactly the keys {sorted(_FILE_KEYS)}")
+    if not isinstance(data, dict) or not _FILE_KEYS <= set(data) <= _FILE_KEYS | _OPTIONAL_FILE_KEYS:
+        raise BinLayoutError(f"layout file must have the keys {sorted(_FILE_KEYS)} "
+                             f"and optionally {sorted(_OPTIONAL_FILE_KEYS)}")
     if data["format"] != FILE_FORMAT or data["version"] != FILE_VERSION:
         raise BinLayoutError(f"not a {FILE_FORMAT} version {FILE_VERSION} file")
     if not isinstance(data["bins"], list):
         raise BinLayoutError("bins must be a list")
+
+    # 놓는 여유: 표 하나에 값 하나, 모든 상자에 같이 넣는다(상자별 반폭 검사는 _check_layout)
+    margin = data.get("place_margin_m", PLACE_MARGIN_M)
+    _check_place_margin(margin)
+
     spots = []
     for entry in data["bins"]:
         if not isinstance(entry, dict) or set(entry) != _BIN_KEYS:
@@ -230,7 +261,8 @@ def parse_layout(data):
         if not _finite(entry["floor_z_m"]):
             raise BinLayoutError(f"floor_z_m must be a finite number: {entry['floor_z_m']!r}")
         spots.append(BinSpot(entry["bin_id"], entry["part_class"], _numbers(entry["center_xy_m"], 2, "center_xy_m"),
-                             float(entry["floor_z_m"]), _numbers(entry["size_xyz_m"], 3, "size_xyz_m")))
+                             float(entry["floor_z_m"]), _numbers(entry["size_xyz_m"], 3, "size_xyz_m"),
+                             float(margin)))
     return BinLayout(data["name"], data["rise_first"], tuple(spots))
 
 

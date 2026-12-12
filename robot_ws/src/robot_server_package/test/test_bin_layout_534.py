@@ -76,8 +76,8 @@ def test_fixed_layout_same_decisions_as_old_constants():
     ("BOLT_A", (.26, -.30, .28), "P1-A"),       # 허용 안(2.5 · 5 cm 벗어남)
     ("BOLT_A", (.085, -.35, .28), None),       # B 상자 자리에 A를 놓으라 함
     ("BOLT_B", (.085, .35, .28), None),        # P2의 A 상자 자리에 B
-    ("BOLT_A", (.275, -.35, .28), None),       # x 4 cm 벗어남(허용 3.5 cm)
-    ("BOLT_A", (.235, -.29, .28), None),       # y 6 cm 벗어남(허용 5.5 cm)
+    ("BOLT_A", (.2851, -.35, .28), None),      # x 5.01 cm 벗어남(파레트 표 허용 5 cm, #764 place_margin_m 0.010)
+    ("BOLT_A", (.235, -.2799, .28), None),     # y 7.01 cm 벗어남(파레트 표 허용 7 cm)
     ("BOLT_A", (.16, -.35, .28), None),        # 두 상자 사이(파레트 가운데 x)
     ("BOLT_A", (.72, -.05, .18), None),        # 예전 고정 상자 자리는 파레트 표에 없음
 ])
