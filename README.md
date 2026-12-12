@@ -33,19 +33,22 @@ AI 검출은 YOLOv8n-seg 분할 모델 **S1-08**을 운영 모델로 채택했�
 
 ## 시스템 구성
 
-D 운영 GUI는 **Windows**, A·B·C와 ROS 2·MoveIt 2·Gazebo는 **WSL2**에서 실행합니다(사용자 확정). 아래 그림은 main 현재 구현의 개요입니다. 구현 상세 구성도와 미결 사항은 [시스템 계획 §2.1](docs/architecture/시스템_아키텍처_및_프로젝트_계획.md#21-시스템-아키텍처-v11), 데이터 흐름과 근거는 [§2.1.1](docs/architecture/시스템_아키텍처_및_프로젝트_계획.md#211-구현-구성도와-데이터-흐름-v17-2026-11-23-main-기준)을 기준으로 합니다.
+D 운영 GUI는 **Windows**, A·B·C·E와 ROS 2·MoveIt 2·Nav2·Gazebo는 **WSL2**에서 실행합니다(A 확정). 아래 그림은 main 현재 구현(창고 통합 실행)의 개요입니다. 바깥 영역은 실행 자리(Gazebo 시뮬레이션 / WSL2 ROS 2 / Windows 대시보드 / MQTT 브로커), 안쪽 점선 영역은 기능(분류 셀 / 물류 운반 / 관제)이고, 상자마다 4~5주차 담당자(A~E)를 적었습니다. 「C 분류 실행」처럼 이름 앞 글자는 1~3주차 부품 이름입니다. 프로세스·통로 구성도와 미결 사항은 [시스템 계획 §2.1](docs/architecture/시스템_아키텍처_및_프로젝트_계획.md#21-시스템-아키텍처-v11), 데이터 흐름과 근거는 [§2.1.1](docs/architecture/시스템_아키텍처_및_프로젝트_계획.md#211-구현-구성도와-데이터-흐름-v18-2026-11-25-main-735d514-기준)을 기준으로 합니다.
 
 ![EyetoArm 시스템 개요 (main 기준, Archify)](docs/images/system_overview.svg)
 
 [대화형 구성도 보기](https://didgustmd23.github.io/EyetoArm/images/system_overview.html) (저장소 파일: [system_overview.html](docs/images/system_overview.html))
 
-그림 원본 정의는 [docs/images/system_overview.archify.json](docs/images/system_overview.archify.json)(Archify)입니다. 4~5주차 물류 연동(중앙 에이전트·저상형 이동 로봇)은 「예정」으로 표시하고, 사람 자세 제어는 설계 기록이라 그림에서 뺐습니다(A 결정 2026-11-30). C TCP 서버는 1.1·1.2를 같은 포트(47090)에서 받습니다.
+그림 원본 정의는 [docs/images/system_overview.archify.json](docs/images/system_overview.archify.json)(Archify, main `f0a5ea1`과 본 작업 #764 기준)입니다. 기준 구성은 창고 통합 실행(`scripts/integration_stack.launch.py` 기본값)이며, MQTT 브로커와 D 대시보드는 이 실행이 띄우지 않아 따로 띄웁니다. 사람 자세 제어는 설계 기록이라 그림에서 뺐습니다(A 결정 2026-11-30). C TCP 서버는 1.1·1.2를 같은 포트(47090)에서 받습니다.
 
 - **자동 분류:** 목표는 GUI를 거치지 않고 B→C ROS 액션으로 전달합니다. C가 목표를 검증·계획·실행·취소하고 결과를 책임집니다.
 - **GUI 명령:** C TCP 서버는 TCP 1.1 수동 이동과 TCP 1.2 분류 제어를 같은 포트에서 지원합니다. 대시보드에서 `--tcp-version 1.2`를 선택하면 START·STOP·E-STOP·RECOVER를 ROS 관리 실행 서비스에 전달합니다. `STOP` 접수 응답과 정지 완료 상태는 구분되며, E-STOP은 소프트웨어 요청이지 안전 정격 하드웨어 정지 장치가 아닙니다.
 - **수동 이동(별도 경로):** GUI에서 사용자가 유효한 목표를 확정하면 TCP 1.1 `MOVE` 1건을 보내고, 서버가 수락해 로봇 베이스 기준 접근 목표를 계산합니다. 정상 진행 상태는 `ACK → PLANNING → MOVING → REACHED`이며 실패 시 `FAILED`입니다. `ACK`는 명령 수락, `REACHED`는 실제 시뮬레이션 끝단이 명령 목표의 위치·방향 허용치 안에 들어왔다는 뜻입니다. 분류 작업 중 수동 `MOVE` 거부 방식은 제안입니다.
 - **연결 끊김:** GUI와 TCP 서버 사이 연결이 끊기는 것은 취소나 정지 완료가 아닙니다. 서버가 이미 수락한 작업은 계속 처리하고, 재접속 후 GUI는 `GET_STATUS`로 상태를 확인합니다. 수동 이동 취소는 `CANCEL`, 분류 정지는 `STOP`입니다.
 - **영상 표시:** 영상은 로봇 명령 TCP로 보내지 않습니다. C 영상 중계기(`display_relay`, 포트 47092)가 링크 raw·A 검출(detect)·B 중심점(center)과 그리퍼·탑뷰 영상을 Windows GUI로 전달합니다. A 검출 영상은 중계기 입력 포트 47093으로 넘깁니다.
+- **운반 주문:** 중앙 에이전트(E, `central_agent`)가 운반 작업을 정해 VDA 5050 3.0 `order`를 MQTT로 이동 로봇 연결부(`eyetoarm_amr`)에 보냅니다. 연결부는 길 그래프를 따라 Nav2로 주행·도킹하고, 들기 노드로 파레트를 붙여 옮긴 뒤 상태를 MQTT로 돌려줍니다. 분류 팔과 이동 로봇은 교대 구역에 들어가기 전에 중앙 에이전트의 구역 잠금(`/central_agent/zone_lock`)을 받습니다.
+- **수량:** C는 상자 도착 확인 때마다 상자별 개수(`/c_sort_goal_receiver/bin_count`)를 중앙 에이전트에 보냅니다. 중앙 에이전트는 이 개수로 상자 교체를 판단하고, 지금 놓을 상자 표(`/central_agent/place_table`)를 내 C와 B가 놓을 상자를 정하게 합니다.
+- **관제:** 중앙 에이전트는 상태를 MQTT `eyetoarm/agent/status`로 내고 `eyetoarm/agent/command`로 명령을 받습니다. D 대시보드는 `--mqtt-status`를 켤 때만 이 상태를 보고 명령을 보내며, 이동 로봇 연결부가 내는 주문 길(`eyetoarm/amr/+/order_route`)을 받아 물류 지도에 그립니다.
 
 ## 개발 환경
 
@@ -58,8 +61,8 @@ A 담당 Python 의존성은 가상환경에서 `pip install -r requirements.txt
 | 호스트 | Windows 11(D 운영 GUI), WSL2 Ubuntu 24.04 LTS(A·B·C·ROS·Gazebo, Gazebo 창은 WSLg) |
 | 로봇 | ROS 2 Jazzy, Gazebo Harmonic, MoveIt 2, `ros2_control`, UR5e |
 | 영상·GUI | WSL2: Python, OpenCV, NumPy / Windows: PySide6 GUI |
-| 통신 | GUI↔C: TCP 프로토콜 `1.1`(수동 이동) 및 `1.2`(실행 제어), UTF-8 줄바꿈 구분 JSON. B→C: ROS 2 액션 `/sort_part`. 영상은 ROS 2 토픽과 C 영상 중계기로 전달하고 명령 TCP에 넣지 않음 |
-| Gazebo 렌더링 | WSL2에서는 `GALLIUM_DRIVER=d3d12`와 `MESA_D3D12_DEFAULT_ADAPTER_NAME=NVIDIA`로 GPU 렌더링을 씁니다. 없으면 CPU 렌더링이 되어 카메라가 약 6 fps로 떨어집니다. GPU 렌더링에서 Gazebo 메모리가 계속 늘면 `MESA_EXTENSION_OVERRIDE="-GL_ARB_multi_draw_indirect -GL_ARB_draw_indirect"`를 더합니다(각자 실행 환경에서 설정, [A 상세설계 §6](docs/design/A담당_비전_상세설계.md)) |
+| 통신 | GUI↔C: TCP 프로토콜 `1.1`(수동 이동) 및 `1.2`(실행 제어), UTF-8 줄바꿈 구분 JSON. B→C: ROS 2 액션 `/sort_part`. 중앙 에이전트↔이동 로봇·화면: MQTT(VDA 5050 3.0). 영상은 ROS 2 토픽과 C 영상 중계기로 전달하고 명령 TCP에 넣지 않음 |
+| Gazebo 렌더링 | WSL2에서는 `GALLIUM_DRIVER=d3d12`와 `MESA_D3D12_DEFAULT_ADAPTER_NAME=NVIDIA`로 GPU 렌더링을 씁니다. 없으면 CPU 렌더링이 되어 카메라가 약 6 fps로 떨어집니다. GPU 렌더링에서 Gazebo 메모리가 계속 늘면 `MESA_EXTENSION_OVERRIDE="-GL_ARB_multi_draw_indirect -GL_ARB_draw_indirect"`를 더합니다([A 상세설계 §6](docs/design/A담당_비전_상세설계.md)). 통합 실행(`scripts/integration_stack.launch.py`)과 분류 셀 단독 실행(`scripts/sim_sort_cell.launch.py`)은 인자 `mesa_mdi_workaround`(기본 켬)로 이 Mesa 메모리 누수 우회를 자동으로 넣고, 셸에 값이 이미 있으면 그대로 둡니다. 그 밖의 실행은 각자 실행 환경에서 설정합니다 |
 
 ## 실행
 
@@ -103,7 +106,7 @@ ros2 service call /c_sort_goal_receiver/start_run std_srvs/srv/Trigger
 - **켜고 끄기**: `cell`(분류 셀: `c_stack.launch.py`. 시작 부품은 `start_parts:=`로 빼면 넣지 않음), `amr`(이동 로봇), `agent`(중앙 에이전트)는 기본으로 모두 켜집니다. `gui:=true`면 Gazebo 화면을 띄웁니다. `cell:=false`면 팔·인식·C 없이 월드와 `/clock`만 띄웁니다. `cell:=true`이고 `agent:=true`면 B가 중앙 에이전트의 놓을 상자 표로 놓는 점을 정하도록(`--place-table`) B 색 상자 관측기(`scripts/b_color_bin_observer.py`)도 함께 띄웁니다.
 - **인식 로그**: A 인식은 C 연결부로 넘긴 결과·영상을 약 1초에 한 줄(`[C handoff] summary …`)로 요약해 찍습니다. 예전처럼 영상 한 장마다 `[C handoff] kind=RESULT …`·`FRAME …` 줄을 보려면 `log_handoff_frames:=true`를 줍니다(`c_stack.launch.py`도 같은 인자, `run_pipeline.py`는 `--log-handoff-frames`).
 - **MQTT**: `mqtt_port`(기본 1883)가 이동 로봇 연결부 설정에 들어가며, 에이전트 설정 폴더(`agent_config_dir`)의 `agent.yaml` 포트와 다르면 아무것도 띄우지 않고 멈춥니다. 자기 PC 안에서만 시험할 때는 `broker:=true mqtt_port:=<포트>`로 127.0.0.1 전용 브로커를 함께 띄우고, 같은 포트를 쓴 에이전트 설정 폴더를 줍니다.
-- **에이전트 설정**: `agent_config_dir` 기본값은 창고 판 `robot_ws/src/central_agent/config_warehouse`(D 창고 후보 배치, 파레트 P1·P2)입니다. 강의실 판으로 띄우려면 `agent_config_dir:=robot_ws/src/central_agent/config`와 그에 맞는 월드(`world:=`)를 줍니다.
+- **에이전트 설정**: `agent_config_dir` 기본값은 창고 판 `robot_ws/src/central_agent/config_warehouse`(D 창고 후보 배치, 운반 파레트 P1·P2와 운반하지 않는 너트 상자 PN, `slots.yaml` 36~39행)입니다. 강의실 판으로 띄우려면 `agent_config_dir:=robot_ws/src/central_agent/config`와 그에 맞는 월드(`world:=`)를 줍니다.
 - **격리**: 여러 사람이 한 PC에서 띄울 때는 `ros_domain_id:=<번호> gz_partition:=<이름>`을 줍니다(셸에서 export해도 같음). 시작 전 같은 도메인·파티션의 남은 Gazebo·노드 정리는 `c_stack.launch.py`의 `run_mode`를 그대로 따릅니다.
 - **실행 폴더**: `logs/integration_<시각>/`에 이번 실행에 쓴 사본(월드에서 `amr1`을 빼고 C 공급기가 첫 부품을 만들 수 있게 시작 부품을 넣은 사본, 이동 로봇·Nav2·keepout 설정 사본)과 에이전트 상태·사건 기록, C 실행 상태가 남습니다. 원본 설정은 고치지 않습니다.
 - **경로 인자**: 지도(`map`), keepout 마스크(`keepout_mask`), 도킹 위치(`docks`), Nav2 설정(`nav2_params`), AMCL 프로필(`amcl_profile`), 이동 로봇 노드 설정(`amr_params`), 연결부 설정(`connector_config`), 경로 그래프(`route_layout`), B 놓는 점 계산용 D 자리 표(`place_layout`, CELL 상자 중심이 C 상자 표 `bin_layout`과 같아야 함)를 바꿔 줄 수 있습니다. 상대 경로는 저장소 맨 위 기준이고, 없는 파일이면 시작 전에 멈춥니다. 전체 목록은 `ros2 launch scripts/integration_stack.launch.py --show-args`로 봅니다.
