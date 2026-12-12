@@ -23,7 +23,7 @@ def test_config_has_required_parameters():
     """필수 매개변수(외곽 토픽·시작 다각형·외곽 프레임·여유)가 있고 노드가 선언한 이름과 같다."""
     p = params()
     assert set(p) == {'footprint_topic', 'polygon', 'polygon_frame', 'polygon_padding'}
-    assert p['polygon_padding'] == 0.015
+    assert p['polygon_padding'] == 0.03
 
 
 def test_footprint_topic_is_b_local_footprint_relative():

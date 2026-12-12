@@ -17,6 +17,8 @@
   도킹 완료 신호 형식이 정해지기 전(12/2 계약)까지의 대신 확인. 시뮬에서만 쓸 수 있다.
 - `dock_check: topic`: `dock_topic`(std_msgs/String, 도킹된 파레트 이름, 가안 형식)이 그 파레트일 때만.
   연결부가 `dock_mode: nav2`로 `dock_robot` 성공 뒤 이 토픽에 파레트 이름을 낸다(#522).
+  신호는 입력 실행기에서, pick은 서비스 실행기에서 받아(#750) 연결부가 신호를 낸 직후 pick을 불러도 신호가 늦게
+  닿을 수 있다. 그래서 신호가 그 파레트가 아니면 최대 `DOCK_SIGNAL_WAIT_S`(벽시계) 기다린 뒤 판정한다(BA-18).
 - `dock_mode: nav2`인데 `dock_check`가 `topic`이 아니면 시작하지 않는다(거리 가안으로 조용히 돌지 않게).
 확인 없이 붙이는 방식은 두지 않는다.
 자세 기록(#764): pick·drop이 성공하면 따로 된 스레드에서 gz `pose/info`를 한 번 읽어 파레트·로봇 x·y·yaw와
@@ -37,6 +39,7 @@ from __future__ import annotations
 
 import math
 import threading
+import time
 import traceback
 
 import rclpy
@@ -58,6 +61,7 @@ INPUTS_NODE_NAME = 'lift_inputs'          # 입력 노드 이름(서비스 노�
 INPUTS_JOIN_S = 5.0                       # 끌 때 입력 스레드를 기다리는 벽시계 초
 POSE_LOG_MAX_AGE_S = 2.0                  # #764 자세 기록: 이보다 오래된 자세는 「자세 없음」으로
 POSE_LOG_WAIT_S = 2.0                     # #764 자세 기록: gz 자세 묶음 하나를 기다리는 벽시계 초
+DOCK_SIGNAL_WAIT_S = 2.0                  # BA-18: 도킹 신호가 그 파레트가 아닐 때 pick이 신호를 기다리는 벽시계 초
 
 
 def yaw_from_quaternion(x: float, y: float, z: float, w: float) -> float:
@@ -170,8 +174,11 @@ class LiftNode(Node):
         self._pub_detach = {p: self.create_publisher(Empty, f'pallet/{p}/detach', 10) for p in cfg.pallets}
 
         # 4) 도킹 확인 방식(구독은 아래 입력 노드에 만든다)
-        self._docked_lock = threading.Lock()   # _docked: 입력 스레드가 쓰고 서비스 스레드가 읽음
+        # _docked: 입력 스레드가 쓰고 서비스 스레드가 읽음. 바뀌거나 끌 때 알려 기다리는 pick을 깨운다(BA-18)
+        self._docked_cond = threading.Condition()
         self._docked: str | None = None
+        self._closing = False                  # 끄는 중이면 도킹 신호 기다림을 바로 끝냄(_docked_cond로 지킴)
+        self.context.on_shutdown(self._stop_dock_wait)
         self._dock_tolerance = float(g('dock_tolerance_m'))
 
         mode = g('dock_check')
@@ -203,7 +210,7 @@ class LiftNode(Node):
             self._seq = LiftSequencer(cfg, io, on_load_change=lambda _p: self._publish_load(),
                                       clock=node_wait_clock(self._inputs, float(g('clock_stall_timeout_s'))))
 
-            # 7) 구독(입력 스레드에서 돈다). 시퀀서 입력은 시퀀서 잠금, _docked는 _docked_lock으로 지킨다.
+            # 7) 구독(입력 스레드에서 돈다). 시퀀서 입력은 시퀀서 잠금, _docked는 _docked_cond로 지킨다.
             #    붙음이 바뀌면 입력 스레드에서 load_state를 발행한다(발행은 스레드 안전)
             resolve = self.resolve_topic_name
             if mode == 'topic':
@@ -251,6 +258,7 @@ class LiftNode(Node):
 
     def destroy_node(self) -> None:
         """입력 실행기·스레드·노드를 먼저 정리하고 이 노드를 없앤다. 두 번 불러도 입력 쪽은 한 번만 정리한다."""
+        self._stop_dock_wait()
         if self._inputs_thread is not None:
             self._inputs_executor.shutdown(timeout_sec=INPUTS_JOIN_S)
             self._inputs_thread.join(timeout=INPUTS_JOIN_S)
@@ -270,17 +278,42 @@ class LiftNode(Node):
         return ok, why
 
     def _on_dock(self, msg: String) -> None:
-        """도킹 신호(가안): 도킹된 파레트 이름, 빈 문자열이면 도킹 아님."""
-        with self._docked_lock:
+        """도킹 신호(가안): 도킹된 파레트 이름, 빈 문자열이면 도킹 아님. 기다리는 pick을 깨운다."""
+        with self._docked_cond:
             self._docked = msg.data.strip() or None
+            self._docked_cond.notify_all()
+
+    def _stop_dock_wait(self) -> None:
+        """끄는 중: 도킹 신호를 기다리는 pick을 깨워 바로 끝내게 한다(destroy_node·컨텍스트 종료 때)."""
+        with self._docked_cond:
+            self._closing = True
+            self._docked_cond.notify_all()
 
     def _dock_from_topic(self, pallet: str) -> tuple[bool, str]:
-        """도킹 신호가 이 파레트인지."""
-        with self._docked_lock:
-            docked = self._docked
+        """도킹 신호가 이 파레트인지. 아니면 최대 DOCK_SIGNAL_WAIT_S(벽시계) 동안 신호가 바뀌기를 기다린다(BA-18).
+
+        다른 파레트 신호여도 바뀔 수 있으므로 같이 기다리고, 끝까지 그 파레트가 아니면 거절한다. 끄는 중이면 바로 끝낸다.
+        """
+        start = time.monotonic()
+        deadline = start + DOCK_SIGNAL_WAIT_S
+        waited = False                         # 바로 확인하지 못하고 한 번이라도 기다렸는지(INFO 기록용)
+        with self._docked_cond:
+            while self._docked != pallet and not self._closing:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    break
+                waited = True
+                self._docked_cond.wait(timeout=left)
+            docked, closing = self._docked, self._closing
+        waited_ms = round((time.monotonic() - start) * 1000)
+
         if docked == pallet:
+            if waited:
+                self.get_logger().info(f'도킹 신호 {pallet} 확인({waited_ms} ms 기다린 뒤)')   # INFO 하나만 쓰는 자리
             return True, '도킹 신호 확인'
-        return False, f'도킹 신호 {docked!r}'
+        if closing:
+            return False, f'도킹 신호 {docked!r}(끄는 중, {waited_ms} ms 기다림)'
+        return False, f'도킹 신호 {docked!r}({waited_ms} ms 기다림)'
 
     def _dock_by_distance(self, pallet: str) -> tuple[bool, str]:
         """Gazebo 자세로 로봇-파레트 수평 거리 확인(가안)."""
