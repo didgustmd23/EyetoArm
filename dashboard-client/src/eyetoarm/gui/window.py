@@ -69,7 +69,7 @@ from PySide6.QtWidgets import (
 from eyetoarm.gui import motion, theme
 from eyetoarm.gui.client import ACK_METRIC_BOUNDARY
 from eyetoarm.gui.gz_view_relay import DEFAULT_PORT as VIEW_PORT
-from eyetoarm.gui.logistics import SCENES, LogisticsDisplay, load_example_status, map_robot_poses
+from eyetoarm.gui.logistics import SCENES, LogisticsDisplay, OrderRoute, load_example_status, map_robot_poses
 from eyetoarm.gui.map_view import StaticMap
 from eyetoarm.gui.relay_view import DEFAULT_PORT as RELAY_PORT
 from eyetoarm.gui.widgets import (
@@ -117,6 +117,7 @@ class MainWindow(QMainWindow):
         self._agent_status_seq = -1
         self._agent_run_id = None
         self._agent_snapshot: dict | None = None
+        self._order_routes: dict[str, OrderRoute] = {}
         self._agent_status_received_at = 0.0
         self._arm_status_available: bool | None = None
         self._agent_pending_commands: dict[str, tuple[str, float]] = {}
@@ -269,6 +270,8 @@ class MainWindow(QMainWindow):
                 self._show_agent_transport, Qt.ConnectionType.QueuedConnection)
             self.agent_status.status_received.connect(
                 self._show_agent_status, Qt.ConnectionType.QueuedConnection)
+            self.agent_status.order_route_received.connect(
+                self._show_order_route, Qt.ConnectionType.QueuedConnection)
             self.agent_status.command_reply_received.connect(
                 self._show_agent_command_reply, Qt.ConnectionType.QueuedConnection)
             self.agent_status.start()
@@ -618,7 +621,8 @@ class MainWindow(QMainWindow):
             self.logistics_map = StaticMap(map_path)
             map_card.body.addWidget(self.logistics_map, 1)
             if mqtt_enabled:
-                map_card.body.addWidget(label("MQTT 로봇 위치 · 계획 경로 연동 전", "Caption", wrap=True))
+                self.order_route_note = label("주문 경로 수신 대기", "Caption", wrap=True)
+                map_card.body.addWidget(self.order_route_note)
 
         tasks_card = Card("작업 목록", data_tag)
         self.logistics_tasks = label("작업 정보 연결 후 목록을 표시합니다.", "Caption", wrap=True)
@@ -747,6 +751,7 @@ class MainWindow(QMainWindow):
 
     def _show_agent_transport(self, subscribed: bool, message: str) -> None:
         self._agent_subscribed = subscribed
+        self._order_routes.clear()
         self._agent_snapshot = None
         self._agent_status_seq = -1
         self._agent_run_id = None
@@ -757,11 +762,45 @@ class MainWindow(QMainWindow):
         self._clear_logistics_data()
         self._refresh_agent_controls()
 
+    def _show_order_route(self, serial: str, payload: bytes) -> None:
+        try:
+            route = OrderRoute.from_payload(serial, payload)
+        except (ValueError, TypeError, KeyError, OverflowError):
+            route = None
+        if route is None:
+            self._order_routes.pop(serial, None)
+        else:
+            self._order_routes[serial] = route
+        self._render_order_routes()
+
+    def _render_order_routes(self) -> None:
+        if self.logistics_map is None or not hasattr(self, "order_route_note"):
+            return
+        status = self._agent_snapshot if self._agent_status_is_fresh() else None
+        segments = []
+        if status:
+            active_orders = {(task.get("robot_serial"), task.get("order_id")) for task in status["tasks"]
+                             if task.get("state") in {"RUNNING", "DISPATCHED"}}
+            for robot in status.get("robots", []):
+                serial = robot.get("serial")
+                route = self._order_routes.get(serial)
+                if (route is not None and robot.get("connection") == "ONLINE"
+                        and robot.get("stale") is False and robot.get("localized") is True
+                        and route.map_id == robot.get("map_id") == self.logistics_map.map_id
+                        and (serial, route.order_id) in active_orders and route.order_id == robot.get("order_id")
+                        and route.order_update_id == robot.get("order_update_id")):
+                    segments.extend(route.segments)
+        self.logistics_map.set_order_segments(tuple(segments))
+        self.order_route_note.setText(
+            "주문 경로 · 회색은 지난 구간 · 점선은 통로의 대략 경로" if segments
+            else "표시할 주문 경로 없음")
+
     def _show_agent_status(self, payload: bytes, retained: bool) -> None:
         if not self._agent_subscribed:
             return
         if not payload:
             # MQTT retained-message deletion is a reset marker, not an AgentStatus.
+            self._order_routes.clear()
             self._agent_status_seq = -1
             self._agent_run_id = None
             self._agent_snapshot = None
@@ -788,6 +827,8 @@ class MainWindow(QMainWindow):
             if self._agent_status_seq == -1:
                 self.logistics_status_note.setText("브로커 보관 상태 수신 · 새 상태 수신 대기")
             return
+        if self._agent_status_seq != -1 and run_id != self._agent_run_id:
+            self._order_routes.clear()
         self._agent_status_seq = sequence
         self._agent_run_id = run_id
         self._agent_snapshot = status
@@ -804,6 +845,7 @@ class MainWindow(QMainWindow):
         if self.logistics_map is not None:
             poses = map_robot_poses(status.get("robots", []), self.logistics_map.map_id)
             self.logistics_map.set_robot_poses(poses)
+        self._render_order_routes()
         self._refresh_agent_controls()
 
     def _clear_logistics_data(self) -> None:
@@ -819,6 +861,7 @@ class MainWindow(QMainWindow):
             self._render_agent_nut_stage(None)
         if self.logistics_map is not None:
             self.logistics_map.set_robot_poses(())
+        self._render_order_routes()
 
     def _render_logistics(self, display: LogisticsDisplay) -> None:
         self.logistics_run_value.setText(display.mode)

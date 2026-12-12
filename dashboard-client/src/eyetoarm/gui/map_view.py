@@ -63,6 +63,7 @@ class StaticMap(QWidget):
         self.map_id = yaml_path.stem
         self._robot_poses = (preview_pose,) if preview_pose is not None else ()
         self._path: tuple[tuple[float, float], ...] = ()
+        self._order_segments = ()
         self.setMinimumHeight(300)
         self.setAccessibleName("창고 후보 지도")
 
@@ -74,6 +75,11 @@ class StaticMap(QWidget):
     def set_path(self, points: tuple[tuple[float, float], ...]) -> None:
         if points != self._path:
             self._path = points
+            self.update()
+
+    def set_order_segments(self, segments) -> None:
+        if segments != self._order_segments:
+            self._order_segments = segments
             self.update()
 
     def paintEvent(self, event) -> None:  # noqa: N802
@@ -91,6 +97,12 @@ class StaticMap(QWidget):
             target.moveCenter(area.center())
             painter.drawImage(target, self.image)
             painter.setClipRect(target)
+            for start, end, approximate, remaining in self._order_segments:
+                pen = QPen(QColor("#a63e00" if remaining else "#666666"), 3)
+                if approximate:
+                    pen.setStyle(Qt.PenStyle.DashLine)
+                painter.setPen(pen)
+                painter.drawLine(self._map_point(*start, target), self._map_point(*end, target))
             if self._path:
                 vertices = QPolygonF([self._map_point(x, y, target) for x, y in self._path])
                 painter.setPen(QPen(QColor(theme.ACCENT), 3))
