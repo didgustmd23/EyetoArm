@@ -1013,3 +1013,72 @@ def test_launch_rejects_bad_sim_max_contacts_before_copy(tmp_path, value):
     with pytest.raises(ValueError, match="sim_max_contacts"):
         mod.plan(_context(mod, sim_max_contacts=value), tmp_path)
     assert not list(tmp_path.glob("*.sdf"))
+
+
+# ── #765 Mesa 우회(MESA_EXTENSION_OVERRIDE) ───────────────────────────────
+
+def _mesa_env(actions):
+    """동작 목록에서 MESA_EXTENSION_OVERRIDE를 넣는 SetEnvironmentVariable 값들."""
+    _, acts = _ros()
+    return [_text(a.value) for a in actions
+            if isinstance(a, acts.SetEnvironmentVariable) and _text(a.name) == "MESA_EXTENSION_OVERRIDE"]
+
+
+def _logs(actions):
+    """동작 목록의 LogInfo 글 모음."""
+    _, acts = _ros()
+    return [_text(a.msg) for a in actions if isinstance(a, acts.LogInfo)]
+
+
+def test_mesa_workaround_default_on():
+    """mesa_mdi_workaround 기본값은 true다."""
+    mod = _launch_module()
+
+    assert dict((n, d) for n, d, _t in mod.ARGUMENTS)["mesa_mdi_workaround"] == "true"
+
+
+def test_mesa_workaround_sets_env_before_children(tmp_path, monkeypatch):
+    """셸 값이 없으면 우회 값을 하위 launch보다 먼저 넣고, 켰다는 기록을 한 줄 남긴다."""
+    monkeypatch.delenv("MESA_EXTENSION_OVERRIDE", raising=False)
+    mod = _launch_module()
+    _, acts = _ros()
+
+    actions = mod.plan(_context(mod), tmp_path)
+
+    assert _mesa_env(actions) == ["-GL_ARB_multi_draw_indirect -GL_ARB_draw_indirect"]
+    index = next(i for i, a in enumerate(actions) if isinstance(a, acts.SetEnvironmentVariable)
+                 and _text(a.name) == "MESA_EXTENSION_OVERRIDE")
+    assert index < min(i for i, a in enumerate(actions) if isinstance(a, acts.GroupAction))
+    assert sum("Mesa 우회 켬" in m for m in _logs(actions)) == 1
+
+
+def test_mesa_workaround_false_leaves_env(tmp_path, monkeypatch):
+    """mesa_mdi_workaround:=false면 변수를 넣지 않고 껐다는 기록만 남긴다."""
+    monkeypatch.delenv("MESA_EXTENSION_OVERRIDE", raising=False)
+    mod = _launch_module()
+
+    actions = mod.plan(_context(mod, mesa_mdi_workaround="false"), tmp_path)
+
+    assert _mesa_env(actions) == []
+    assert sum("Mesa 우회 끔" in m for m in _logs(actions)) == 1
+
+
+def test_mesa_workaround_keeps_shell_value(tmp_path, monkeypatch):
+    """셸에 MESA_EXTENSION_OVERRIDE가 있으면(빈 값 포함) 덮지 않고 그대로 뒀다고 기록한다."""
+    mod = _launch_module()
+    for shell_value in ("-GL_ARB_foo", ""):
+        monkeypatch.setenv("MESA_EXTENSION_OVERRIDE", shell_value)
+
+        actions = mod.plan(_context(mod), tmp_path)
+
+        assert _mesa_env(actions) == []
+        assert sum("그대로 둠" in m for m in _logs(actions)) == 1
+
+
+def test_mesa_workaround_typo_stops(tmp_path):
+    """mesa_mdi_workaround에 오타를 주면 사본을 만들기 전에 멈춘다."""
+    mod = _launch_module()
+
+    with pytest.raises(Exception, match="ture"):
+        mod.plan(_context(mod, mesa_mdi_workaround="ture"), tmp_path / "run")
+    assert not (tmp_path / "run").exists()
