@@ -26,7 +26,7 @@
   상자 모양 맞춤(B-25): 비스듬한 카메라에는 상자 벽·윗테두리까지 색으로 보여 영역 중심을 바닥에 내리면 카메라
   반대쪽(−x)으로 5~6 cm 밀리고, 먼 상자는 앞 상자에 아래가 가려 10 cm 넘게 밀려 못 찾았음(A 영상). 그래서 상자
   (0.12 × 0.16 × 0.08 외곽, 기준 yaw)를 지금 추정 자리에 두고 카메라에 보일 모양(8 꼭짓점 볼록 껍질 − 더 가까운
-  다른 기준 상자 껍질)을 그려 그 중심을 구한 뒤, 영상 영역 중심과 같아질 때까지 추정을 옮김(predict_centroid, fit_center).
+  다른 상자를 찾은 자리의 껍질, locate_bins)을 그려 그 중심을 구한 뒤, 영상 영역 중심과 같아질 때까지 추정을 옮김(predict_centroid, fit_center).
   - 표(E PlaceTable)가 있으면 그 항목의 slot_id로, 없으면 layout의 모든 (자리, 종류)를 냄
   - 기준이 카메라 화면 밖이면 found=false, in_view=false (강의실 월드 너트 상자 (0.55, 4.87)는 overview_cam 밖)
   - layout에 없는 slot_id(옛 이름 등)는 예전처럼 그 색의 가장 큰 영역
@@ -203,10 +203,39 @@ def find_color(bgr: np.ndarray, color: str):
     return m["m10"] / m["m00"], m["m01"] / m["m00"], area
 
 
+def locate_bins(bgr, refs, colors):
+    """{(slot_id, 종류): ((u, v, 넓이), (x, y))} 기준 상자를 카메라에 가까운 것부터 찾음. 먼 상자의 가림은 앞 상자를 찾은 자리로
+    계산함: 기준 자리로 계산하면 파레트가 3 cm 어긋날 때 먼 상자가 약 3 cm 틀림(Gazebo 2026-12-13). 못 찾은 앞 상자는 기준 자리."""
+    found, occluders, blobs = {}, [], {}
+    for key in sorted(refs, key=lambda k: _cam_dist(*refs[k][:2])):
+        x0, y0, zc, yaw = _ref(refs[key])
+        z, color, best = zc - BIN_HALF_H_M, colors.get(key), None
+        if color in COLOR_HSV and in_view((x0, y0, zc)):
+            if color not in blobs:
+                blobs[color] = find_blobs(bgr, color)
+            for b in blobs[color]:
+                rx, ry = pixels_to_w([list(b[:2])], PROFILE.K, PROFILE.dist, T_W_C, zc)[0]
+                if np.hypot(rx - x0, ry - y0) > 2 * R_MATCH_M:   # 다른 상자 영역은 맞추지 않음(빠르게)
+                    continue
+                xy = fit_center(b[:2], z, yaw, occluders)
+                if xy is None:
+                    continue
+                d = float(np.hypot(xy[0] - x0, xy[1] - y0))
+                if d <= R_MATCH_M and (best is None or d < best[0]):
+                    best = (d, b, xy)
+        if best is not None:
+            found[key] = best[1:]
+        occluders.append((*(best[2] if best else (x0, y0)), z, yaw))
+    return found
+
+
 def observe(bgr, table, stamp_ns=0, plane_z=PLANE_Z_M, refs=None):
     """table: {종류: (색, bin_id, 세대, slot_id)} 또는 [(종류, 색, bin_id, 세대, slot_id)]. refs: load_refs 결과."""
     rows = [(k, *v) for k, v in table.items()] if isinstance(table, dict) else list(table)
     refs = refs or {}
+    # 표에 없는 상자도 앞을 가리므로 기준 상자는 모두 찾음(색은 표 값이 먼저)
+    colors = {k: PART_COLOR.get(k[1]) for k in refs} | {(slot, pc): color for pc, color, _, _, slot in rows}
+    located = locate_bins(bgr, refs, colors) if refs else {}
     out = []
     for part_class, color, bin_id, generation, slot_id in rows:
         ref = refs.get((slot_id, part_class))
@@ -220,22 +249,9 @@ def observe(bgr, table, stamp_ns=0, plane_z=PLANE_Z_M, refs=None):
                     x, y = pixels_to_w([[hit[0], hit[1]]], PROFILE.K, PROFILE.dist, T_W_C, z)[0]
                     center = [round(float(x), 4), round(float(y), 4), z]
             else:
-                best, yaw = None, _ref(ref)[3]
-                occ = [(r[0], r[1], r[2] - BIN_HALF_H_M, r[3]) for k, r in ((k, _ref(v)) for k, v in refs.items())
-                       if k != (slot_id, part_class)]
-                for b in find_blobs(bgr, color):
-                    rx, ry = pixels_to_w([list(b[:2])], PROFILE.K, PROFILE.dist, T_W_C, z + BIN_HALF_H_M)[0]
-                    if np.hypot(rx - ref[0], ry - ref[1]) > 2 * R_MATCH_M:   # 다른 상자 영역은 맞추지 않음(빠르게)
-                        continue
-                    xy = fit_center(b[:2], z, yaw, occ)
-                    if xy is None:
-                        continue
-                    x, y = xy
-                    d = float(np.hypot(x - ref[0], y - ref[1]))
-                    if d <= R_MATCH_M and (best is None or d < best[0]):
-                        best = (d, b, [round(float(x), 4), round(float(y), 4), z])
-                if best is not None:
-                    hit, center = best[1], best[2]
+                if (slot_id, part_class) in located:
+                    hit, (x, y) = located[(slot_id, part_class)]
+                    center = [round(float(x), 4), round(float(y), 4), z]
         out.append({
             "stamp_ns": stamp_ns, "frame_id": FRAME_ID, "camera": CAMERA, "color": color,
             "part_class": part_class, "slot_id": slot_id, "generation": int(generation),
