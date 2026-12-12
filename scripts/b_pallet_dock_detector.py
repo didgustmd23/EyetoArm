@@ -34,13 +34,12 @@ opennav_docking의 SimpleNonChargingDock이 `use_external_detection_pose: true`�
           /amr1/dock_robot/_action/status   action_msgs/GoalStatusArray (새 도킹 요청 알기)
 
     source /opt/ros/jazzy/setup.bash
-    python3 scripts/b_pallet_dock_detector.py [--ns amr1]
+    python3 scripts/b_pallet_dock_detector.py [--ns amr1] --ros-args -p use_sim_time:=true   # 실물은 --ros-args부터 뺌
     python3 scripts/b_pallet_dock_detector.py --selftest   # ROS 없이 합성 스캔으로 확인
 """
 import argparse
 import math
 import sys
-import time
 
 import numpy as np
 
@@ -74,7 +73,8 @@ FIRST_MAX_LATERAL_M = 0.45  # 첫 추정: 파레트 가운데가 라이다 정�
                              # (0.46·sin 0.25 ≈ 0.11) + AMCL 약 0.09(#305: 0.35는 방향 오차가 빠져 허용 경계에서 못 잡았음).
                              # 이웃 파레트(0.52 m 옆)는 이 한계가 아니라 「옆으로 가장 덜 벗어난 것」 규칙으로 거름
 REACQUIRE_SCAN_AGE_S = 0.3   # 새 도킹 요청 때, 이만큼 안의 직전 스캔에서 로봇이 멈춰 있었으면 그 스캔으로 바로 다시 고름.
-                             # 나이는 스캔을 받은 순간과 요청 순간을 같은 시계로 잼(request_time, #303)
+                             # 나이는 스캔 시각과 노드 시계로 잼: 시뮬이면 launch가 use_sim_time을 켜 둘 다 sim(12/11 T3,
+                             # 옛 「스캔 시각 + 받은 뒤 지난 벽시계」는 RTF 0.11에서 스캔 간격 0.9 s라 대개 0.3 s를 넘어 못 다시 잡음)
 FIRST_LATERAL_TIE_M = 0.10   # 첫 추정: 옆 벗어남이 최소+이 안이면 같은 파레트 줄로 보고 가장 가까운 짝을 고름(가안, 이웃 간격 0.52 m보다 충분히 작게)
 TRACK_GATE_M = 0.15          # 그 뒤: 직전 추정에서 이 거리 안의 가설만(가안, 10 Hz·저속이면 한 번에 수 cm)
 LIDAR_X_M = 0.19             # base_link → lidar_link (A amr_lowdeck, B 상세설계 §2.1)
@@ -245,15 +245,6 @@ def hypotheses(legs):
     return out
 
 
-def request_time(scan_stamp, scan_rx, now_rx):
-    """새 도킹 요청 시각을 스캔 시각 기준으로(#303). scan_rx·now_rx는 같은 시계(노드의 time.monotonic)로 잰
-    스캔 받은 순간·요청 순간. 스캔 시각(sim time)과 노드 시계(벽시계, 인식기는 use_sim_time 없이 뜸)를 바로 빼지 않으려고
-    「스캔 시각 + 받은 뒤 지난 시간」으로 둠. 받은 스캔이 없으면 None."""
-    if scan_stamp is None or scan_rx is None or now_rx is None:
-        return None
-    return scan_stamp + max(0.0, now_rx - scan_rx)
-
-
 def in_first_window(h):
     """라이다 기준 가설 h = (x, y, yaw, ...)가 처음 잡을 때 보는 시야(앞쪽, 방향·옆 한계) 안인지."""
     return h[0] > 0.0 and abs(h[2]) <= MAX_FIRST_ANGLE_RAD and abs(h[1]) <= FIRST_MAX_LATERAL_M
@@ -308,6 +299,7 @@ class Tracker:
         self.est = None      # odom 기준 파레트 가운데 (x, y, yaw)
         self.seen_t = None   # 마지막으로 본 시각 (s)
         self.last_scan = None  # (시각, 라이다 기준 점들, 그때 라이다의 odom 자세, 멈춰 있었는지, 광선 각)
+        self.request_t = None  # 직전 스캔으로 못 잡은 새 도킹 요청 시각 (s)
         self.gate_pending = False  # 새 도킹 요청의 첫 출력 전 검사가 남았는지(B-23)
         self.gate_blocked = 0      # 이번 요청에서 검사로 막은 스캔 수
         self.gate_last = None      # 마지막 검사 (통과, 옆 m, 바깥 방향 rad)
@@ -325,15 +317,19 @@ class Tracker:
     def new_dock_request(self, odom, t=None):
         """새 도킹 요청: 파레트 밑이면 유지(#275 재시도). 아니면 옛 추정을 지우고(#277), 직전 스캔(REACQUIRE_SCAN_AGE_S 안)에서
         로봇이 멈춰 있었으면 그 스캔으로 바로 다시 고름 — A처럼 준비 자세에 먼저 세운 뒤 navigate_to_staging_pose: false로
-        부르면, 지우기만 하고 다시 못 잡아(곧 움직이므로) 도킹 서버가 인식을 잃었음(Gazebo 녹화로 확인)."""
+        부르면, 지우기만 하고 다시 못 잡아(곧 움직이므로) 도킹 서버가 인식을 잃었음(Gazebo 녹화로 확인).
+        직전 스캔을 못 쓰면(후진이 막 끝나 움직이던 스캔 등) 요청 뒤 REACQUIRE_SCAN_AGE_S 안의 스캔은 움직여도 새로 잡음
+        (Gazebo 12/12: 내려놓고 바로 같은 자리 pick → 904)."""
+        self.request_t = None
         if self.is_under(odom):
             return
         self.reset()
         self.gate_pending, self.gate_blocked, self.gate_last = True, 0, None
+        self.request_t = t
         if self.last_scan is None or t is None:
             return
         st, pts, lidar, still, inc = self.last_scan
-        if still and t - st <= REACQUIRE_SCAN_AGE_S:
+        if still and abs(t - st) <= REACQUIRE_SCAN_AGE_S:
             h = choose(hypotheses(leg_candidates(pts, inc)), None)
             if h is not None:
                 self.est, self.seen_t = _compose(lidar, h[:3]), st
@@ -365,7 +361,8 @@ class Tracker:
                     self.reset()
                     last = None
         self.last_scan = (t, pts, lidar, not moving, angle_inc)
-        if last is None and moving:
+        just_requested = self.request_t is not None and abs(t - self.request_t) <= REACQUIRE_SCAN_AGE_S
+        if last is None and moving and not just_requested:
             return None
         h = choose(hypotheses(leg_candidates(pts, angle_inc)), last)
         if h is not None:
@@ -558,17 +555,6 @@ def _selftest_274(trials=200):
     got5 = [(first(rb, (1.0, 0.0, 0.0)) is not None) == want for rb, want in cases5]
     good5 = all(got5)
     print(f"[#305 first-pick lateral limit 0.45] staging lateral/yaw cases as expected {got5}", "OK" if good5 else "FAIL")
-    # #303: 노드는 요청 시각을 「스캔 시각 + 받은 뒤 지난 시간(같은 시계)」으로 넘김 → 받은 지 5 s 된 스캔은 쓰지 않음
-    robot = (0.35, 0.0, 0.0)
-    r6, a6, i6, _, _ = synth_scan(*robot, 1.0, 0.0, 0.0)
-    pts6 = scan_points(r6, a6, i6, 0.05, 8.0)
-    fresh, stale = Tracker(), Tracker()
-    for tr_, rx_now in ((fresh, 100.1), (stale, 105.0)):
-        tr_.update(pts6, robot, 7.0)                               # 스캔 시각 7.0 (sim), 받은 순간 100.0 (monotonic)
-        tr_.new_dock_request(robot, request_time(tr_.last_scan[0], 100.0, rx_now))
-    good6 = fresh.est is not None and stale.est is None and request_time(None, 1.0, 2.0) is None
-    print(f"[#303 request age by receive clock] 0.1 s old re-acquired {fresh.est is not None},"
-          f" 5 s old not used {stale.est is None}", "OK" if good6 else "FAIL")
     # #304: X 앞에 멈춰 있다가 새 요청 → X를 다시 잡음. 그 뒤 옆 0.52 m 파레트 Y의 준비 자세로 돌아 옮겨 가면(staging true)
     # X는 시야 밖으로 나가 버리고, Y 준비 자세에 멈추면 Y를 잡아야 함
     px, py = (1.0, 0.0, 0.0), (1.0, 0.52, 0.0)
@@ -592,7 +578,17 @@ def _selftest_274(trials=200):
     good7 = picked_x and dropped and tr.est is not None and abs(tr.est[1] - 0.52) < 0.02
     print(f"[#304 re-acquired X, moved to Y staging] X dropped while moving {dropped},"
           f" picks Y at its staging {tr.est is not None and abs(tr.est[1] - 0.52) < 0.02}", "OK" if good7 else "FAIL")
-    return good and good2 and good3 and good4 and good5 and good6 and good7
+    # 12/12: 후진이 막 끝나 직전 스캔이 움직이던 것이면, 요청 바로 뒤 스캔은 움직여도 잡음. 요청한 지 오래면 #274대로 안 잡음
+    def after_request(dt, req=7.05):
+        tr_, rb = Tracker(), (0.35, 0.0, 0.0)
+        r8, a8, i8, _, _ = synth_scan(*rb, 1.0, 0.0, 0.0)
+        p8 = scan_points(r8, a8, i8, 0.05, 8.0)
+        tr_.update(p8, rb, 7.0, moving=True)
+        tr_.new_dock_request(rb, req)
+        return tr_.update(p8, rb, 7.05 + dt, moving=True) is not None
+    good8 = after_request(0.1) and not after_request(1.0) and not after_request(0.1, 1e9)   # 끝: 시계가 어긋남(벽시계)
+    print("[request right after backup] next moving scan acquired, 1 s later not", "OK" if good8 else "FAIL")
+    return good and good2 and good3 and good4 and good5 and good7 and good8
 
 
 def run_ros(ns, scan_topic="scan"):
@@ -617,7 +613,6 @@ def run_ros(ns, scan_topic="scan"):
             self.moving = False
             self.carrying = False
             self.dock_goals = set()
-            self.scan_rx = None   # 마지막 스캔을 받은 순간(time.monotonic, #303)
             self.pub = self.create_publisher(PoseStamped, "detected_dock_pose", 10)
             self.create_subscription(Odometry, "odom", self.on_odom, 10)
             self.create_subscription(String, "lift/load_state", self.on_load_state, latched)
@@ -651,8 +646,8 @@ def run_ros(ns, scan_topic="scan"):
                 if st.status in active and gid not in self.dock_goals:
                     self.dock_goals.add(gid)
                     under = self.tracker.is_under(self.odom)
-                    stamp = self.tracker.last_scan[0] if self.tracker.last_scan else None
-                    self.tracker.new_dock_request(self.odom, request_time(stamp, self.scan_rx, time.monotonic()))
+                    now = self.get_clock().now().nanoseconds * 1e-9   # 스캔 시각과 같은 시계(시뮬이면 use_sim_time)
+                    self.tracker.new_dock_request(self.odom, now or None)   # /clock 전(0)이면 다시 잡지 않음
                     if under:
                         what = "파레트 밑이라 추정 유지"
                     elif self.tracker.est is not None:
@@ -667,7 +662,6 @@ def run_ros(ns, scan_topic="scan"):
                 return                    # 오도메트리를 받기 전에는 잡지 않음(odom 기준 추정이 원점 기준으로 틀어짐)
             pts = scan_points(msg.ranges, msg.angle_min, msg.angle_increment, msg.range_min, msg.range_max)
             t = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
-            self.scan_rx = time.monotonic()
             had = self.tracker.est is not None
             h = self.tracker.update(pts, self.odom, t, carrying=self.carrying, moving=self.moving,
                                     angle_inc=msg.angle_increment)
@@ -701,10 +695,15 @@ def run_ros(ns, scan_topic="scan"):
     return 0
 
 
-if __name__ == "__main__":
+def parse_args(argv):
+    """--ros-args 앞만 읽음(모르는 인자는 거부). 그 뒤는 rclpy.init()이 sys.argv에서 읽음."""
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--selftest", action="store_true", help="ROS 없이 합성 스캔으로 확인")
     ap.add_argument("--ns", default="amr1", help="로봇 이름공간")
     ap.add_argument("--scan", default="scan", help="스캔 토픽(이름공간 기준, B-19 ②). 들기 전에만 돌아 원래 scan이면 됨")
-    a = ap.parse_args()
+    return ap.parse_args(argv[:argv.index("--ros-args")] if "--ros-args" in argv else argv)
+
+
+if __name__ == "__main__":
+    a = parse_args(sys.argv[1:])
     sys.exit(selftest() if a.selftest else run_ros(a.ns, a.scan))
