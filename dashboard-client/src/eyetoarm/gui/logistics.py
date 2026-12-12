@@ -128,12 +128,25 @@ class LogisticsDisplay:
 
         bins = []
         for pallet in status["pallets"]:
+            slot = pallet.get("slot_id") or "자리 미확인"
+            state = pallet.get("state") or "상태 미확인"
+            robot = pallet.get("on_robot_serial")
+            location = f"파레트 {pallet.get('pallet_id') or '미확인'} · {slot} · {state}"
+            if robot:
+                location += f" · 운반 로봇 {robot}"
             if pallet.get("slot_id") == "CELL_NUT" and pallet.get("state") == "FULL_WAITING":
                 alerts.append("너트 상자 비우기 · 사람이 비운 뒤 ‘너트 상자 비움 확인’을 누르세요.")
             for bin_info in pallet["bins"]:
                 part = bin_info["part_class"]
+                full = (pallet.get("state") == "FULL_WAITING"
+                        or (type(bin_info.get("count")) is int
+                            and type(bin_info.get("max_count")) is int
+                            and bin_info["max_count"] > 0
+                            and bin_info["count"] >= bin_info["max_count"]))
+                fill_label = " · 가득 참" if full else ""
                 bins.append(f"{PART_LABELS.get(part, part)}  ·  {bin_info['bin_id']}"
-                            f"  ·  {bin_info['count']} / {bin_info['max_count']}")
+                            f"  ·  {bin_info['count']} / {bin_info['max_count']}{fill_label}"
+                            f"\n  {location}")
 
         if status["arm_lock_waiting_user"] is True:
             cause = status["arm_lock_cause"]
