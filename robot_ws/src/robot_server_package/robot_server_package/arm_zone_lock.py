@@ -11,6 +11,11 @@ E 정의(`eyetoarm_interfaces/srv/ZoneLock.srv`·`msg/ZoneLockState.msg`, DRAFT)
   잡는다. 두 구역을 동시에 쥐지 않는다(EA-07 「옛 구역은 한 건을 마친 뒤 반납」).
 - 갱신 실패·`LEASE_MISMATCH`·`AGENT_OFF`·서비스 없음이면 새 목표를 받지 않는다. 진행 중인 한 건은 부르는 쪽이 끝까지
   한다(든 채 멈추지 않음, §5.5).
+- #749: 갱신 응답이 허가여도 응답 lease_id가 쥔 lease_id와 다르면, E가 옛 임대를 만료로 푼 뒤 새 임대를 준 것이다
+  (E `zonelock.acquire`는 빈 구역이면 요청 lease_id를 보지 않고 새로 준다). 그래서 임대를 잃은 것으로 본다(`LEASE_REISSUED`).
+  응답 lease_id가 빈 값이면 번호를 알려 주지 않는 옛 서버로 보고, 예전처럼 같은 임대의 연장으로 받는다(임대마다 한 번 경고).
+- #749: 시계(`now_ns`)가 0 이하면 SIM 시계를 아직 모르는 것이다. 이때 쥔 임대는 끝났을 수 있다고 보고 갱신한다
+  (갱신 스레드는 주기마다, 목표 받기 전에는 바로).
 
 이동 로봇 연결부의 `eyetoarm_amr/zone_lock_client.py`와 같은 규칙(다시 묻기·갱신 여유)이지만, 팔은 node 단위가 아니라
 구역 하나를 계속 쥐고 넘김 요청을 받는 점이 달라 따로 둔다(robot_server_package가 eyetoarm_amr에 의존하지 않게).
@@ -35,6 +40,10 @@ ZONE_LOCK_STATE_TOPIC = "/central_agent/zone_lock_state"  # E agent.yaml zone_lo
 # 목표 거부 사유(SortPart.Result.reason, 기존 거부 사유 양식: 대문자·밑줄)
 REFUSE_NOT_GRANTED = "ZONE_LOCK_NOT_GRANTED"            # 잠금을 받지 못함(기다림 상한, AGENT_OFF, 서비스 없음 등)
 REFUSE_UNKNOWN_SLOT = "ZONE_LOCK_UNKNOWN_SLOT"          # 표 항목에 slot_id가 없거나 구역 표에 없는 자리
+
+# #749: 갱신 응답이 허가인데 다른 lease_id(옛 임대가 풀린 뒤 새로 발급됨). 사건 기록의 사유이고, 화면 알림(§14.11
+# zone.reason)은 기존 코드 RENEW_FAILED에 이 사유를 설명으로 붙인다.
+LEASE_REISSUED = "LEASE_REISSUED"
 
 
 @dataclass(frozen=True)
@@ -162,6 +171,7 @@ class ArmZoneLock:
         self._renew_error = ""                    # 마지막 갱신 실패 사유(갱신에 성공하면 비움)
         self._handover: dict[str, bool] = {}      # zone_id → 마지막 상태의 handover_requested(쥔 쪽이 ARM일 때)
         self._deferred_lease = ""                 # 반납 보류를 이미 남긴 lease_id(주기마다 같은 기록을 쌓지 않게)
+        self._no_id_lease = ""                    # 응답 lease_id 없음(옛 서버)을 이미 경고한 lease_id(#749)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -182,6 +192,20 @@ class ArmZoneLock:
         """쥔 구역에 넘김 요청이 와 있으면 참."""
         with self._lock:
             return self._held is not None and self._handover.get(self._held.zone_id, False)
+
+    def needs_leave(self, slot_id: str) -> bool:
+        """#753c: 이 자리로 ensure()를 부르면 HOME 확인 뒤 쥔 구역을 반납하게 되는지(읽기만, 아무것도 바꾸지 않음).
+
+        넘김 요청이 와 있거나(1단계) 다른 구역을 쥐고 있으면(2단계, 파레트 교체로 slot_id가 바뀜) 참.
+        모르는 자리·잠금이 필요 없는 자리는 ensure가 반납 없이 끝나므로 거짓."""
+        known, zone = self.zone_for_slot(slot_id)
+        if not known or not zone:
+            return False
+
+        with self._lock:
+            lease = self._held
+            pending = lease is not None and self._handover.get(lease.zone_id, False)
+        return pending or (lease is not None and lease.zone_id != zone)
 
     def _status(self, state: str, zone_id: str = "", reason: str = "", detail: str = "") -> None:
         """화면에 알릴 잠금 상태를 전한다. `HELD`의 zone_id는 쥔 구역이다. 예외는 남기고 넘어간다."""
@@ -217,8 +241,9 @@ class ArmZoneLock:
             self._record("zone_lock_handover_requested", zone_id=zone_id)
 
     # ── 반납 ─────────────────────────────────────────────────────────
-    def _leave_and_release(self, why: str) -> bool:
+    def _leave_and_release(self, why: str, go_home: Callable[[], bool] | None = None) -> bool:
         """HOME(구역 밖)을 확인한 뒤 쥔 임대를 반납한다. HOME을 확인하지 못하면 반납하지 않고(계속 갱신) 거짓.
+        go_home(#739)을 주면 생성 때 받은 확인 대신 그것을 쓴다(목표 도중 부품을 쥔 채 확인할 때).
 
         반납 응답이 거절이어도 임대는 표에서 뺀다(E가 임대 끝·구역 밖 확인 뒤 푼다, E §4.6).
         """
@@ -228,7 +253,7 @@ class ArmZoneLock:
             return True
 
         # 1) HOME 확인: 든 채 넘기지 않고 구역 밖으로 빠진 뒤 넘김(§5.5)
-        if not self._go_home():
+        if not (go_home or self._go_home)():
             with self._lock:
                 first = self._deferred_lease != lease.lease_id
                 self._deferred_lease = lease.lease_id
@@ -254,16 +279,18 @@ class ArmZoneLock:
                          reason=reply.reason, detail=reply.detail)
         return True
 
-    def settle(self) -> None:
+    def settle(self, go_home: Callable[[], bool] | None = None) -> None:
         """진행 중인 목표가 없을 때(실행 잠금을 잡은 쪽이) 부른다. 쥔 구역에 넘김 요청이 있으면 HOME 확인 뒤 반납."""
         if self.handover_pending():
-            self._leave_and_release("handover")
+            self._leave_and_release("handover", go_home)
 
     # ── 목표 받기 전 ─────────────────────────────────────────────────
-    def ensure(self, slot_id: str) -> EnsureResult:
+    def ensure(self, slot_id: str, go_home: Callable[[], bool] | None = None) -> EnsureResult:
         """목표 하나를 받기 전에 그 자리의 구역을 쥐고 있게 한다(실행 잠금을 잡은 쪽에서, 진행 중 목표 없음).
 
         잠금이 필요 없는 자리면 바로 ok. 못 받으면 ok 거짓과 거부 사유.
+        go_home(#739): 옛 구역 반납 전 HOME 확인을 이것으로 한다. 놓기 직전 표가 바뀌어 부품을 쥔 채 HOME으로 빠진
+        실행기가 구역을 바꿀 때 쓴다(생성 때 받은 확인은 HOME에서 부품을 쥐고 있으면 잠그므로 쓰지 않음).
         """
         known, zone = self.zone_for_slot(slot_id)
         if not known:
@@ -273,7 +300,7 @@ class ArmZoneLock:
             return EnsureResult(True, "")
 
         # 1) 넘김 요청이 와 있으면 먼저 넘김(한 건을 마친 뒤이므로 지금 함). 넘기지 못했으면 새 목표를 받지 않음
-        self.settle()
+        self.settle(go_home)
         if self.handover_pending():
             return self._refused(zone, "HANDOVER_PENDING", "HOME 미확인으로 반납 보류", "HANDOVER_PENDING")
 
@@ -281,16 +308,18 @@ class ArmZoneLock:
         with self._lock:
             lease = self._held
         if lease is not None and lease.zone_id != zone:
-            if not self._leave_and_release(f"slot change to {slot_id}"):
+            if not self._leave_and_release(f"slot change to {slot_id}", go_home):
                 return self._refused(zone, "OLD_ZONE_RELEASE_DEFERRED", f"옛 구역 {lease.zone_id}, HOME 미확인",
                                      "OLD_ZONE_RELEASE_DEFERRED")
             lease = None
 
-        # 3) 같은 구역을 쥐고 있음: 갱신 실패가 남아 있거나 임대가 끝났으면 지금 갱신
+        # 3) 같은 구역을 쥐고 있음: 갱신 실패가 남아 있거나 임대가 끝났으면 지금 갱신.
+        #    시계를 모르면(0 이하, #749) 끝났을 수 있으므로 갱신해 E에 확인한다
         if lease is not None:
             with self._lock:
                 error = self._renew_error
-            expired = lease.lease_until_ns <= self._now_ns()
+            now_ns = self._now_ns()
+            expired = now_ns <= 0 or lease.lease_until_ns <= now_ns
             if not error and not expired:
                 self._status("HELD", zone)
                 return EnsureResult(True, zone)
@@ -347,35 +376,66 @@ class ArmZoneLock:
 
     # ── 임대 갱신 ────────────────────────────────────────────────────
     def _renew(self, lease: _Lease) -> bool:
-        """같은 lease_id로 ACQUIRE해 갱신. 성공이면 참. LEASE_MISMATCH면 임대를 잃은 것으로 표에서 뺀다."""
+        """같은 lease_id로 ACQUIRE해 갱신. 성공이면 참.
+
+        임대를 잃은 것으로 보고 표에서 빼는 경우(다시 갱신하지 않고, 다음 목표가 새로 요청):
+        - 거절 사유가 LEASE_MISMATCH.
+        - 허가인데 응답 lease_id가 쥔 lease_id와 다름(#749 LEASE_REISSUED). E가 옛 임대를 풀고 새로 준 것이므로 쥔 번호로는
+          더 갱신할 수 없다. 새 번호를 그대로 쓰지 않는 까닭: 풀린 동안 다른 쪽이 구역을 썼을 수 있어 목표 받기 전에 다시
+          받는 경로(`_acquire_new`)로 확인한다.
+        응답 lease_id가 빈 값이면 옛 서버로 보고 연장으로 받는다(임대마다 한 번 경고·기록).
+        """
         reply = self._request(lease.zone_id, ACQUIRE, lease.lease_id)
+        reissued = reply.granted and bool(reply.lease_id) and reply.lease_id != lease.lease_id
+        reason = LEASE_REISSUED if reissued else (reply.reason or "NOT_GRANTED")
+        warn_no_id = False
+
         with self._lock:
             if self._held is not lease:
                 return False                      # 그 사이 반납함
-            if reply.granted:
+            if reply.granted and not reissued:
                 lease.lease_until_ns = int(reply.lease_until_ns)
                 self._renew_error = ""
+                if not reply.lease_id and self._no_id_lease != lease.lease_id:
+                    self._no_id_lease = lease.lease_id
+                    warn_no_id = True
             else:
-                if reply.reason == "LEASE_MISMATCH":
+                if reissued or reply.reason == "LEASE_MISMATCH":
                     self._held = None             # 임대를 잃음: 다시 갱신하지 않음
-                self._renew_error = reply.reason or "NOT_GRANTED"
+                self._renew_error = reason
 
-        if reply.granted:
+        # 성공: 옛 서버(응답 lease_id 없음)면 번호 검사를 못 한다고 한 번 남김
+        if reply.granted and not reissued:
+            if warn_no_id:
+                self._log("warn", f"교대 구역 {lease.zone_id} 갱신 응답에 lease_id 없음: 번호 검사 없이 연장으로 받음 "
+                                  f"lease={lease.lease_id}")
+                self._record("zone_lock_renew_without_lease_id", zone_id=lease.zone_id, lease_id=lease.lease_id)
             self._status("HELD", lease.zone_id)
             return True
 
-        self._status("REFUSED", lease.zone_id, "RENEW_FAILED", reply.reason or "NOT_GRANTED")
-        self._log("error", f"교대 구역 {lease.zone_id} 임대 갱신 실패: {reply.reason} {reply.detail}")
+        # 실패·잃음: 화면(zone REFUSED, 코드 RENEW_FAILED)·로그·기록
+        if reissued:
+            detail = f"응답 lease={reply.lease_id}, 쥔 lease={lease.lease_id}(옛 임대가 풀린 뒤 새로 발급됨)"
+            note = f"{reason}: {detail}"
+        else:
+            detail, note = reply.detail, reason
+        self._status("REFUSED", lease.zone_id, "RENEW_FAILED", note)
+        self._log("error", f"교대 구역 {lease.zone_id} 임대 갱신 실패: {reason} {detail}")
         self._record("zone_lock_renew_failed", zone_id=lease.zone_id, lease_id=lease.lease_id,
-                     reason=reply.reason, detail=reply.detail)
+                     reason=reason, detail=detail, reply_lease_id=reply.lease_id)
         return False
 
     def renew_due(self) -> None:
-        """임대 끝이 여유 안으로 들어왔으면 같은 lease_id로 갱신한다(갱신 스레드에서 주기적으로)."""
+        """임대 끝이 여유 안으로 들어왔으면 같은 lease_id로 갱신한다(갱신 스레드에서 주기적으로).
+        시계를 모르면(0 이하, #749) 여유를 잴 수 없으므로 갱신한다."""
         margin_ns = int(self._timing.renew_margin_s * 1e9)
         with self._lock:
             lease = self._held
-        if lease is None or lease.lease_until_ns - self._now_ns() > margin_ns:
+        if lease is None:
+            return
+
+        now_ns = self._now_ns()
+        if now_ns > 0 and lease.lease_until_ns - now_ns > margin_ns:
             return
         self._renew(lease)
 
@@ -452,6 +512,6 @@ class RosArmZoneLockCall:
         self._node.destroy_node()
 
 
-__all__ = ["ACQUIRE", "RELEASE", "REFUSE_NOT_GRANTED", "REFUSE_UNKNOWN_SLOT", "ZONE_LOCK_SERVICE",
+__all__ = ["ACQUIRE", "LEASE_REISSUED", "RELEASE", "REFUSE_NOT_GRANTED", "REFUSE_UNKNOWN_SLOT", "ZONE_LOCK_SERVICE",
            "ZONE_LOCK_STATE_TOPIC", "ArmZoneLock", "ArmZoneLockTiming", "EnsureResult", "LockReply",
            "RosArmZoneLockCall", "ZoneLockCallError", "ZoneTableError", "load_zone_table"]

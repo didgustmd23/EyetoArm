@@ -51,6 +51,8 @@ LANE_BEYOND_SLOT_M = 0.30
 # 셀·출하 자리 안쪽(파레트 밑·벽 쪽)이라 navigate로 돌면 안 되고, 곧게 후진 거리도 믿을 수 없는 곳이다. 1.0 m는 파레트 윗판 깊이
 # 0.48 m의 두 배 남짓으로, 로봇이 도킹으로 밀려 들어갈 수 있는 깊이보다 넉넉하다. 그보다 먼 곳은 줄과 상관없는 곳으로 본다.
 LANE_END_REFUSE_M = 1.0
+# #740: 들어갈 통로 node를 고를 때 「곧은 거리 + 그래프 거리」 합을 같은 값으로 보는 차(m). 좌표 반올림 차만 덮음
+ROUTE_TIE_M = 1e-6
 
 CELL_KIND = 'CELL'           # layout slots[].kind: 셀 자리(직선 줄)
 
@@ -101,6 +103,25 @@ class Step:
     arrival: bool = False      # order node로 가는 길의 마지막 navigate(정밀 도착 BT 후보, #608). 그 밖은 False
 
 
+@dataclass(frozen=True)
+class AisleEntry:
+    """위치를 모를 때 들어갈 통로 node와 고른 까닭(#740).
+
+    straight_m: 지금 자리 → node 곧은 거리. route_m: node → 목적지 그래프 최단 거리(목적지 기준이 아니면 None).
+    candidates: 견준 후보 (node, 곧은 거리, 그래프 거리 또는 None), 로그용.
+    """
+
+    node_id: str
+    straight_m: float
+    route_m: float | None = None
+    candidates: tuple[tuple[str, float, float | None], ...] = ()
+
+    @property
+    def total_m(self) -> float | None:
+        """두 거리 합(목적지 기준이 아니면 None)."""
+        return None if self.route_m is None else self.straight_m + self.route_m
+
+
 @dataclass
 class RouteGraph:
     """node·edge 표와 길 찾기."""
@@ -149,15 +170,39 @@ class RouteGraph:
             return None
         return order_node_id
 
-    def nearest_aisle_node(self, x: float, y: float) -> str | None:
-        """위치를 모를 때 들어갈 node: 통로 node(AISLE_*) 가운데 곧은 거리로 가장 가까운 것. 없으면 None.
+    def nearest_aisle_node(self, x: float, y: float, goal: str | None = None) -> str | None:
+        """위치를 모를 때 들어갈 통로 node 이름(aisle_entry 참고). 없으면 None."""
+        entry = self.aisle_entry(x, y, goal)
+        return entry.node_id if entry else None
+
+    def aisle_entry(self, x: float, y: float, goal: str | None = None) -> AisleEntry | None:
+        """위치를 모를 때 들어갈 node: 통로 node(AISLE_*) 가운데 하나. 통로 node가 없으면 None.
 
         회전 지점(TP_*)은 후보에서 뺀다(A 결정 2026-12-11). 회전 지점은 직선 줄 입구라, 어디서 오는지 모르는 navigate가
         줄 쪽(벨트·자리 옆)으로 들어가 닿게 하지 않는다. 로봇이 회전 지점 바로 옆이어도 통로 node까지 갔다가 돌아온다.
+
+        goal(#740)을 주면 「지금 자리 → node 곧은 거리 + node → goal 그래프 최단 거리」가 가장 작은 node를 고른다.
+        합이 같으면(ROUTE_TIE_M 안) 곧은 거리가 짧은 쪽, 그것도 같으면 이름 순. goal이 없거나 어느 후보에서도 goal로
+        가는 길이 없으면 예전처럼 곧은 거리로 가장 가까운 node.
         """
-        best = min(((math.hypot(n.x - x, n.y - y), n.node_id) for n in self.nodes.values() if n.kind == AISLE),
-                   default=None)
-        return best[1] if best else None
+        # 1) 후보: 통로 node와 곧은 거리
+        near = sorted((math.hypot(n.x - x, n.y - y), n.node_id) for n in self.nodes.values() if n.kind == AISLE)
+        if not near:
+            return None
+
+        # 2) 목적지 기준이 아니면 곧은 거리만
+        routes = {name: self.route_length(name, goal) for _d, name in near} if goal is not None else {}
+        candidates = tuple((name, d, routes.get(name)) for d, name in near)
+        reachable = [(d + routes[name], d, name) for d, name in near if routes.get(name) is not None]
+        if not reachable:
+            d, name = near[0]
+            return AisleEntry(name, d, None, candidates)
+
+        # 3) 두 거리 합이 가장 작은 것. 같은 값이면 곧은 거리(지금 규칙), 그다음 이름
+        best_total = min(total for total, _d, _name in reachable)
+        tied = [(d, name) for total, d, name in reachable if total <= best_total + ROUTE_TIE_M]
+        d, name = min(tied)
+        return AisleEntry(name, d, routes[name], candidates)
 
     def on_lane(self, x: float, y: float, tolerance_m: float, beyond_slot_m: float = LANE_BEYOND_SLOT_M) -> str:
         """(x, y)가 직선 줄(가장 바깥 node ~ 회전 지점 선분에서 tolerance_m 안) 위면 그 바깥 node 이름, 아니면 ''.
@@ -230,6 +275,13 @@ class RouteGraph:
             route.append(edge)
             name = edge.start
         return list(reversed(route))
+
+    def route_length(self, start: str, goal: str) -> float | None:
+        """start → goal 그래프 최단 거리(m, shortest의 edge 길이 합). 같으면 0, 길이 없으면 None."""
+        route = self.shortest(start, goal)
+        if route is None:
+            return None
+        return sum(self.distance(edge.start, edge.end) for edge in route)
 
     def steps(self, route: list[GraphEdge], final_theta: float, final_xy: tuple[float, float] | None = None) -> list[Step]:
         """edge 목록 → 동작 단계. final_theta: 마지막 node에서의 방향(order node 방향).

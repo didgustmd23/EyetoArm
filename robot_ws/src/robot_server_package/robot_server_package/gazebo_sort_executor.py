@@ -57,6 +57,11 @@ DEFER_HOME_AFTER_SUCCESS = True        # Q6: report success at bin arrival; the 
 BLOCKED_RISE_M = .001                  # #380 (A decision 2): rise this much and close once more after a belt block
 ARM_SETTLE_MAX_S = 30.                 # pick_bolt_demo Arm.follow: wall wait for the joints to settle after a move
 ARM_SETTLE_RAD = .003                  # settled: every arm joint within this of the last waypoint
+# #753c: 움직이는 부품을 따라 잡는 단계(손 높이 줄이기 반복)에서만 쓰는 정착 대기 SIM 초 상한. 752 기록의 이 단계
+# 「도착 보고 → 다음 명령」(정착 + 다음 단계 계산)은 nodes 259개·shadow 257개 최대 65·60 ms, step2 360개 중 99%
+# 72 ms이고 넘은 것은 244 ms(49f13a10)와 7416 ms(2f67f5c2, 부품이 지나가 MISSED) 둘. 정상 최대의 약 4.6배.
+# 넘으면 경고를 남기고 다음 단계로 간다(오차가 0.015 rad를 넘으면 _follow가 예전처럼 ARM_TRACKING_ERROR).
+MOVING_SETTLE_MAX_S = .3
 # #503 (#410 다, #477 ①): simulation part this close to the fingertips after an opening = stuck in the gripper.
 # Checked over the bin after the release (a free part falls to the floor, more than 0.1 m below) and at home
 # after ~/recover, never at the belt, where a free part lies at fingertip height. Simulation truth only.
@@ -134,9 +139,15 @@ class GazeboSortExecutor:
 
     def __init__(self, node, project_root: Path, *, moving=False, pose_source="sim",
                  track_topic=TRACK_TOPIC, sim_truth_log=None, grasp_height_offset_m=None,
-                 bin_layout: BinLayout | None = None):
+                 bin_layout: BinLayout | None = None, moving_settle_max_s: float = MOVING_SETTLE_MAX_S):
         if pose_source not in POSE_SOURCES:
             raise ValueError(f"pose_source must be one of {POSE_SOURCES}: {pose_source!r}")
+        if not np.isfinite(moving_settle_max_s) or moving_settle_max_s < 0:
+            raise ValueError(f"moving_settle_max_s must be finite and >= 0: {moving_settle_max_s!r}")
+
+        # #753c: 따라 잡기 단계의 정착 대기 SIM 상한과, 그 단계를 도는 동안만 정해 두는 (목표, 상한 ns)
+        self.moving_settle_max_ns = int(round(moving_settle_max_s * 1e9))
+        self._settle_limit = None
         self.node = node
         path = project_root / "scripts" / "pick_bolt_demo.py"
         spec = importlib.util.spec_from_file_location("c_pick_bolt_kinematics", path)
@@ -157,6 +168,7 @@ class GazeboSortExecutor:
         self.cancel_requested = lambda: False
         self.home_after_cancel = lambda: False   # #394: set per goal; a cancel from A/B ends at home
         self.place_table_current = lambda: True  # #535: 놓기 직전 표 세대 확인(목표마다 받음, 설계 §5.4 D7)
+        self.place_retarget = lambda: None       # #739: 세대가 다를 때 새 표의 놓을 곳(PlaceRetarget, 못 정하면 None)
         self._active_grip_target = None
         self._contact_seen = False             # #380: the last close stopped on contact (fingers on a part)
         self._grip_watch = None                # #380: (closer, first result future) watched while the arm moves
@@ -172,6 +184,7 @@ class GazeboSortExecutor:
         self._arm_moved = False
         self._retreat_z = None
         self._deferred_arm = None              # #463 Q6: home trajectory sent after a success, not awaited
+        self._deferred_home_end_ns = 0         # #753c: 그 HOME 궤적이 끝날 SIM 시각(보낸 시각 + 궤적 시간, 모르면 0)
         self._deferred_grip = None             # #463 Q6: full-open gripper command sent with it, not awaited
         self._released_empty = False           # #463 Q2: last release let the part go (bin arrival confirmed)
         self.event_log = None
@@ -190,6 +203,7 @@ class GazeboSortExecutor:
         self.node.get_logger().info(f"SortPart executor pose_source={pose_source} moving={moving} "
                                     f"grasp_height_offset_mm={ {k: v * 1000. for k, v in self.grasp_height_offset.items()} }")
         self.node.get_logger().info(f"SortPart bin layout {self.bin_layout.summary()} rise_first_s={RISE_FIRST_S}")
+        self.node.get_logger().info(f"SortPart moving settle max_s={moving_settle_max_s:g} (SIM, follow steps only)")
         if pose_source == "track" and not moving:
             self.node.get_logger().info(
                 f"SortPart static settle window_s={STILL_WINDOW_S} still_mm={STILL_M * 1000.:g} "
@@ -253,11 +267,27 @@ class GazeboSortExecutor:
         self._dispatch(self.arm.trajectory, self._trajectory_goal(waypoints, times), seconds * 25 + 30)
         target = np.asarray(waypoints[-1], dtype=float)
         end = time.monotonic() + ARM_SETTLE_MAX_S
+
+        # #753c: 따라 잡기 단계면 SIM 시간 상한도 둔다(SIM 시각을 모르면 벽시계 상한만)
+        limit = self._settle_limit
+        settle_from = self._now_ns() if limit is not None else 0
+        capped = False
         while time.monotonic() < end and np.max(np.abs(self.arm.joints() - target)) > ARM_SETTLE_RAD:
+            if limit is not None and settle_from > 0 and self._now_ns() - settle_from >= limit[1]:
+                capped = True
+                break
             rclpy.spin_once(self.node, timeout_sec=.05)
             if self._grip_watch is not None:
                 self._watch_grip()
-        return float(np.max(np.abs(self.arm.joints() - target)))
+        error = float(np.max(np.abs(self.arm.joints() - target)))
+
+        if capped:
+            waited_ms = (self._now_ns() - settle_from) / 1e6
+            self.node.get_logger().warning(
+                f"SortPart MOVING_SETTLE_LIMIT goal={limit[0].goal_id} limit_ms={limit[1] / 1e6:.0f} "
+                f"waited_ms={waited_ms:.0f} error_rad={error:.6f}: not settled, going on")
+            self._event(limit[0], "moving_settle_limit", limit_ns=limit[1], waited_ms=waited_ms, error_rad=error)
+        return error
 
     def _log_home(self):
         """Log the fixed home and the joints seen first, once."""
@@ -292,6 +322,11 @@ class GazeboSortExecutor:
         except KeyError:            # 아직 받지 못한 관절
             return False
         return bool(np.max(np.abs(joints - self.home)) <= tolerance)
+
+    def deferred_home_end_ns(self):
+        """#753c: 성공 뒤 기다리지 않고 보낸 HOME 궤적(#463 Q6)이 아직 남아 있으면 그 궤적이 끝날 SIM 시각, 없으면 0.
+        읽기만 하므로 다른 스레드에서 불러도 된다. 끝 시각이 지났어도 다른 명령이 대신하기 전까지는 그 값을 돌려준다."""
+        return self._deferred_home_end_ns if self._deferred_arm is not None else 0
 
     def move_home(self):
         """Move the arm to its saved initial pose without touching the gripper."""
@@ -607,13 +642,17 @@ class GazeboSortExecutor:
                 home_after_cancel: Callable[[], bool] = lambda: False,
                 *, wait_for_resume: Callable[[], bool] = lambda: False,
                 place_table_current: Callable[[], bool] = lambda: True,
+                place_retarget: Callable[[], object] = lambda: None,
                 on_target: Callable[[float, float, float, float], None] | None = None):
         """on_target(x_m, y_m, closing_x, closing_y): 그리퍼 관측을 반영해 팔이 향하는 집기 좌표와 손가락이 닫히는
-        방향이 정해질 때마다 부른다(화면 표시용)."""
+        방향이 정해질 때마다 부른다(화면 표시용).
+        place_retarget()(#739): 놓기 직전 세대가 다를 때 부른다. 새 표의 같은 종류 놓을 곳(PlaceRetarget)을 돌려주면
+        그 상자에 놓고, None이면 예전처럼 PLACE_TABLE_STALE로 실패한다."""
         self.on_target = on_target
         self.cancel_requested = cancel_requested
         self.home_after_cancel = home_after_cancel
         self.place_table_current = place_table_current
+        self.place_retarget = place_retarget
         self._check_cancel()
         if goal.goal_kind != "PICK_PLACE" or goal.part_class not in PARTS:
             raise SortFailure("UNSUPPORTED_GOAL_KIND")
@@ -685,6 +724,7 @@ class GazeboSortExecutor:
             self._goal_tracker = None
             self._track = None
             self.place_table_current = lambda: True
+            self.place_retarget = lambda: None
             tracker.close()
             try:
                 self._finish_grip()
@@ -901,10 +941,15 @@ class GazeboSortExecutor:
                     *, planned=None, resuming=False):
         """쥔 부품을 상자에 놓는다. bin_xy는 BinSpot(#534) 또는 예전처럼 (x, y)."""
         spot = as_bin_spot(bin_xy)
+        if "retarget" in checkpoint:
+            # #739: 앞서 새 상자로 바꿨음(E-STOP 뒤 다시 이어 놓을 때도 새 상자로)
+            place, spot = checkpoint["retarget"]
         result = checkpoint["part"]
         if "arrival" not in checkpoint and not checkpoint.get("release_started") and not self.place_table_current():
-            # #535(설계 §5.4 D7): 놓기 직전 그 종류의 표 세대가 목표와 다름 → 놓지 않고 실패(든 부품은 지금 실패 경로)
-            raise SortFailure("PLACE_TABLE_STALE")
+            # #535(설계 §5.4 D7): 놓기 직전 그 종류의 표 세대가 목표와 다름 → 옛 상자에는 놓지 않음.
+            # #739: 새 표의 같은 종류 상자를 정할 수 있으면 그곳에 놓고 계속, 못 정하면 실패(든 부품은 지금 실패 경로)
+            place, spot = self._retarget_place(goal, checkpoint, place, spot)
+            planned = None
         feedback("PLACING")
         release_z = place[2] + self.demo.FINGER_REACH
         clearance = max(release_z, self._retreat_z or release_z)
@@ -952,6 +997,46 @@ class GazeboSortExecutor:
         else:
             self._home_after_success(goal)      # #463 Q4/Q6: moving-belt runs only
         return checkpoint["arrival"]
+
+    def _retarget_place(self, goal, checkpoint, place, spot):
+        """#739: 쥔 부품을 놓을 곳을 새 표의 같은 종류 상자로 바꾼다. (새 놓는 점, 새 BinSpot)을 돌려준다.
+
+        새 놓을 곳을 받지 못했거나, 그 xy가 이 종류의 어느 상자 판정에도 맞지 않으면 PLACE_TABLE_STALE로 실패한다.
+        교대 구역을 바꿔야 하면 쥔 채 HOME(구역 밖)으로 빠진 뒤 바꾼다. 경로는 부르는 쪽이 지금 자세에서 다시 푼다.
+        """
+        target = self.place_retarget()
+        if target is None:
+            self._event(goal, "place_retarget_refused", from_bin_id=spot.bin_id, why="no_target")
+            raise SortFailure("PLACE_TABLE_STALE")
+
+        # 1) 새 놓는 점: xy는 새 상자 기준값, 높이는 옛 상자 바닥 위 높이를 새 상자 바닥에 그대로
+        xy = np.asarray(target.center_xy_m, dtype=float)
+        new_spot = next((s for s in self.bin_layout.for_part(goal.part_class) if s.accepts_place_xy(xy)), None)
+        new_place = None if new_spot is None else np.r_[xy, place[2] - spot.floor_z_m + new_spot.floor_z_m]
+        if new_spot is None or not new_spot.accepts_place_z(new_place[2]):
+            self._event(goal, "place_retarget_refused", from_bin_id=spot.bin_id, why="no_bin_at_target",
+                        table_bin_id=target.bin_id, slot_id=target.slot_id, target_xy_m=xy.tolist())
+            self.node.get_logger().error(f"SortPart PLACE_RETARGET refused goal={goal.goal_id}: no {goal.part_class} "
+                                         f"bin at {np.round(xy, 3).tolist()} (table bin={target.bin_id})")
+            raise SortFailure("PLACE_TABLE_STALE")
+
+        # 2) 구역 바꾸기: 쥔 채 구역 밖(HOME)으로 빠진 뒤 옛 구역 반납·새 구역 받기. 못 받으면 그 사유로 실패
+        if target.switch_zone is not None:
+            self._check_cancel()
+            if self._retreat_z is not None:
+                self._move_vertical(max(self._retreat_z, self.demo.forward(self.chain, self.arm.joints())[2, 3]), 1.5)
+            self._follow([self.home], 3.)
+            target.switch_zone()
+
+        checkpoint["retarget"] = (new_place, new_spot)
+        self.node.get_logger().warning(
+            f"SortPart PLACE_RETARGET goal={goal.goal_id} part={goal.part_class} {spot.bin_id} -> {new_spot.bin_id} "
+            f"(table bin={target.bin_id} generation={target.generation} zone_switched={target.switch_zone is not None})")
+        self._event(goal, "place_retarget", reason="표 바뀜 → 새 상자", from_bin_id=spot.bin_id,
+                    to_bin_id=new_spot.bin_id, table_bin_id=target.bin_id, place_table_generation=target.generation,
+                    slot_id=target.slot_id, from_place_m=np.asarray(place).tolist(), to_place_m=new_place.tolist(),
+                    zone_switched=target.switch_zone is not None)
+        return new_place, new_spot
 
     def _rise_before_carry(self, goal, place, place_rotation):
         """#534(#526 rise_first): 들어 올린 자리에서 놓는 높이(공구 = 놓는 점 + 손끝 길이)까지 같은 xy로 곧게 올린 뒤,
@@ -1026,6 +1111,8 @@ class GazeboSortExecutor:
             if deferred:
                 self._arm_moved = True
                 self._deferred_arm = self._send_async(self.arm.trajectory, trajectory)
+                sent_ns = self._now_ns()
+                self._deferred_home_end_ns = sent_ns + int(times[-1] * 1e9) if sent_ns > 0 else 0
                 if not self.holding_object:
                     self._grip_command_revision += 1
                     self._deferred_grip = self._send_async(self.arm.gripper, self._gripper_goal(self.demo.GRIP_OPEN))
@@ -1341,7 +1428,12 @@ class GazeboSortExecutor:
             if np.dot(closing, rotation[:, 0]) < 0.:
                 closing = -closing
             rotation = np.column_stack([closing, np.cross(DOWN, closing), DOWN])
-            self._follow(self._line(start, target, rotation, current), .32)
+            # #753c: 부품이 계속 움직이므로 이 단계의 정착 대기만 SIM 상한(MOVING_SETTLE_MAX_S)을 둔다
+            self._settle_limit = (goal, self.moving_settle_max_ns)
+            try:
+                self._follow(self._line(start, target, rotation, current), .32)
+            finally:
+                self._settle_limit = None
             if not clearance and grasp_goal is None:
                 checkpoint["bind_part"] = lambda: self._result_source(tracker, initial, offset)[0]
                 grasp_goal = self._start_watched_close(part)

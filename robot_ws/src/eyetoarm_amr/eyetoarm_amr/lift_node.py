@@ -20,15 +20,25 @@
 - `dock_mode: nav2`인데 `dock_check`가 `topic`이 아니면 시작하지 않는다(거리 가안으로 조용히 돌지 않게).
 확인 없이 붙이는 방식은 두지 않는다.
 새 메시지 정의에 기대지 않으려고 표준 메시지만 쓴다(#507 지시).
+
+실행 구조(#750): 노드 둘, 단일 스레드 실행기 둘.
+- 서비스 노드 `lift`(이 클래스): pick·drop 서비스와 발행기. `main`에서 단일 스레드 실행기로 main 스레드가 돈다.
+- 입력 노드 `lift_inputs`(같은 이름공간): `joint_states`·`pallet/<p>/state`·도킹 신호 구독과 시뮬 시계(`/clock`).
+  이 클래스가 만들고 자기 스레드의 단일 스레드 실행기로 돌린다. 서비스가 `LiftSequencer._wait`로 막혀 있는 동안에도
+  입력과 시계가 계속 흘러야 하므로 따로 돈다. 시간 한도 시계도 이 노드 것을 쓴다(서비스 노드 시계는 기다리는 동안
+  /clock을 처리하지 못하므로 쓰지 않는다).
+- 예전 다중 스레드 실행기는 입력이 초당 100개만 넘어도 그 자체로 코어 하나를 썼다(#744 측정, joint_states와 /clock은
+  물리 한 걸음마다 옴).
 """
 from __future__ import annotations
 
 import threading
+import traceback
 
 import rclpy
-from rclpy.callback_groups import MutuallyExclusiveCallbackGroup, ReentrantCallbackGroup
-from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
+from rclpy.executors import ExternalShutdownException, SingleThreadedExecutor
 from rclpy.node import Node
+from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import JointState
 from std_msgs.msg import Empty, Float64, String
@@ -40,6 +50,8 @@ from eyetoarm_amr.lift_sequence import LiftConfig, LiftIO, LiftSequencer
 from eyetoarm_amr.sim_wait import CLOCK_STALL_S, node_wait_clock
 
 LATCHED = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+INPUTS_NODE_NAME = 'lift_inputs'          # 입력 노드 이름(서비스 노드와 같은 이름공간)
+INPUTS_JOIN_S = 5.0                       # 끌 때 입력 스레드를 기다리는 벽시계 초
 
 
 class LiftNode(Node):
@@ -57,7 +69,8 @@ class LiftNode(Node):
                  'dock_check': 'distance', 'dock_tolerance_m': gz_attach.DOCK_TOLERANCE_M,   # 가안
                  'dock_topic': 'dock/state',                                                  # 가안(형식 미정)
                  'dock_mode': 'none',                                  # #522: nav2이면 dock_check는 topic이어야 함
-                 'clock_stall_timeout_s': CLOCK_STALL_S}               # #710: 시뮬 시계가 이 벽시계 초 동안 안 흐르면 「시계 멈춤」
+                 'clock_stall_timeout_s': CLOCK_STALL_S,               # #710: 시뮬 시계가 이 벽시계 초 동안 안 흐르면 「시계 멈춤」
+                 'service_use_sim_time': True}                         # #752b: False면 서비스 노드만 /clock을 받지 않음
         for name, value in extra.items():
             self.declare_parameter(name, value)
         values = {k: self.get_parameter(k).value for k in defaults.__dict__}
@@ -79,11 +92,10 @@ class LiftNode(Node):
         self._pub_attach = {p: self.create_publisher(Empty, f'pallet/{p}/attach', 10) for p in cfg.pallets}
         self._pub_detach = {p: self.create_publisher(Empty, f'pallet/{p}/detach', 10) for p in cfg.pallets}
 
-        # 4) 도킹 확인 방식
-        self._docked_lock = threading.Lock()
+        # 4) 도킹 확인 방식(구독은 아래 입력 노드에 만든다)
+        self._docked_lock = threading.Lock()   # _docked: 입력 스레드가 쓰고 서비스 스레드가 읽음
         self._docked: str | None = None
         self._dock_tolerance = float(g('dock_tolerance_m'))
-        inputs = ReentrantCallbackGroup()
 
         mode = g('dock_check')
         check_lift_dock_mode(g('dock_mode'), mode)
@@ -91,37 +103,83 @@ class LiftNode(Node):
             self._poses = gz_attach.GzPoseWatcher(self._world)
             dock_check = self._dock_by_distance
         elif mode == 'topic':
-            self.create_subscription(String, g('dock_topic'), self._on_dock, LATCHED, callback_group=inputs)
             dock_check = self._dock_from_topic
         else:
             raise ValueError(f"dock_check는 'distance' 또는 'topic': {mode!r}")
 
-        # 5) 순서 담당
-        io = LiftIO(first_attach=self._first_attach,
-                    publish_attach=lambda p: self._pub_attach[p].publish(Empty()),
-                    publish_detach=lambda p: self._pub_detach[p].publish(Empty()),
-                    publish_lift=lambda pos: self._pub_lift.publish(Float64(data=float(pos))),
-                    dock_check=dock_check)
-        # 시간 한도는 use_sim_time이면 노드 시계(시뮬 초), 아니면 벽시계(#710)
-        self._seq = LiftSequencer(cfg, io, on_load_change=lambda _p: self._publish_load(),
-                                  clock=node_wait_clock(self, float(g('clock_stall_timeout_s'))))
+        # 5) 입력 노드: 이 노드와 같은 use_sim_time. 이 노드의 이름공간·이름 바꾸기 규칙을 미리 풀어 둔
+        #    절대 토픽 이름으로 구독한다(전역 인자를 안 받으므로 `__node:=lift`가 이 노드 이름까지 바꾸지 않음)
+        self._inputs = Node(INPUTS_NODE_NAME, namespace=self.get_namespace(), context=self.context,
+                            use_global_arguments=False,
+                            parameter_overrides=[Parameter('use_sim_time', Parameter.Type.BOOL,
+                                                           bool(g('use_sim_time')))])
+        self._inputs_executor = SingleThreadedExecutor(context=self.context)
+        self._inputs_thread: threading.Thread | None = None
+        try:
+            # 6) 순서 담당. 시간 한도는 use_sim_time이면 입력 노드 시계(시뮬 초), 아니면 벽시계(#710).
+            #    서비스가 기다리는 동안 /clock을 받는 쪽이 입력 노드이므로 그 시계를 쓴다(서비스 노드 시계는 멈춰 보임)
+            io = LiftIO(first_attach=self._first_attach,
+                        publish_attach=lambda p: self._pub_attach[p].publish(Empty()),
+                        publish_detach=lambda p: self._pub_detach[p].publish(Empty()),
+                        publish_lift=lambda pos: self._pub_lift.publish(Float64(data=float(pos))),
+                        dock_check=dock_check)
+            self._seq = LiftSequencer(cfg, io, on_load_change=lambda _p: self._publish_load(),
+                                      clock=node_wait_clock(self._inputs, float(g('clock_stall_timeout_s'))))
 
-        # 6) 구독(서비스가 기다리는 동안에도 받도록 다른 그룹)
-        for p in cfg.pallets:
-            self.create_subscription(String, f'pallet/{p}/state',
-                                     lambda m, p=p: self._seq.on_pallet_state(p, m.data), 10, callback_group=inputs)
-        self.create_subscription(JointState, 'joint_states', self._on_joints, 10, callback_group=inputs)
+            # 7) 구독(입력 스레드에서 돈다). 시퀀서 입력은 시퀀서 잠금, _docked는 _docked_lock으로 지킨다.
+            #    붙음이 바뀌면 입력 스레드에서 load_state를 발행한다(발행은 스레드 안전)
+            resolve = self.resolve_topic_name
+            if mode == 'topic':
+                self._inputs.create_subscription(String, resolve(g('dock_topic')), self._on_dock, LATCHED)
+            for p in cfg.pallets:
+                self._inputs.create_subscription(String, resolve(f'pallet/{p}/state'),
+                                                 lambda m, p=p: self._seq.on_pallet_state(p, m.data), 10)
+            self._inputs.create_subscription(JointState, resolve('joint_states'), self._on_joints, 10)
+            self._inputs_executor.add_node(self._inputs)
+        except Exception:                      # noqa: BLE001  만들다 실패하면 입력 노드를 치우고 그대로 다시 낸다
+            self._inputs_executor.shutdown()
+            self._inputs.destroy_node()
+            raise
 
-        # 7) 서비스(한 번에 하나)
-        services = MutuallyExclusiveCallbackGroup()
+        # 7-1) #752b: 서비스 노드는 자기 시계를 쓰지 않는다(시간 한도는 입력 노드 시계, 발행에 시각 없음).
+        #      service_use_sim_time:=false면 이 노드의 use_sim_time만 꺼서 /clock 구독을 푼다. 입력 노드는 위에서
+        #      처음 use_sim_time 값으로 이미 만들었으므로 그대로 시뮬 시계를 따른다. 기본(true)은 전과 같다
+        if not bool(g('service_use_sim_time')):
+            self.set_parameters([Parameter('use_sim_time', Parameter.Type.BOOL, False)])
+
+        # 8) 서비스(서비스 노드 실행기 하나라 한 번에 하나)
         for p in cfg.pallets:
-            self.create_service(Trigger, f'lift/{p}/pick', lambda _q, res, p=p: self._answer(self._seq.pick(p), res),
-                                callback_group=services)
-            self.create_service(Trigger, f'lift/{p}/drop', lambda _q, res, p=p: self._answer(self._seq.drop(p), res),
-                                callback_group=services)
+            self.create_service(Trigger, f'lift/{p}/pick', lambda _q, res, p=p: self._answer(self._seq.pick(p), res))
+            self.create_service(Trigger, f'lift/{p}/drop', lambda _q, res, p=p: self._answer(self._seq.drop(p), res))
         self._publish_load()
+
+        # 9) 입력 스레드 시작(모든 준비가 끝난 뒤)
+        self._inputs_thread = threading.Thread(target=self._spin_inputs, name='lift_inputs', daemon=True)
+        self._inputs_thread.start()
         self.get_logger().info(f'들기 노드 시작: 파레트 {list(cfg.pallets)}, 월드 {self._world}, '
                                f'로봇 {self._robot_model}, 도킹 확인 {mode}')
+
+    # ── 입력 스레드 ─────────────────────────────────────────────────────
+    def _spin_inputs(self) -> None:
+        """입력 노드를 단일 스레드 실행기로 돌린다(입력 스레드). 종료 신호는 정상 끝으로 본다."""
+        try:
+            self._inputs_executor.spin()
+        except ExternalShutdownException:
+            pass                               # Ctrl+C 등 종료 신호: 정상 끝
+        except Exception:                      # noqa: BLE001  스레드 최상단: 기록하고 프로세스를 끝내 드러낸다
+            if not self.context.ok():
+                return                         # 종료 중 실행기가 내는 RCLError(#509와 같음)
+            self.get_logger().error(f'입력 스레드가 예외로 멈춤, 들기 노드를 끝냄\n{traceback.format_exc()}')
+            rclpy.try_shutdown(context=self.context)
+
+    def destroy_node(self) -> None:
+        """입력 실행기·스레드·노드를 먼저 정리하고 이 노드를 없앤다. 두 번 불러도 입력 쪽은 한 번만 정리한다."""
+        if self._inputs_thread is not None:
+            self._inputs_executor.shutdown(timeout_sec=INPUTS_JOIN_S)
+            self._inputs_thread.join(timeout=INPUTS_JOIN_S)
+            self._inputs_thread = None
+            self._inputs.destroy_node()
+        super().destroy_node()
 
     # ── Gazebo·도킹 ───────────────────────────────────────────────────
     def _first_attach(self, pallet: str) -> tuple[bool, str]:
@@ -176,11 +234,16 @@ class LiftNode(Node):
         return res
 
 
+def make_service_executor() -> SingleThreadedExecutor:
+    """서비스 노드 실행기(main 스레드). 입력은 LiftNode가 자기 스레드에서 따로 돌린다(#750)."""
+    return SingleThreadedExecutor()
+
+
 def main():
     """들기 노드 실행."""
     rclpy.init()
     node = LiftNode()
-    executor = MultiThreadedExecutor()
+    executor = make_service_executor()
     executor.add_node(node)
     try:
         executor.spin()

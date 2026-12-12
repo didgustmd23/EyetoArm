@@ -319,6 +319,74 @@ class CenterFallback:
             return dict(self.counts)
 
 
+AUX_CHANNELS = ("gripper", "fixed")
+AUX_CAMERA_MODES = ("on-demand", "always")
+
+
+class AuxCameraSubscriptions:
+    """보조 카메라(gripper·fixed) ROS 구독을 D 접속 여부에 맞춘다(#747 영상 부하 줄이기).
+
+    on-demand(기본): D가 접속해 있을 때만 구독하고, 끊기면 구독을 지운 뒤 ``on_unsubscribed(채널)``을 부른다
+    (중계기는 여기서 그 채널의 표시 캐시를 지워 재접속 때 오래된 영상을 다시 보내지 않는다).
+    always: 이전 동작 그대로 처음부터 계속 구독한다.
+    link 채널은 다루지 않는다(링크 표시 선택·A detect handoff·center 대체가 따로 정한다).
+
+    ``subscribe(채널)``은 구독 손잡이를 돌려주고 ``unsubscribe(손잡이)``는 그것을 지운다(ROS에서는
+    create_subscription·destroy_subscription, 시험에서는 가짜). update()는 ROS 실행기 타이머 스레드가 부르고
+    active()는 진단·시험의 다른 스레드도 읽으므로, 구독 표는 락 하나로 지킨다.
+    """
+
+    def __init__(self, subscribe, unsubscribe, mode="on-demand", channels=AUX_CHANNELS, on_unsubscribed=None):
+        if mode not in AUX_CAMERA_MODES:
+            raise ValueError(f"unknown aux camera mode: {mode}")
+
+        unknown = [channel for channel in channels if channel not in CAMERAS or channel == "link"]
+        if unknown:
+            raise ValueError(f"not an auxiliary camera channel: {unknown}")
+
+        self.mode = mode
+        self.channels = tuple(channels)
+        self._subscribe = subscribe
+        self._unsubscribe = unsubscribe
+        self._on_unsubscribed = on_unsubscribed
+        self._lock = threading.Lock()
+        self._handles = {}
+
+    def update(self, connected):
+        """D 접속 여부로 구독을 맞추고 바뀐 것을 [(채널, "subscribe" 또는 "unsubscribe")]로 돌려준다."""
+        want = self.mode == "always" or bool(connected)
+        changes = []
+
+        with self._lock:
+            for channel in self.channels:
+                handle = self._handles.get(channel)
+
+                if want and handle is None:
+                    self._handles[channel] = self._subscribe(channel)
+                    changes.append((channel, "subscribe"))
+                elif not want and handle is not None:
+                    del self._handles[channel]
+                    self._unsubscribe(handle)
+                    if self._on_unsubscribed is not None:
+                        self._on_unsubscribed(channel)
+                    changes.append((channel, "unsubscribe"))
+
+        return changes
+
+    def active(self):
+        """지금 구독 중인 보조 채널(채널 순서 그대로)."""
+        with self._lock:
+            return tuple(channel for channel in self.channels if channel in self._handles)
+
+    def close(self):
+        """종료 정리: 남은 구독을 모두 지운다(표시 캐시는 중계기가 함께 닫히므로 건드리지 않는다)."""
+        with self._lock:
+            handles, self._handles = list(self._handles.values()), {}
+
+        for handle in handles:
+            self._unsubscribe(handle)
+
+
 def fallback_period_s(every_frame=False):
     """Fallback timer period: 0.1 s (one substitute per tick, #379), or 0.02 s with every_frame (#426) so each
     A-numbered link image (about 25 per real second in Gazebo) can go out."""
@@ -493,6 +561,11 @@ class LatestFrameServer:
         with self._lock:
             return self._selected_link_variant
 
+    def client_connected(self):
+        """D가 지금 접속해 있는지(보조 카메라 구독 판단용, #747)."""
+        with self._lock:
+            return self._client is not None
+
     def _handle_request(self, line, address):
         try:
             request = json.loads(line.decode("utf-8"))
@@ -664,6 +737,9 @@ def build_parser():
                         help="#426 (default on): send every A-numbered link image as the substitute (not one per "
                              "0.1 s), each labelled with its own capture's A numbers; a held-back B frame ends the "
                              "substitute")
+    parser.add_argument("--aux-cameras", choices=AUX_CAMERA_MODES, default="on-demand",
+                        help="#747: on-demand(default) subscribes the gripper/fixed cameras only while D is connected; "
+                             "always keeps them subscribed from start (previous behaviour)")
     parser.add_argument("--center-fallback-legacy", action="store_true",
                         help=f"#426: the #379 substitute ({LEGACY_FALLBACK_STALE_S} s wait, one per 0.1 s, newest A "
                              "numbers); an explicit --center-fallback-s / --[no-]center-fallback-every-frame still wins")
@@ -782,6 +858,9 @@ def main():
 
     def subscribe(channel, topic):
         def on_image(message):
+            # #747: 구독을 지운 같은 실행기 차례에 이미 꺼낸 보조 영상이 지운 캐시를 다시 채우지 않게 한다
+            if channel != "link" and channel not in aux_cameras.active():
+                return
             relay.note_received(channel)
             if channel == "link" and relay.selected_link_variant() != "raw":
                 latest_link["message"] = message   # center 대체용: 보낼 때만 변환한다
@@ -885,8 +964,11 @@ def main():
     results_subscription = {"value": None}
     applied_center_enabled = {"value": False}
     subscriptions = [link_subscription["value"]]
-    subscriptions.extend(subscribe(channel, topic) for channel, topic in CAMERAS.items()
-                         if channel != "link")
+    # #747: gripper·fixed는 D가 접속해 있을 때만 받는다(--aux-cameras always면 이전처럼 계속). 끊기면 표시 캐시도 지운다
+    aux_cameras = AuxCameraSubscriptions(lambda channel: subscribe(channel, CAMERAS[channel]), node.destroy_subscription,
+                                         mode=args.aux_cameras,
+                                         on_unsubscribed=lambda channel: relay.clear_cached_frame(channel, "raw"))
+    aux_cameras.update(relay.client_connected())
 
     def update_link_input_subscription():
         selected = relay.selected_link_variant()
@@ -936,6 +1018,14 @@ def main():
                 print(f"[C 영상] B center 입력 구독 중지 variant={selected}", flush=True)
             applied_center_enabled["value"] = center_enabled
 
+    def update_input_subscriptions():
+        """링크 입력 구독(표시 선택)과 보조 카메라 구독(D 접속, #747)을 실행기 타이머에서 함께 맞춘다."""
+        update_link_input_subscription()
+
+        for channel, change in aux_cameras.update(relay.client_connected()):
+            state = "재개" if change == "subscribe" else "중지(표시 캐시 지움)"
+            print(f"[C 영상] {channel} 입력 구독 {state}: D 접속={relay.client_connected()}", flush=True)
+
     def send_center_fallback():
         """center 대체(#379): 기한이 지났고 새 A 번호와 링크 원본이 있으면 원본을 center 이름표로 보낸다.
 
@@ -966,10 +1056,10 @@ def main():
         except Exception as exc:
             node.get_logger().warning(f"center fallback frame dropped: {exc}")
 
-    subscription_control_timer = node.create_timer(0.1, update_link_input_subscription)
+    subscription_control_timer = node.create_timer(0.1, update_input_subscriptions)
     fallback_timer = node.create_timer(fallback_period_s(args.center_fallback_every_frame), send_center_fallback)
     print(f"[C 영상] {CAMERAS} + B center={args.center_topic} -> {args.host}:{args.port} 대기 중 · "
-          "link variant 기본값=raw", flush=True)
+          f"link variant 기본값=raw · 보조 카메라 구독={args.aux_cameras}", flush=True)
     try:
         rclpy.spin(node)
     except (KeyboardInterrupt, ExternalShutdownException):
@@ -983,6 +1073,7 @@ def main():
         node.destroy_timer(fallback_timer)
         handoff_ingress.close()
         relay.close()
+        aux_cameras.close()
         subscriptions.clear()
         node.destroy_node()
         rclpy.try_shutdown()

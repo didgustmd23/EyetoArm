@@ -20,6 +20,8 @@
   설정 폴더 기본값은 창고 판 robot_ws/src/central_agent/config_warehouse(D 창고 후보 배치, 파레트 P1·P2).
   강의실 판으로 띄우려면 agent_config_dir:=robot_ws/src/central_agent/config와 그에 맞는 월드를 준다.
 - broker(false): true면 이 PC 안(127.0.0.1)에서만 받는 mosquitto를 mqtt_port로 띄운다.
+- gui(false): Gazebo 화면. amr:=true면 월드 launch에서는 화면을 끄고 이동 로봇 생성(create)이 끝난 뒤 띄운다(#741,
+  먼저 뜬 화면이 생성 정보를 놓쳐 amr1이 화면에 안 보이던 문제). amr:=false면 전처럼 월드 launch가 띄운다.
 
 시작 전에 실행 폴더 logs/integration_<시각>/에 사본을 만든다(원본은 고치지 않음, scripts/integration_setup.py):
 월드 사본(amr1 include를 빼고, 시작 부품이 없으면 C 분류 셀 월드의 시작 부품을 넣음), 이동 로봇 노드 설정 사본(MQTT 포트·도킹·파레트·구역 잠금), Nav2 설정 사본
@@ -64,6 +66,7 @@ AMR_CFG = ROOT / "robot_ws" / "src" / "eyetoarm_amr" / "config"
 AGENT_CFG = ROOT / "robot_ws" / "src" / "central_agent" / "config_warehouse"   # E 창고 판 설정(E-20·E-21 회신)
 D_WH = ROOT / "evaluation" / "logistics" / "map_coords" / "warehouse_slam_v1"   # D 창고 후보(지도·keepout·배치·도킹)
 DDS_PROFILE = ROOT / "config" / "dds" / "fastdds_large_image.xml"
+GUI_CMD = ("gz", "sim", "-g", "--force-version", "8")   # sim_sort_cell.launch.py gazebo_gui와 같은 명령
 NS = "amr1"            # 이동 로봇 이름공간 = Gazebo 모델 이름 = 월드에서 뺄 include 이름
 
 _spec = importlib.util.spec_from_file_location("eyetoarm_integration_setup", SCRIPTS / "integration_setup.py")
@@ -75,6 +78,11 @@ _spec.loader.exec_module(setup)
 _spec = importlib.util.spec_from_file_location("eyetoarm_a_python_select", SCRIPTS / "a_python_select.py")
 a_python_select = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(a_python_select)
+
+# #752a /clock 솎기 중계기: 인자 검사를 분류 셀·월드보다 먼저 여기서 한다
+_spec = importlib.util.spec_from_file_location("eyetoarm_gz_clock_relay", SCRIPTS / "gz_clock_relay.py")
+gz_clock_relay = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(gz_clock_relay)
 
 # (이름, 기본값, 설명). 경로 기본값은 저장소 최상위 기준 상대 경로로 적고, 실행 때 절대 경로로 푼다.
 ARGUMENTS = [
@@ -105,10 +113,21 @@ ARGUMENTS = [
     ("place_layout", "config/logistics/layout.yaml",
      "B 놓는 점 계산용 D 자리 표(agent:=true일 때 c_stack --place-table). CELL 상자 중심이 bin_layout과 맞아야 함"),
     ("zone_lock", "true", "교대 구역 잠금(C 목표마다·연결부). agent:=true일 때만 C에 적용"),
+    ("c_single_clock", "false", "#752b: true면 C 실행 관리자가 /clock을 한 번만 받음(c_stack single_clock, agent:=true일 때)"),
+    ("aux_camera_lazy", "false", "#747: true면 그리퍼 RGB·고정 관전 영상 다리를 lazy로(구독자 없으면 Gazebo 토픽 안 받음)"),
+    ("clock_rate_hz", "0", "#752a: 0보다 크면 /clock을 다리 대신 gz_clock_relay가 초당 이 횟수까지 솎아 냄. 기본 0 = 이전과 같은 다리"),
+    ("relay_aux_cameras", "on-demand", "#747: 영상 중계 그리퍼·고정 카메라 구독. on-demand(D 접속 중에만) / always(이전 동작)"),
+    ("sim_shadows", "true", "#752: false면 월드 사본의 모든 빛에서 그림자를 끔(카메라마다 그림자 그리기가 빠짐). 원본 월드는 그대로"),
+    ("sim_step_ms", "1", "#752: 월드 사본의 물리 걸음(ms, 0.5~10). 2면 max_step_size 0.002. 잡기·놓기 접촉에 영향, 원본 월드는 그대로"),
+    ("sim_max_contacts", "0",
+     "#754: 0이 아니면 월드 사본 <physics>에 <max_contacts>N</max_contacts>(1~100)를 넣음. 0 = 넣지 않음(지금 그대로). "
+     "4로 서버 단독 벨트 측정 실시간 비율 0.712→0.784, 2는 너트가 벨트를 뚫음. 원본 월드는 그대로"),
     # 이동 로봇
     ("amr_x", "-2.975", "로봇 생성·AMCL 초기 x(map = world). 기본 = D mapping_start_pose"),
     ("amr_y", "1.0", "로봇 생성·AMCL 초기 y"),
     ("amr_yaw", "0.0", "로봇 생성·AMCL 초기 yaw(rad)"),
+    ("amr_trim_sim_time", "false",
+     "#752b: true면 시뮬 시계가 필요 없는 이동 로봇 노드(다리·센서 고정 TF·들기 서비스 노드)의 /clock 구독을 끔"),
     ("pallets", "pallet_p1,pallet_p2", "붙이기 토픽을 만들 파레트 모델 이름(월드 이름과 같아야 함)"),
     ("map", str(D_WH.relative_to(ROOT) / "map" / "sort_warehouse_racks_v1.yaml"), "D 창고 지도"),
     ("keepout_mask", str(D_WH.relative_to(ROOT) / "keepout" / "sort_warehouse_racks_v1_keepout.yaml"),
@@ -125,6 +144,10 @@ ARGUMENTS = [
     ("agent_config_dir", str(AGENT_CFG.relative_to(ROOT)), "E 설정 폴더(agent.yaml·slots.yaml·thresholds.yaml). 기본 = 창고 판. "
                          "강의실 판은 robot_ws/src/central_agent/config와 그에 맞는 월드"),
     ("agent_restore", "false", "true면 지난 상태 파일에서 이어 감(기본: 새로 시작)"),
+    ("agent_inbox_wakeup", "timer",
+     "#752b: E MQTT 편지함 비우기. timer(전과 같음, 시뮬 0.05 s) / event(메시지가 올 때만 깨움)"),
+    ("agent_clock_topic", "/clock",
+     "#752b: E가 시뮬 시각을 받을 토픽. /clock이 아니면 그 토픽으로 바꿔 받음(예: 줄인 빈도의 시계 중계)"),
 ]
 
 
@@ -136,6 +159,14 @@ def _value(context, name):
 def _on(context, name):
     """참·거짓 launch 인자(IfCondition과 같게 true·false·1·0만 받고, 오타는 오류로 멈춤)."""
     return evaluate_condition_expression(context, [LaunchConfiguration(name)])
+
+
+def _relay_aux_cameras(context):
+    """영상 중계 보조 카메라 구독 방식(#747). 오타는 중계기만 죽지 않게 여기서 멈춘다."""
+    value = _value(context, "relay_aux_cameras")
+    if value not in ("on-demand", "always"):
+        raise ValueError(f"relay_aux_cameras는 on-demand 또는 always여야 함: {value!r}")
+    return value
 
 
 def _include(path, args):
@@ -166,6 +197,15 @@ def _launch_process(path, args, name):
 def plan(context, run_dir):
     """인자를 읽어 사본 파일을 만들고 띄울 동작 목록을 돌려준다(파일 검사는 Gazebo·노드보다 먼저)."""
     cell, amr, agent, broker = (_on(context, n) for n in ("cell", "amr", "agent", "broker"))
+    # #747 영상 부하 인자: 오타면 사본을 만들기 전에 멈춘다
+    aux_lazy, relay_aux = _on(context, "aux_camera_lazy"), _relay_aux_cameras(context)
+    # #752a /clock 중계기 빈도: 오타·음수면 사본을 만들기 전에 멈춘다. 하위 launch에는 읽은 값을 넘긴다
+    clock_rate = str(gz_clock_relay.parse_rate_arg(_value(context, "clock_rate_hz")))
+    # #752 월드 부하 인자: 오타·범위 밖이면 사본을 만들기 전에 멈춘다
+    shadows, step_ms = _on(context, "sim_shadows"), setup.parse_sim_step_ms(_value(context, "sim_step_ms"))
+    max_contacts = setup.parse_sim_max_contacts(_value(context, "sim_max_contacts"))
+    sim_options = (not shadows or step_ms != setup.DEFAULT_SIM_STEP_MS
+                   or max_contacts != setup.DEFAULT_SIM_MAX_CONTACTS)
     port = int(_value(context, "mqtt_port"))
     world_name = _value(context, "world_name")
     world = setup.require_file(_value(context, "world"), ROOT, "월드")
@@ -218,18 +258,28 @@ def plan(context, run_dir):
 
     # 4) 월드 사본(D 월드 원본은 그대로): 이동 로봇을 따로 생성하면 월드 안의 amr1 include를 빼고,
     #    분류 셀을 띄우면 공급기가 첫 부품을 만들 수 있게 시작 부품을 넣는다(월드에 이미 있으면 그대로)
-    if amr or parts_src is not None:
+    #    #752·#754 그림자·물리 걸음·접촉 수 상한을 바꾸면 그것만으로도 사본을 만든다
+    if amr or parts_src is not None or sim_options:
         world = setup.write_world_copy(world, run_dir / f"{world.stem}_integration.sdf",
-                                       strip=NS if amr else None, parts_from=parts_src)
+                                       strip=NS if amr else None, parts_from=parts_src,
+                                       shadows=shadows, step_ms=step_ms, max_contacts=max_contacts)
+
+    # Gazebo 화면: 이동 로봇을 따로 생성하면 월드 launch에서는 화면을 끄고, 로봇 생성이 끝난 뒤 여기서 띄운다(#741).
+    # 먼저 뜬 화면이 생성 정보를 놓치면 서버 장면에는 있는 amr1이 화면 Entity tree에 없다(run_163724)
+    gui_after_amr = amr and _on(context, "gui")
+    world_gui = "false" if gui_after_amr else _value(context, "gui")
+
     if cell:
         actions.append(_include(C_STACK, {
-            "world": world, "gui": _value(context, "gui"), "run_mode": _value(context, "run_mode"),
+            "world": world, "gui": world_gui, "run_mode": _value(context, "run_mode"),
             "auto_sort": _value(context, "auto_sort"), "init_command_log": _value(context, "init_command_log"),
             "start_a": _value(context, "start_a"),
             "start_b": _value(context, "start_b"), "a_python": a_python,
             "log_handoff_frames": _value(context, "log_handoff_frames"),
+            "aux_camera_lazy": str(aux_lazy).lower(), "relay_aux_cameras": relay_aux, "clock_rate_hz": clock_rate,
             "bin_layout": _value(context, "bin_layout"),
             "logistics": str(agent).lower(), "zone_lock": str(agent and _on(context, "zone_lock")).lower(),
+            "single_clock": str(agent and _on(context, "c_single_clock")).lower(),
             "place_layout": place_layout,
             "bin_count_file": run_dir / "bin_counts.json", "run_state": run_dir / "sort_run.sqlite3",
         }))
@@ -239,19 +289,29 @@ def plan(context, run_dir):
             actions.append(ExecuteProcess(cmd=[sys.executable, str(BIN_OBSERVER), "--layout", str(place_layout)],
                                           name="b_bin_observer", output="screen"))
     else:
-        actions.append(_include(SIM_LAUNCH, {"world": world, "gui": _value(context, "gui"), "arm": "false"}))
+        actions.append(_include(SIM_LAUNCH, {"world": world, "gui": world_gui, "arm": "false",
+                                             "clock_rate_hz": clock_rate}))
 
     # 5) 월드가 뜬 뒤에 띄울 것: 이동 로봇·에이전트
     later = []
     if amr:
+        # 화면 처리기는 로봇 생성보다 먼저 등록해야 생성 종료를 놓치지 않는다
+        if gui_after_amr:
+            later.append(_gui_after_amr_create())
         later += _amr_actions(context, run_dir, world, world_name, map_yaml, docks, nav2_src, amr_src, connector, mask,
                               profile, port)
     if agent:
+        # #752b: 시계 토픽을 바꾸면 rclpy 시간 원본의 /clock 구독도 이름 바꾸기 규칙을 따른다(SIM 시각 뜻은 같음)
+        clock_topic = _value(context, "agent_clock_topic")
+        agent_params = {"use_sim_time": True, "config_dir": str(agent_dir),
+                        "state_file": str(run_dir / "agent_state.json"),
+                        "event_log_dir": str(run_dir / "agent_events"),
+                        "restore": _on(context, "agent_restore")}
+        if _value(context, "agent_inbox_wakeup") != "timer":
+            agent_params["inbox_wakeup"] = _value(context, "agent_inbox_wakeup")
         later.append(Node(package="central_agent", executable="agent_node", output="screen",
-                          parameters=[{"use_sim_time": True, "config_dir": str(agent_dir),
-                                       "state_file": str(run_dir / "agent_state.json"),
-                                       "event_log_dir": str(run_dir / "agent_events"),
-                                       "restore": _on(context, "agent_restore")}]))
+                          parameters=[agent_params],
+                          remappings=[("/clock", clock_topic)] if clock_topic != "/clock" else []))
     if later:
         actions += _after_world(world_name, later)
     return actions
@@ -263,6 +323,8 @@ def _amr_actions(context, run_dir, world, world_name, map_yaml, docks, nav2_src,
     x, y, yaw = _value(context, "amr_x"), _value(context, "amr_y"), _value(context, "amr_yaw")
     pallets = setup.parse_names(_value(context, "pallets"))
     dock_mode = _value(context, "dock_mode")
+    # #752b: amr_trim_sim_time:=true면 시뮬 시계를 쓰지 않는 노드의 use_sim_time을 끈다(기본은 전과 같이 모두 켬)
+    keep_sim = str(not _on(context, "amr_trim_sim_time")).lower()
 
     # 설정 사본: Nav2(keepout·스캔 토픽·AMCL), 이동 로봇 노드(MQTT 포트·도킹·파레트·구역 잠금·layout 절대 경로)
     nav2 = setup.nav2_params_copy(nav2_src, run_dir / "amr_nav2_params.yaml", namespace=NS,
@@ -273,17 +335,19 @@ def _amr_actions(context, run_dir, world, world_name, map_yaml, docks, nav2_src,
                                   zone_lock=_on(context, "agent") and _on(context, "zone_lock"),
                                   route_layout=_value(context, "route_layout"))
 
-    # world는 start_world:=false라 쓰이지 않지만, 바깥 world 인자가 흘러들지 않게 같은 값을 명시한다
+    # world·clock_rate_hz는 start_world:=false라 쓰이지 않지만, 바깥 인자가 흘러들지 않게 같은 값을 명시한다
     actions = [
         _include(AMR_SPAWN, {"namespace": NS, "start_world": "false", "world": world, "world_name": world_name,
-                             "x": x, "y": y, "yaw": yaw, "pallets": ",".join(pallets)}),
+                             "x": x, "y": y, "yaw": yaw, "pallets": ",".join(pallets),
+                             "clock_rate_hz": str(gz_clock_relay.parse_rate_arg(_value(context, "clock_rate_hz"))),
+                             "bridge_sim_time": keep_sim, "static_tf_sim_time": keep_sim}),
         # Nav2는 타이머로 늦게 켜지므로 별도 프로세스(_launch_process 설명 참고).
         # pallets는 spawn:=false라 쓰이지 않지만, 바깥 값과 같게 명시한다(B가 같은 이름 인자를 선언하므로)
         _launch_process(AMR_NAV2, {"namespace": NS, "spawn": "false", "start_world": "false", "world": world,
                                    "world_name": world_name, "map": map_yaml, "params_file": nav2, "docks": docks,
                                    "x": x, "y": y, "yaw": yaw, "pallets": ",".join(pallets)}, name="amr_nav2"),
         _include(AMR_LAUNCH, {"namespace": NS, "params_file": nodes, "connector_config": connector,
-                              "use_sim_time": "true", "scan_filter": "true"}),
+                              "use_sim_time": "true", "scan_filter": "true", "lift_service_sim_time": keep_sim}),
     ]
 
     # 전역 keepout: 마스크 서버·필터 정보 서버·수명 관리자(D 마스크, 토픽은 /amr1/… 절대 이름)
@@ -295,6 +359,52 @@ def _amr_actions(context, run_dir, world, world_name, map_yaml, docks, nav2_src,
             actions.append(Node(package=package, executable=executable, name=name, namespace=NS, output="screen",
                                 parameters=[str(servers)]))
     return actions
+
+
+def _is_amr_create(cmd):
+    """끝난 프로세스 명령이 이동 로봇 생성(ros_gz_sim create … -name amr1)인지. 팔 생성(-name ur5e_2f85)은 아니다."""
+    words = [str(word) for word in (cmd or [])]
+    if not words or Path(words[0]).name != "create":
+        return False
+
+    return any(flag == "-name" and name == NS for flag, name in zip(words, words[1:]))
+
+
+def _gazebo_gui():
+    """sim_sort_cell.launch.py의 gazebo_gui와 같은 Gazebo 화면(창을 닫으면 전체를 끔).
+
+    월드 launch는 범위를 막은 묶음이라 그 안에서 더한 GZ_SIM_RESOURCE_PATH(robotiq·ur 메시)가 여기까지 오지 않는다.
+    같은 경로를 이 묶음 안에서만 더해 팔 메시를 화면이 찾게 한다(저장소 모델 경로는 plan()이 이미 더함).
+    """
+    from ament_index_python.packages import get_package_share_directory
+
+    meshes = sorted({str(Path(get_package_share_directory(p)).parent) for p in ("robotiq_description", "ur_description")})
+    gui = ExecuteProcess(cmd=list(GUI_CMD), name="gazebo_gui", output="screen", on_exit=Shutdown())
+
+    return GroupAction([*[AppendEnvironmentVariable("GZ_SIM_RESOURCE_PATH", p) for p in meshes], gui],
+                       scoped=True, forwarding=True)
+
+
+def _gui_after_amr_create():
+    """이동 로봇 생성 프로세스가 끝나면 Gazebo 화면을 한 번 띄우는 처리기.
+
+    생성이 실패해도(종료 코드 ≠ 0) 화면은 띄운다: 운영자가 장면을 보고 판단할 수 있게 하고, 실패는 기록으로 남긴다.
+    """
+    started = []
+
+    def on_exit(event, _context):
+        """이동 로봇 생성 종료에만 반응하고, 두 번째부터는 무시한다."""
+        if started or not _is_amr_create(event.cmd):
+            return None
+        started.append(event.returncode)
+
+        if event.returncode == 0:
+            note = f"이동 로봇 {NS} 생성 끝남, Gazebo 화면 시작"
+        else:
+            note = f"이동 로봇 {NS} 생성 실패(종료 코드 {event.returncode}), 장면 확인용으로 Gazebo 화면은 띄움"
+        return [LogInfo(msg=note), _gazebo_gui()]
+
+    return RegisterEventHandler(OnProcessExit(on_exit=on_exit))
 
 
 def _after_world(world_name, actions, timeout_s=180):

@@ -168,6 +168,18 @@ class MotionPorts:
     before_straight: Callable[[str], Outcome] = lambda _kind: Outcome(True, '')
 
 
+def _entry_reason(entry, goal: str | None) -> str:
+    """들어갈 통로 node를 고른 까닭(로그용, #740). 목적지 기준이면 두 거리 합과 다른 후보의 합을 적는다."""
+    if entry.route_m is None:
+        why = '목적지 없음' if goal is None else f'어느 후보에서도 {goal}로 가는 길 없음'
+        return f'곧은 거리 {entry.straight_m:.2f} m로 가장 가까움, {why}'
+
+    others = ', '.join(f'{name} {straight:.2f}+{route:.2f}' if route is not None else f'{name} 길 없음'
+                       for name, straight, route in entry.candidates if name != entry.node_id)
+    return (f'목적지 {goal}: 곧은 거리 {entry.straight_m:.2f} m + 그래프 {entry.route_m:.2f} m = {entry.total_m:.2f} m'
+            + (f', 다른 후보 {others}' if others else ''))
+
+
 class GraphDriver:
     """그래프로 길을 펼쳐 달리는 주행 함수(`navigate(node_id, target)`)."""
 
@@ -212,20 +224,23 @@ class GraphDriver:
             return _RouteProgress(self._route_seq, node_id, nodes, steps)
 
     # ── 출발 ─────────────────────────────────────────────────────────
-    def _start_node(self, slot: str) -> tuple[str | None, str]:
-        """(출발 node, 실패 설명). slot: 도킹해 있는 자리('' = 아님).
+    def _start_node(self, slot: str, goal: str | None = None) -> tuple[str | None, str]:
+        """(출발 node, 실패 설명). slot: 도킹해 있는 자리('' = 아님). goal: 이번 주행의 도착 node(#740).
 
-        도킹한 자리 > 지난 도착 node > 모름(AMCL 가까운 통로 node로 가기).
+        도킹한 자리 > 지난 도착 node > 모름(AMCL에서 통로 node로 가기, goal 기준으로 고름).
         """
         if slot and slot in self._graph.nodes:
             return slot, ''
         at = self.at
         if at is not None:
             return at, ''
-        return self._go_to_nearest_aisle_node()
+        return self._go_to_nearest_aisle_node(goal)
 
-    def _go_to_nearest_aisle_node(self) -> tuple[str | None, str]:
-        """위치를 모름: AMCL 자세에서 가장 가까운 통로 node로 navigate_to_pose(회전 지점은 후보 아님).
+    def _go_to_nearest_aisle_node(self, goal: str | None = None) -> tuple[str | None, str]:
+        """위치를 모름: AMCL 자세에서 통로 node로 navigate_to_pose(회전 지점은 후보 아님).
+
+        goal(#740)이 있으면 「지금 자리 → node 곧은 거리 + node → goal 그래프 거리」가 가장 작은 통로 node, 없으면 곧은
+        거리로 가장 가까운 통로 node(RouteGraph.aisle_entry).
 
         직선 줄 위면 곧게 빠져나오기(_back_out_of_lane)를 해 보고, 조건이 안 맞거나 후진이 실패하면 거부.
         """
@@ -245,13 +260,14 @@ class GraphDriver:
         if end:
             return None, (f'출발 위치 모름, AMCL ({x:.2f}, {y:.2f})이 {end} 직선 줄 끝 너머(자리 node 너머 '
                           f'{LANE_BEYOND_SLOT_M:.2f} m 넘음)라 움직이지 않음(navigate·후진 안 함, 사람 확인)')
-        node = self._graph.nearest_aisle_node(x, y)
-        if node is None:
+        entry = self._graph.aisle_entry(x, y, goal)
+        if entry is None:
             return None, '그래프에 통로 node가 없음(위치 모를 때 들어갈 곳 없음)'
+        node = entry.node_id
 
         # 그 node에서의 방향은 지금 방향 그대로(그 node에서 다음 edge로 돌 수 있음)
         target = self._graph.nodes[node]
-        self._log(f'그래프 위치 모름: AMCL ({x:.2f}, {y:.2f}) → 가까운 통로 node {node}')
+        self._log(f'그래프 위치 모름: AMCL ({x:.2f}, {y:.2f}) → 통로 node {node} ({_entry_reason(entry, goal)})')
         outcome = self._ports.navigate(NavTarget(target.x, target.y, yaw, self._map_id), '')
         if not outcome.ok:
             return None, f'가까운 통로 node {node}로 navigate_to_pose 실패: {outcome.detail}'
@@ -349,7 +365,7 @@ class GraphDriver:
             return Outcome(True, f'{node_id} 도착(이미 그 자리에 도킹해 있음, 움직이지 않음)')
 
         # 3) 출발 node
-        start, why = self._start_node(slot)
+        start, why = self._start_node(slot, goal)
         if start is None:
             return Outcome(False, why)
         leaving_dock = bool(slot) and start == slot

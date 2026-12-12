@@ -198,6 +198,11 @@ def sort_receiver_command(context, executable, root=ROOT):
         cmd.append("--logistics")
     if evaluate_condition_expression(context, [LaunchConfiguration("zone_lock")]):
         cmd.append("--zone-lock-enabled")
+    # #752b: /clock을 실행 관리자 프로세스에서 한 번만 받기(SIM 시계 노드가 받아 팔 노드 시계까지 맞춤).
+    # 실행 관리자는 --logistics에서만 SIM 시계를 만들므로 그때만 붙인다
+    logistics = evaluate_condition_expression(context, [LaunchConfiguration("logistics")])
+    if logistics and evaluate_condition_expression(context, [LaunchConfiguration("single_clock", default="false")]):
+        cmd.append("--single-clock")
     if lc("bin_count_file"):
         cmd.append(f"--bin-count-file={lc('bin_count_file')}")
     return cmd
@@ -262,10 +267,20 @@ def generate_launch_description():
                                           "기본 포트를 남이 쓰면 거부 / multi: 경고만 하고 시작"),
         DeclareLaunchArgument("arm", default_value="true",
                               description="false면 UR5e·제어기·카메라 없이 월드와 /clock 다리만 띄움(sim_sort_cell에 그대로 넘김)"),
+        DeclareLaunchArgument("aux_camera_lazy", default_value="false",
+                              description="#747: true면 그리퍼 RGB·고정 관전 영상을 lazy 다리로(sim_sort_cell에 그대로 넘김)"),
+        DeclareLaunchArgument("clock_rate_hz", default_value="0",
+                              description="#752a: 0보다 크면 /clock을 gz_clock_relay가 초당 이 횟수까지 솎아 냄"
+                                          "(sim_sort_cell에 그대로 넘김). 기본 0 = 이전과 같은 다리"),
+        DeclareLaunchArgument("relay_aux_cameras", default_value="on-demand",
+                              description="#747: 영상 중계 그리퍼·고정 카메라 구독. on-demand(D 접속 중에만) / always(이전 동작)"),
         DeclareLaunchArgument("logistics", default_value="false",
                               description="true면 중앙 에이전트의 놓을 상자 표로 분류(sort_goal_receiver --logistics)"),
         DeclareLaunchArgument("zone_lock", default_value="false",
                               description="true면 목표마다 교대 구역 잠금을 잡음(--zone-lock-enabled, logistics:=true일 때만 유효)"),
+        DeclareLaunchArgument("single_clock", default_value="false",
+                              description="#752b: true면 sort_goal_receiver가 /clock을 한 번만 받음(--single-clock, "
+                                          "logistics:=true일 때만 유효)"),
         DeclareLaunchArgument("place_layout", default_value="",
                               description="logistics:=true·auto_sort:=true일 때 B 놓는 점 계산에 쓸 D 자리 표(--place-layout). "
                                           "비우면 run_pipeline 기본값 config/logistics/layout.yaml"),
@@ -293,7 +308,9 @@ def generate_launch_description():
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(str(SIM_LAUNCH)),
             launch_arguments={"gui": gui, "world": LaunchConfiguration("world"),
-                              "arm": LaunchConfiguration("arm")}.items(),
+                              "arm": LaunchConfiguration("arm"),
+                              "aux_camera_lazy": LaunchConfiguration("aux_camera_lazy"),
+                              "clock_rate_hz": LaunchConfiguration("clock_rate_hz")}.items(),
         ),
 
         GroupAction(actions=[
@@ -314,7 +331,8 @@ def generate_launch_description():
         )),
         # 서버(init_command_log:=true면 명령 로그가 없을 때만 먼저 초기화한 뒤 서버)
         command_log_launch.tcp_server_action([str(c_executables / "tcp_server")], output="screen"),
-        ExecuteProcess(cmd=[str(c_executables / "display_relay")], output="screen"),
+        ExecuteProcess(cmd=[str(c_executables / "display_relay"), "--aux-cameras", LaunchConfiguration("relay_aux_cameras")],
+                       output="screen"),
         OpaqueFunction(function=lambda context: _live_pipeline_actions(
             context, ROOT, LIVE_CONFIG, ai_log, stamp
         )),

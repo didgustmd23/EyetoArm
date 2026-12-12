@@ -88,6 +88,11 @@ class CentralAgentNode(Node):
         self._mqtt = None
         self._write_problems: list[str] = []
         self._restore = bool(self.declare_parameter('restore', True).value)
+        # #752b: MQTT 받은 편지함을 비우는 방식. timer(기본, 전과 같음) = 시뮬 시계 0.05 s 타이머로 늘 확인,
+        # event = paho가 메시지를 넣을 때만 가드 조건으로 실행기를 깨움(받을 것이 없으면 깨지 않음). 판단 시각은 둘 다 SIM 시간
+        self._inbox_wakeup = str(self.declare_parameter('inbox_wakeup', 'timer').value)
+        if self._inbox_wakeup not in ('timer', 'event'):
+            raise ConfigError(f"inbox_wakeup은 'timer' 또는 'event': {self._inbox_wakeup!r}")
         if self._now() > 0:
             self._boot()
         else:
@@ -113,6 +118,9 @@ class CentralAgentNode(Node):
         config_dir, store = self._config_dir, self._store
         a, r = self.config.agent, self.config.agent['ros']
         self._inbox: queue.Queue[tuple[str, bytes]] = queue.Queue()
+        # event 모드: paho 스레드가 넣은 뒤 이 가드 조건을 당기면 실행기 스레드에서 _drain_inbox가 돈다(trigger는 스레드 안전)
+        self._inbox_guard = (self.create_guard_condition(self._drain_inbox)
+                             if self._inbox_wakeup == 'event' else None)
 
         # ROS 입력
         self.create_subscription(BinCount, r['bin_count_topic'], self._on_bin_count,
@@ -132,7 +140,8 @@ class CentralAgentNode(Node):
         self._mqtt = self._start_mqtt(a['mqtt'])
 
         self._ticks = 0
-        self.create_timer(0.05, self._drain_inbox)
+        if self._inbox_guard is None:
+            self.create_timer(0.05, self._drain_inbox)
         self.create_timer(float(a['get_run_poll_period_s']), self._poll_get_run)
         self.create_timer(float(a['place_table_republish_s']), self._publish_table_and_locks)
         self._tick_timer = self.create_timer(float(a['tick_period_s']), self._on_tick)
@@ -153,11 +162,17 @@ class CentralAgentNode(Node):
         client.on_connect = self._mqtt_on_connect
         # 비정상 종료면 브로커가 retained 상태를 지움(EF-05: 다음 실행 시작 때 옛 실행 상태가 보이지 않게)
         client.will_set(self.core.status_topic, b'', qos=1, retain=True)
-        client.on_message = lambda _c, _u, msg: self._inbox.put((msg.topic, msg.payload))
+        client.on_message = lambda _c, _u, msg: self._on_mqtt_message(msg.topic, msg.payload)
         client.reconnect_delay_set(min_delay=1, max_delay=10)
         client.connect_async(str(m['host']), int(m['port']), keepalive=30)
         client.loop_start()
         return client
+
+    def _on_mqtt_message(self, topic: str, payload: bytes) -> None:
+        """paho 스레드: 받은 편지함에 넣고, event 모드면 실행기를 깨운다(처리는 실행기 스레드의 _drain_inbox)."""
+        self._inbox.put((topic, payload))
+        if self._inbox_guard is not None:
+            self._inbox_guard.trigger()
 
     def _mqtt_on_connect(self, client, _userdata, _flags, rc) -> None:
         if rc != 0:

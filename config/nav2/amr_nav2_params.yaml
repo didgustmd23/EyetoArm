@@ -64,7 +64,8 @@ bt_navigator:
     # BT가 계획·제어 서버의 goal 수락 응답을 기다리는 시간(ms). Nav2 기본 20이면 부하(load average 11~15) 때
     # 「Timed out while waiting for action server to acknowledge goal request for compute_path_to_pose」로
     # 주행이 바로 중단됨(B 시험 2026-12-03: 6회 중 5회). 200 = 제어 주기 50 ms의 4배
-    default_server_timeout: 200
+    # 2000(A 결정 2026-12-11): 12-11 통합 실행 부하에서 200 ms 안에 compute_path_to_pose 수락을 못 받아 NODE_UNREACHABLE, 2000 ms로 한 실행은 통과
+    default_server_timeout: 2000
     wait_for_service_timeout: 1000
     action_server_result_timeout: 900.0
     navigators:
