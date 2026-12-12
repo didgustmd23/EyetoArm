@@ -233,5 +233,14 @@ class DockStartGateTest(unittest.TestCase):
         self.assertFalse(tr.gate_pending)
 
 
+class ParseArgsTest(unittest.TestCase):
+    def test_typo_rejected_and_ros_args_pass(self):
+        """오타 인자는 거부하고, launch가 붙이는 --ros-args 뒤는 rclpy 몫으로 남긴다."""
+        a = pd.parse_args(["--ns", "amr2", "--scan", "scan_filtered", "--ros-args", "-p", "use_sim_time:=true"])
+        self.assertEqual((a.ns, a.scan, a.selftest), ("amr2", "scan_filtered", False))
+        with mock.patch("sys.stderr"), self.assertRaises(SystemExit):
+            pd.parse_args(["--selftset"])
+
+
 if __name__ == "__main__":
     unittest.main()

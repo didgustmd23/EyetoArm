@@ -172,7 +172,8 @@ def generate_launch_description():
         DeclareLaunchArgument("nav2_delay_s", default_value="5.0", description="로봇·브리지가 뜬 뒤 Nav2를 켜기까지 기다림"),
         spawn,
         ExecuteProcess(cmd=["python3", str(ROOT / "scripts" / "b_pallet_dock_detector.py"),
-                            "--ns", LaunchConfiguration("namespace"), "--scan", LaunchConfiguration("pallet_scan")],
+                            "--ns", LaunchConfiguration("namespace"), "--scan", LaunchConfiguration("pallet_scan"),
+                            "--ros-args", "-p", "use_sim_time:=true"],   # 요청 시각을 스캔과 같은 sim 시계로(12/11 T3)
                        output="screen", condition=IfCondition(LaunchConfiguration("dock_detector"))),
         # 두 인식기는 같은 토픽(detected_dock_pose)을 내지만 load_state attached로 번갈아 냄(파레트: 안 들었을 때, 레일: 들었을 때)
         ExecuteProcess(cmd=["python3", str(ROOT / "scripts" / "b_rail_dock_detector.py"),
