@@ -101,7 +101,7 @@ def test_stop_rechecks_freshness_after_confirmation(dashboard, monkeypatch):
     assert not window.logistics_mode_buttons["STOP"].isEnabled()
 
 
-def test_agent_status_drives_aggregate_counts_and_nut_arrival_stage(dashboard):
+def test_agent_status_drives_current_pallet_counts_and_nut_arrival_stage(dashboard):
     window, _, _ = dashboard
     example_dir = Path(__file__).resolve().parents[2] / "docs" / "protocol" / "examples" / "agent_status"
     status = json.loads((example_dir / "status_running.json").read_text(encoding="utf-8"))
@@ -110,9 +110,10 @@ def test_agent_status_drives_aggregate_counts_and_nut_arrival_stage(dashboard):
     window._render_agent_sort_counts(status)
     window._render_agent_nut_stage(status)
 
-    assert window.count_values["BOLT_A"].text() == "6 / 16"
-    assert window.count_values["BOLT_B"].text() == "6 / 16"
-    assert window.count_values["NUT"].text() == "16 / 16"
+    assert window.count_values["BOLT_A"].text() == "6 / 14"
+    assert window.count_values["BOLT_B"].text() == "6 / 10"
+    assert window.count_values["NUT"].text() == "16 / 18"
+    assert "전체 등록 상자 합: 16" in window.count_values["BOLT_A"].toolTip()
     assert window.count_values["QUARANTINE"].text() == "미제공"
     assert window.count_values["EXCEPTION"].text() == "미제공"
     assert window.nut_stages._current == 1  # Arrival only; passing has no source event.

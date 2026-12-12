@@ -68,6 +68,16 @@ def test_all_logistics_scenes_load_with_pallet_bin_lists():
         assert load_example(filename).mode
 
 
+def test_pallet_lines_show_location_state_robot_and_fullness():
+    status = json.loads((EXAMPLES / "status_running.json").read_text(encoding="utf-8"))
+    display = LogisticsDisplay.from_status(status)
+    transit_line = next(line for line in display.bins if "파레트 P1" in line)
+
+    assert "운반 로봇 amr_1" in transit_line
+    assert "IN_TRANSIT" in transit_line
+    assert any("가득 참" in line for line in display.bins)
+
+
 def test_full_waiting_nut_bin_requests_manual_empty_confirmation():
     status = json.loads((EXAMPLES / "status_running.json").read_text(encoding="utf-8"))
     nut_pallet = next(p for p in status["pallets"] if p["slot_id"] == "CELL_NUT")

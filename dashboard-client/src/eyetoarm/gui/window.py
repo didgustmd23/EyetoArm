@@ -534,11 +534,11 @@ class MainWindow(QMainWindow):
         count_card = Card("수량", "모의 · 미확인" if self.demo else "미구현")
         self.count_tag = count_card.findChild(QLabel, "Tag")
         self.count_values = dict(zip(("BOLT_A", "BOLT_B", "NUT", "QUARANTINE", "EXCEPTION"), self._rows(count_card, [
-            ("볼트 A 상자", NO_VALUE), ("볼트 B 상자", NO_VALUE), ("너트 상자", NO_VALUE), ("격리", NO_VALUE),
+            ("볼트 A 현재 파레트", NO_VALUE), ("볼트 B 현재 파레트", NO_VALUE), ("너트 현재 파레트", NO_VALUE), ("격리", NO_VALUE),
             ("오분류 / 미판정", NO_VALUE)])))
         self.count_values["EXCEPTION"].setToolTip("예외 도착: 오분류(WRONG_BIN) / 미판정(UNRESOLVED). 정상 상자 수량에는 포함하지 않습니다.")
-        self.count_note = label("현재 상자 / 등록 상자 합 · 격리·예외는 데이터 미제공", "Caption", wrap=True)
-        self.count_note.setToolTip("볼트 A/B·너트는 현재 상자 개수 / AgentStatus에 등록된 모든 해당 종류 상자 개수 합입니다. 격리·오분류·미판정 집계 필드는 현재 상태 메시지에 없습니다.")
+        self.count_note = label("현재 파레트 개수 / 상한 · 전체 등록 상자 합은 도구 설명", "Caption", wrap=True)
+        self.count_note.setToolTip("화면 수량은 현재 사용 중인 파레트 개수 / 상한입니다. 각 수량의 도구 설명에는 AgentStatus에 등록된 해당 종류 전체 상자의 합계를 표시합니다. 격리·오분류·미판정 집계 필드는 현재 상태 메시지에 없습니다.")
         count_card.body.addWidget(self.count_note)
         count_card.body.addStretch(1)
 
@@ -626,7 +626,7 @@ class MainWindow(QMainWindow):
         tasks_card.body.addStretch(1)
 
         bins_card = Card("적재함 현황", data_tag)
-        bins_card.body.addWidget(label("현재 개수 / 최대 개수", "Caption"))
+        bins_card.body.addWidget(label("자리 · 상태 · 운반 로봇 · 현재 개수 / 상한", "Caption", wrap=True))
         self.logistics_bin_count = label("— / —", "Caption", wrap=True)
         self.logistics_bin_count.setAccessibleName("현재 적재량과 최대 적재량")
         bins_card.body.addWidget(self.logistics_bin_count)
@@ -845,19 +845,24 @@ class MainWindow(QMainWindow):
                        for item in pallet.get("bins", []) if item.get("part_class") == part]
             current_count = (current[0]["count"] if len(current) == 1
                              and type(current[0].get("count")) is int and current[0]["count"] >= 0 else None)
-            if current_count is None or total is None:
+            current_max = (current[0].get("max_count") if len(current) == 1
+                           and type(current[0].get("max_count")) is int
+                           and current[0]["max_count"] > 0 else None)
+            if current_count is None or current_max is None:
                 self.count_values[part].setText(
                     f"{current_count if current_count is not None else '확인 불가'} / "
-                    f"{total if total is not None else '확인 불가'}")
+                    f"{current_max if current_max is not None else '확인 불가'}")
                 all_known = False
             else:
-                self.count_values[part].setText(f"{current_count} / {total}")
+                self.count_values[part].setText(
+                    f"{current_count} / {current_max if current_max is not None else '확인 불가'}")
             self.count_values[part].setToolTip(
                 f"현재 상자: {current_count if current_count is not None else '확인 불가'} · "
-                f"등록 상자 합: {total if total is not None else '확인 불가'}")
+                f"현재 파레트 상한: {current_max if current_max is not None else '확인 불가'} · "
+                f"전체 등록 상자 합: {total if total is not None else '확인 불가'}")
         self.count_values["QUARANTINE"].setText("미제공")
         self.count_values["EXCEPTION"].setText("미제공")
-        self.count_tag.setText("MQTT · 현재 / 등록 합" if all_known else "MQTT · 일부 수량 미확인")
+        self.count_tag.setText("MQTT · 현재 / 상한" if all_known else "MQTT · 일부 수량 미확인")
 
     def _render_agent_nut_stage(self, status: dict | None) -> None:
         """E의 현재 너트 상자 count로 도착 이력만 표시한다. 통과 단계는 추정하지 않는다."""
