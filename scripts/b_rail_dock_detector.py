@@ -18,7 +18,7 @@
   3. RANSAC 직선(점 두 개 → 직선, INLIER_M 안 점 셈) → 맞은 점으로 최소제곱(주성분) 다시 맞춤.
      맞은 점 MIN_INLIERS개 이상·길이 MIN_SPAN_M 이상이어야 씀
   4. 자리 = 레일에서 로봇 쪽으로 「자리↔레일 거리 d」 떨어진 평행선 위. 옆·방향은 레일로 정하고,
-     레일 방향(앞뒤) 위치는 레일로 알 수 없어 TF로 본 자리 위치를 레일 방향으로 투영해 씀(AMCL 앞뒤 오차는 남음)
+     레일 방향 위치는 레일로 알 수 없어 TF x·y로 본 자리를 레일 방향으로 투영해 씀(방향은 레일로 고친 값, AMCL 위치 오차만 남음)
      d는 layout.yaml 자리와 레일 직선에서 계산(D가 BD-05로 자리 x를 바꿔도 따라감), --seat-to-rail로 덮어쓸 수 있음
   5. 파레트를 들고 있을 때(attached true)만 냄. 들린 파레트 다리 밑은 0.05 m로 라이다 평면 0.04 위(A lift_up_m 0.05)
 
@@ -197,6 +197,10 @@ def estimate(pts, base_tf, seat, d, rail=RAIL_MAP, rng=None):
     fit = fit_rail(pts, n_pred, c_pred, rng)
     if fit is None:
         return None, None
+    # 레일 방향 위치도 TF 방향 오차만큼 밀리지 않게, 로봇 방향을 레일로 고친 뒤 자리를 다시 봄(TF x·y 오차만 남음)
+    n = fit["n"]
+    dyaw = math.atan2(n_pred[1], n_pred[0]) - math.atan2(n[1], n[0])
+    lid = lidar_pose((base_tf[0], base_tf[1], base_tf[2] + dyaw))
     nom = to_frame(lid, seat[:2])
     seat_nom = (nom[0], nom[1], wrap(seat[2] - lid[2]))
     return seat_from_rail(fit, d, seat_nom), fit

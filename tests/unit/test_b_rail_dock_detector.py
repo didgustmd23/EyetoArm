@@ -96,9 +96,9 @@ class WarehouseScanTest(unittest.TestCase):
             e = self.sweep(self.seats[name], self.segs)
             self.assertLess(e[:, 1].max(), 6.0, name)          # 벨트 쪽 mm (합성 최대 약 3 mm)
             self.assertLess(e[:, 2].max(), 1.0, name)          # 방향 ° (창고 월드 합성 최대 0.85°: CELL_2 준비 자세 옆 0.15·5°·AMCL 3°)
-            # 레일 방향은 레일로 알 수 없어 AMCL 몫이 남음. #728 +x 진입이면 AMCL 옆 126 mm·방향 3°가 이 축으로 와서
-            # 합성 최대 약 162 mm(옛 y 방향 진입은 AMCL 앞뒤 30 mm 몫으로 50 미만). D 허용값 없음 — 보고서에 적음
-            self.assertLess(e[:, 0].max(), 170.0, name)
+            # 레일 방향은 레일로 알 수 없어 AMCL 몫이 남음. #728 +x 진입이면 AMCL 옆 126 mm가 이 축으로 와서
+            # 합성 최대 126 mm = AMCL 옆 오차 그대로. 방향 3° 몫(옛 162 mm)은 레일로 고친 방향을 써서 없어짐
+            self.assertLess(e[:, 0].max(), 130.0, name)
 
     def test_neighbour_pallet_and_range_quantisation(self):
         # 옆 셀(CELL_2)에 파레트가 있어 다리(x 0.415)가 레일과 거의 한 줄 + 거리 1 cm 양자화(미확인 Gazebo 동작, 비관적 가정)
