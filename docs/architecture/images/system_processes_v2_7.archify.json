@@ -1,0 +1,798 @@
+{
+ "schema_version": 1,
+ "diagram_type": "architecture",
+ "meta": {
+  "title": "EyetoArm 프로세스와 통로 (창고 통합 실행 기본값 · 계획서 2.7 · main f0a5ea1 + #764)",
+  "locale": "ko",
+  "output": "docs/architecture/images/system_processes_v2_7.html",
+  "quality_profile": "showcase",
+  "repository": {
+   "url": "https://github.com/didgustmd23/EyetoArm.git",
+   "provider": "github",
+   "revision": "f0a5ea1a2676852adb58cc6563b133f908aa1e35"
+  },
+  "legend": {
+   "mode": "auto",
+   "entries": {
+    "backend": {
+     "label": "프로세스(WSL)"
+    },
+    "frontend": {
+     "label": "대시보드(Windows)"
+    },
+    "cloud": {
+     "label": "Gazebo 시뮬레이션"
+    },
+    "external": {
+     "label": "따로 띄우는 것"
+    }
+   }
+  },
+  "translations": {
+   "viewer.kind.backend": "프로세스(WSL)",
+   "viewer.kind.frontend": "대시보드(Windows)",
+   "viewer.kind.cloud": "Gazebo 시뮬레이션",
+   "viewer.kind.external": "따로 띄우는 것"
+  }
+ },
+ "components": [
+  {
+   "id": "gazebo",
+   "type": "cloud",
+   "label": "Gazebo 서버",
+   "sublabel": "담당자 A · D 창고 월드 사본 · 팔·벨트·카메라 3대 + ros_gz_bridge",
+   "tag": "담당자 A",
+   "explanation": "integration_stack이 D 창고 월드(sort_warehouse_racks.sdf, world 인자 기본값)의 사본을 만들고, c_stack이 sim_sort_cell을 거쳐 eyetoarm_gz_server로 띄운다. ros_gz_bridge 다리가 /clock과 카메라 영상(링크 카메라 15 Hz)을 ROS 토픽으로 내보낸다. 이동 로봇을 따로 생성하므로 월드 사본에서는 amr1 include를 뺀다.",
+   "sources": [
+    {
+     "path": "scripts/sim_sort_cell.launch.py",
+     "line": 142,
+     "end_line": 166,
+     "label": "Gazebo 서버·다리·제어기"
+    },
+    {
+     "path": "scripts/integration_stack.launch.py",
+     "line": 100,
+     "end_line": 100,
+     "label": "기본 월드(D 창고)"
+    }
+   ],
+   "pos": [
+    40,
+    40
+   ],
+   "size": [
+    950,
+    72
+   ]
+  },
+  {
+   "id": "amrmodel",
+   "type": "cloud",
+   "label": "이동 로봇 amr1 모델",
+   "sublabel": "담당자 A · 차동 구동·들기 판·라이다",
+   "tag": "담당자 A",
+   "explanation": "월드의 생성 서비스가 뜬 뒤 ros_gz_sim create로 넣는다. 차동 구동은 cmd_vel, 들기 판은 lift/cmd_pos를 받고, 라이다는 scan을 낸다. 파레트 붙이기는 실행 중에 들기 노드가 Gazebo 서비스로 붙인다.",
+   "sources": [
+    {
+     "path": "scripts/amr_spawn.launch.py",
+     "line": 58,
+     "end_line": 61,
+     "label": "로봇 생성"
+    },
+    {
+     "path": "simulation/models/amr_lowdeck/model.sdf",
+     "line": 172,
+     "end_line": 199,
+     "label": "구동·들기 판 플러그인"
+    },
+    {
+     "path": "simulation/models/amr_lowdeck/model.sdf",
+     "line": 79,
+     "end_line": 101,
+     "label": "라이다·IMU"
+    }
+   ],
+   "pos": [
+    1460,
+    40
+   ],
+   "size": [
+    210,
+    72
+   ]
+  },
+  {
+   "id": "pipeline",
+   "type": "backend",
+   "label": "인식 프로세스",
+   "sublabel": "담당자 B · run_pipeline · 검출·추적·계산",
+   "tag": "담당자 B",
+   "emphasis": true,
+   "explanation": "감독(run_pipeline_supervisor)이 인식 프로세스 전체를 띄우고 죽으면 다시 띄운다(추론 자식은 인식 프로세스가 띄움). 운영 실행에서 90° 돌린 추론(rotate90_pass)과 추적 흐름(/a/track_states)이 켜져 있다. 물류 연동이면 --place-table --place-layout이 붙어, 놓을 상자 표와 상자 관측으로 놓을 점을 정한다.",
+   "sources": [
+    {
+     "path": "scripts/c_stack.launch.py",
+     "line": 147,
+     "end_line": 170,
+     "label": "감독 경유·추적·--place-table"
+    },
+    {
+     "path": "src/eyetoarm/logistics/place_target_ros.py",
+     "line": 7,
+     "end_line": 10,
+     "label": "놓을 자리 입력 토픽"
+    }
+   ],
+   "pos": [
+    395,
+    270
+   ],
+   "size": [
+    210,
+    72
+   ]
+  },
+  {
+   "id": "observer",
+   "type": "backend",
+   "label": "B 색 상자 관측기",
+   "sublabel": "담당자 B · b_color_bin_observer",
+   "tag": "담당자 B",
+   "explanation": "물류 연동(agent:=true)일 때 integration_stack이 띄운다. 고정 카메라 영상과 놓을 상자 표를 받아 상자 관측을 JSON 문자열로 낸다.",
+   "sources": [
+    {
+     "path": "scripts/integration_stack.launch.py",
+     "line": 286,
+     "end_line": 290,
+     "label": "물류 연동이면 실행"
+    },
+    {
+     "path": "scripts/b_color_bin_observer.py",
+     "line": 291,
+     "end_line": 297,
+     "label": "구독·발행"
+    }
+   ],
+   "pos": [
+    750,
+    270
+   ],
+   "size": [
+    210,
+    72
+   ]
+  },
+  {
+   "id": "sorter",
+   "type": "backend",
+   "label": "C 분류 실행",
+   "sublabel": "담당자 A · sort_goal_receiver",
+   "tag": "담당자 A",
+   "emphasis": true,
+   "explanation": "노드 c_sort_goal_receiver. 기본값에서 --logistics --zone-lock-enabled --bin-count-file이 붙는다. 상자 수를 내고, 놓을 상자 표와 구역 잠금 상태를 받으며, 팔이 교대 구역에 들어가기 전에 E 구역 잠금 서비스를 부른다.",
+   "sources": [
+    {
+     "path": "scripts/c_stack.launch.py",
+     "line": 196,
+     "end_line": 217,
+     "label": "물류 옵션·실행"
+    },
+    {
+     "path": "robot_ws/src/robot_server_package/robot_server_package/sort_manager.py",
+     "line": 226,
+     "end_line": 256,
+     "label": "관리 서비스·표 구독"
+    },
+    {
+     "path": "robot_ws/src/robot_server_package/robot_server_package/arm_zone_lock.py",
+     "line": 32,
+     "end_line": 38,
+     "label": "구역 잠금 이름"
+    }
+   ],
+   "pos": [
+    395,
+    460
+   ],
+   "size": [
+    210,
+    72
+   ]
+  },
+  {
+   "id": "relay",
+   "type": "backend",
+   "label": "C 영상 중계기",
+   "sublabel": "담당자 A · display_relay · 47092",
+   "tag": "담당자 A",
+   "explanation": "D가 47092로 접속하면 카메라 영상을 보낸다. 인식 프로세스의 검출 사진은 47093으로 받고 center 영상은 ROS 토픽으로 받는다. 기본 --aux-cameras on-demand라 그리퍼·고정 카메라는 D가 붙어 있을 때만 구독한다.",
+   "sources": [
+    {
+     "path": "robot_ws/src/robot_server_package/robot_server_package/display_relay.py",
+     "line": 19,
+     "end_line": 21,
+     "label": "포트·카메라 토픽"
+    },
+    {
+     "path": "scripts/c_stack.launch.py",
+     "line": 333,
+     "end_line": 334,
+     "label": "TCP 서버·중계기 실행"
+    }
+   ],
+   "pos": [
+    40,
+    650
+   ],
+   "size": [
+    210,
+    72
+   ]
+  },
+  {
+   "id": "tcp",
+   "type": "backend",
+   "label": "C TCP 서버",
+   "sublabel": "담당자 A · tcp_server · 0.0.0.0:47090",
+   "tag": "담당자 A",
+   "explanation": "설정 config/gui/client.json대로 0.0.0.0:47090에 바인딩해 D 명령·상태 연결을 받고(TCP 1.1·1.2 같은 포트), C 관리 실행 서비스 5개(start_run·stop_run·e_stop·recover·get_run)로 넘긴다. 팔 진행 알림(ARM_STATUS)은 설정 tcp.arm_status_messages를 켰을 때만 보내며 기본은 꺼짐이다.",
+   "sources": [
+    {
+     "path": "robot_ws/src/robot_server_package/robot_server_package/tcp_server.py",
+     "line": 536,
+     "end_line": 541,
+     "label": "47090 수신·팔 알림"
+    },
+    {
+     "path": "robot_ws/src/robot_server_package/robot_server_package/run_control_client.py",
+     "line": 26,
+     "end_line": 32,
+     "label": "C 서비스 호출"
+    }
+   ],
+   "pos": [
+    395,
+    650
+   ],
+   "size": [
+    210,
+    72
+   ]
+  },
+  {
+   "id": "keepout",
+   "pos": [
+    1105,
+    270
+   ],
+   "size": [
+    210,
+    72
+   ],
+   "tag": "담당자 D",
+   "label": "keepout 필터 서버",
+   "sublabel": "담당자 D · D 창고 마스크·지도",
+   "type": "backend",
+   "explanation": "keepout 마스크를 줬을 때(기본은 D 창고 후보 마스크) integration_stack이 마스크 서버·필터 정보 서버·수명 관리자 3개를 amr1 이름공간에 띄운다. Nav2 전역 비용 지도가 이 마스크로 막힌 곳을 피한다. 지도 파일(D 창고 지도)은 Nav2 안 map_server가 읽는다.",
+   "sources": [
+    {
+     "path": "scripts/integration_stack.launch.py",
+     "line": 353,
+     "end_line": 360,
+     "label": "keepout 서버 3개"
+    },
+    {
+     "path": "scripts/integration_setup.py",
+     "line": 265,
+     "end_line": 276,
+     "label": "마스크·필터 토픽"
+    },
+    {
+     "path": "scripts/integration_stack.launch.py",
+     "line": 132,
+     "end_line": 134,
+     "label": "D 지도·마스크 경로"
+    }
+   ]
+  },
+  {
+   "id": "amrbridge",
+   "type": "backend",
+   "label": "이동 로봇 다리",
+   "sublabel": "담당자 A · amr_bridge",
+   "tag": "담당자 A",
+   "explanation": "amr1 이름공간의 parameter_bridge. cmd_vel·lift/cmd_pos·파레트 attach·detach를 Gazebo로, odom·tf·scan·imu·joint_states·파레트 state를 ROS로 넘긴다.",
+   "sources": [
+    {
+     "path": "scripts/amr_spawn.launch.py",
+     "line": 62,
+     "end_line": 63,
+     "label": "다리 실행"
+    },
+    {
+     "path": "scripts/amr_sdf.py",
+     "line": 21,
+     "end_line": 27,
+     "label": "다리 토픽"
+    }
+   ],
+   "pos": [
+    1460,
+    270
+   ],
+   "size": [
+    210,
+    72
+   ]
+  },
+  {
+   "id": "agent",
+   "type": "backend",
+   "label": "E 중앙 에이전트",
+   "sublabel": "담당자 E · agent_node · 운반·잠금",
+   "tag": "담당자 E",
+   "emphasis": true,
+   "explanation": "월드가 뜬 뒤 use_sim_time으로 뜬다. 설정은 central_agent/config_warehouse. C 상자 수를 받고 C 실행 상태를 0.5초마다 조회하며, 놓을 상자 표와 구역 잠금 상태를 내고 구역 잠금 서비스를 연다. MQTT로 이동 로봇에 VDA 5050 주문을 보내고 화면용 상태(agent/status)를 낸다. 상태 파일·사건 기록은 실행 폴더에 쓴다.",
+   "sources": [
+    {
+     "path": "scripts/integration_stack.launch.py",
+     "line": 303,
+     "end_line": 314,
+     "label": "실행·상태 파일"
+    },
+    {
+     "path": "robot_ws/src/central_agent/central_agent/agent_node.py",
+     "line": 125,
+     "end_line": 140,
+     "label": "ROS 입출력"
+    },
+    {
+     "path": "robot_ws/src/central_agent/config_warehouse/agent.yaml",
+     "line": 39,
+     "end_line": 54,
+     "label": "MQTT·ROS 이름"
+    }
+   ],
+   "pos": [
+    1105,
+    460
+   ],
+   "size": [
+    210,
+    72
+   ]
+  },
+  {
+   "id": "nav2",
+   "type": "backend",
+   "label": "Nav2 묶음",
+   "sublabel": "담당자 B · Nav2·도킹 인식기·스캔 필터",
+   "tag": "담당자 B",
+   "explanation": "amr_nav2를 별도 ros2 launch 프로세스로 띄우고 그 안에서 5초 뒤 nav2_bringup bringup_launch(설치한 Nav2: map_server·AMCL·계획·제어·도킹 서버·collision_monitor)를 켠다. 같은 launch가 B 파레트·레일 도킹 인식기(detected_dock_pose)와 외곽 전환기(footprint)를 띄운다. 이동 로봇 launch의 스캔 필터가 /amr1/scan에서 파레트 다리를 지운 scan_filtered를 낸다. 마지막 속도는 collision_monitor가 cmd_vel로 낸다.",
+   "sources": [
+    {
+     "path": "scripts/integration_stack.launch.py",
+     "line": 344,
+     "end_line": 350,
+     "label": "별도 프로세스·이동 로봇 노드"
+    },
+    {
+     "path": "scripts/amr_nav2.launch.py",
+     "line": 93,
+     "end_line": 122,
+     "label": "bringup·AMCL 지도"
+    },
+    {
+     "path": "scripts/amr_nav2.launch.py",
+     "line": 174,
+     "end_line": 184,
+     "label": "B 인식기·외곽 전환"
+    }
+   ],
+   "pos": [
+    1460,
+    460
+   ],
+   "size": [
+    210,
+    72
+   ]
+  },
+  {
+   "id": "connector",
+   "type": "backend",
+   "label": "VDA 연결부",
+   "sublabel": "담당자 A · vda_connector · 길 그래프",
+   "tag": "담당자 A",
+   "emphasis": true,
+   "explanation": "MQTT로 order·instantActions를 받고 state를 1초마다, connection을 연결 때 낸다. 주문 node를 길 그래프(graph)로 따라 Nav2 동작을 부르고, 도킹은 Nav2 docking_server(dock_mode nav2), 들기·충전은 Trigger 서비스로 부른다. 교대 구역 앞에서는 E 구역 잠금을 받는다. 길 그래프 주행이면 주문 길을 MQTT eyetoarm/amr/<serial>/order_route로 내보낸다(대시보드 지도 표시용).",
+   "sources": [
+    {
+     "path": "robot_ws/src/eyetoarm_amr/launch/eyetoarm_amr.launch.py",
+     "line": 50,
+     "end_line": 55,
+     "label": "연결부 실행"
+    },
+    {
+     "path": "robot_ws/src/eyetoarm_amr/eyetoarm_amr/vda_connector_node.py",
+     "line": 262,
+     "end_line": 277,
+     "label": "MQTT 연결·state 주기"
+    },
+    {
+     "path": "robot_ws/src/eyetoarm_amr/eyetoarm_amr/route_export.py",
+     "line": 4,
+     "end_line": 5,
+     "label": "주문 길 토픽"
+    }
+   ],
+   "pos": [
+    1105,
+    650
+   ],
+   "size": [
+    210,
+    72
+   ]
+  },
+  {
+   "id": "lift",
+   "type": "backend",
+   "label": "들기·배터리 노드",
+   "sublabel": "담당자 A · lift · battery",
+   "tag": "담당자 A",
+   "explanation": "들기 노드는 파레트별 pick·drop 서비스를 열고 들기 판 명령과 붙이기·떼기 토픽을 낸다. 배터리 노드는 충전 시작·정지 서비스를 연다.",
+   "sources": [
+    {
+     "path": "robot_ws/src/eyetoarm_amr/launch/eyetoarm_amr.launch.py",
+     "line": 43,
+     "end_line": 64,
+     "label": "들기·배터리·연결부·스캔 필터"
+    },
+    {
+     "path": "robot_ws/src/eyetoarm_amr/eyetoarm_amr/lift_node.py",
+     "line": 88,
+     "end_line": 93,
+     "label": "들기 판·붙이기 발행"
+    },
+    {
+     "path": "robot_ws/src/eyetoarm_amr/eyetoarm_amr/battery_node.py",
+     "line": 61,
+     "end_line": 68,
+     "label": "충전 서비스"
+    }
+   ],
+   "pos": [
+    1460,
+    650
+   ],
+   "size": [
+    210,
+    72
+   ]
+  },
+  {
+   "id": "dash",
+   "type": "frontend",
+   "label": "D 대시보드",
+   "sublabel": "담당자 C · 따로 띄움 · 조작·영상·물류 지도",
+   "tag": "담당자 C",
+   "explanation": "integration_stack은 대시보드를 띄우지 않는다. 명령·상태는 TCP 47090, 영상은 47092. --mqtt-status를 주면 MQTT로 E 상태(eyetoarm/agent/status)를 받아 창고 지도·작업·상자 수·파레트 상태·운반 로봇 정보를 보이고 E 명령을 보내며, 이동 로봇 연결부가 내는 주문 길(eyetoarm/amr/+/order_route)을 받아 지도에 그린다(기본 꺼짐).",
+   "sources": [
+    {
+     "path": "dashboard-client/src/eyetoarm/gui/window.py",
+     "line": 2219,
+     "end_line": 2221,
+     "label": "MQTT 옵션"
+    },
+    {
+     "path": "dashboard-client/src/eyetoarm/gui/window.py",
+     "line": 273,
+     "end_line": 274,
+     "label": "주문 길 수신"
+    },
+    {
+     "path": "dashboard-client/src/eyetoarm/gui/agent_mqtt.py",
+     "line": 8,
+     "end_line": 11,
+     "label": "E 토픽·주문 길 토픽"
+    }
+   ],
+   "pos": [
+    40,
+    860
+   ],
+   "size": [
+    210,
+    72
+   ]
+  },
+  {
+   "id": "broker",
+   "type": "external",
+   "label": "MQTT 브로커",
+   "sublabel": "담당자 C · localhost:1883 · 따로 띄움",
+   "tag": "담당자 C",
+   "explanation": "기본값 broker:=false라 integration_stack은 브로커를 띄우지 않고 이미 떠 있는 브로커를 쓴다. broker:=true면 127.0.0.1 전용 mosquitto를 mqtt_port로 띄운다.",
+   "sources": [
+    {
+     "path": "scripts/integration_stack.launch.py",
+     "line": 93,
+     "end_line": 93,
+     "label": "broker 기본 false"
+    },
+    {
+     "path": "scripts/integration_stack.launch.py",
+     "line": 254,
+     "end_line": 257,
+     "label": "시험용 브로커"
+    }
+   ],
+   "pos": [
+    750,
+    860
+   ],
+   "size": [
+    210,
+    72
+   ]
+  }
+ ],
+ "boundaries": [
+  {
+   "kind": "region",
+   "label": "Gazebo 시뮬레이션 (WSL2 안 · gz 통신)",
+   "wraps": [
+    "gazebo",
+    "amrmodel"
+   ],
+   "pad": 20
+  },
+  {
+   "kind": "region",
+   "label": "WSL2 Ubuntu 24.04 · ROS 2 Jazzy",
+   "wraps": [
+    "pipeline",
+    "observer",
+    "sorter",
+    "relay",
+    "tcp",
+    "keepout",
+    "amrbridge",
+    "agent",
+    "nav2",
+    "connector",
+    "lift"
+   ],
+   "pad": 40
+  },
+  {
+   "kind": "security-group",
+   "label": "분류 셀: 인식·목표·팔 실행",
+   "wraps": [
+    "pipeline",
+    "observer",
+    "sorter"
+   ],
+   "pad": 14
+  },
+  {
+   "kind": "security-group",
+   "label": "물류 운반: 중앙 에이전트·연결부·주행·도킹·지도",
+   "wraps": [
+    "keepout",
+    "amrbridge",
+    "agent",
+    "nav2",
+    "connector",
+    "lift"
+   ],
+   "pad": 14
+  },
+  {
+   "kind": "security-group",
+   "label": "관제(서버 쪽): TCP·영상 중계",
+   "wraps": [
+    "relay",
+    "tcp"
+   ],
+   "pad": 14
+  },
+  {
+   "kind": "region",
+   "label": "Windows 11 대시보드",
+   "wraps": [
+    "dash"
+   ],
+   "pad": 40
+  },
+  {
+   "kind": "security-group",
+   "label": "관제: 화면",
+   "wraps": [
+    "dash"
+   ],
+   "pad": 14
+  },
+  {
+   "kind": "region",
+   "label": "MQTT 브로커 (따로 띄움)",
+   "wraps": [
+    "broker"
+   ],
+   "pad": 20
+  }
+ ],
+ "connections": [
+  {
+   "id": "cam-to-a",
+   "from": "gazebo",
+   "to": "pipeline",
+   "label": "/link_cam/image·/clock",
+   "variant": "emphasis"
+  },
+  {
+   "id": "cam-to-obs",
+   "from": "gazebo",
+   "to": "observer",
+   "label": "/overview_cam/image"
+  },
+  {
+   "id": "obs-to-a",
+   "from": "observer",
+   "to": "pipeline",
+   "label": "/b/bin_observations"
+  },
+  {
+   "id": "goal",
+   "from": "pipeline",
+   "to": "sorter",
+   "label": "액션 /sort_part · /a/track_states",
+   "variant": "emphasis"
+  },
+  {
+   "id": "arm",
+   "from": "sorter",
+   "to": "gazebo",
+   "label": "팔·그리퍼 액션 · gz 벨트"
+  },
+  {
+   "id": "e-to-c",
+   "from": "agent",
+   "to": "sorter",
+   "label": "place_table·잠금 상태, get_run"
+  },
+  {
+   "id": "c-to-e",
+   "from": "sorter",
+   "to": "agent",
+   "label": "bin_count · zone_lock 호출"
+  },
+  {
+   "id": "raw-frames",
+   "from": "gazebo",
+   "to": "relay",
+   "label": "카메라 원본 토픽"
+  },
+  {
+   "id": "detect-frames",
+   "from": "pipeline",
+   "to": "relay",
+   "label": "TCP 47093 · center 토픽"
+  },
+  {
+   "id": "relay-to-d",
+   "from": "relay",
+   "to": "dash",
+   "label": "TCP 47092 영상"
+  },
+  {
+   "id": "d-to-tcp",
+   "from": "dash",
+   "to": "tcp",
+   "label": "TCP 47090 명령·상태"
+  },
+  {
+   "id": "tcp-to-c",
+   "from": "tcp",
+   "to": "sorter",
+   "label": "관리 실행 서비스 5개 · arm_status"
+  },
+  {
+   "id": "e-mqtt",
+   "from": "agent",
+   "to": "broker",
+   "label": "MQTT VDA order · agent/status"
+  },
+  {
+   "id": "amr-mqtt",
+   "from": "connector",
+   "to": "broker",
+   "label": "MQTT VDA state · order_route"
+  },
+  {
+   "id": "d-mqtt",
+   "from": "dash",
+   "to": "broker",
+   "label": "MQTT agent/status·command·order_route (--mqtt-status)",
+   "variant": "dashed"
+  },
+  {
+   "id": "amr-lock",
+   "from": "connector",
+   "to": "agent",
+   "label": "/central_agent/zone_lock"
+  },
+  {
+   "id": "nav-actions",
+   "from": "connector",
+   "to": "nav2",
+   "label": "navigate_to_pose·dock_robot 등",
+   "variant": "emphasis"
+  },
+  {
+   "id": "lift-calls",
+   "from": "connector",
+   "to": "lift",
+   "label": "pick·drop·충전"
+  },
+  {
+   "id": "keepout-nav",
+   "from": "keepout",
+   "to": "nav2",
+   "label": "/amr1/keepout_filter_mask"
+  },
+  {
+   "id": "cmd-vel",
+   "from": "nav2",
+   "to": "amrbridge",
+   "label": "/amr1/cmd_vel ↑ · scan·odom ↓"
+  },
+  {
+   "id": "lift-out",
+   "from": "lift",
+   "to": "amrbridge",
+   "label": "cmd_pos·attach·detach"
+  },
+  {
+   "id": "gz-amr",
+   "from": "amrbridge",
+   "to": "amrmodel",
+   "label": "gz 토픽"
+  }
+ ],
+ "cards": [
+  {
+   "dot": "emerald",
+   "title": "영역과 담당 표시",
+   "items": [
+    "바깥 상자는 실행 자리(Gazebo 시뮬레이션 / WSL2 ROS 2 / Windows 대시보드 / MQTT 브로커), 안쪽 상자는 기능 영역(분류 셀 / 물류 운반 / 관제)이다",
+    "상자 머리의 「담당자 A~E」는 4~5주차 담당(계획서 §3: 로봇 실행 A, 인식·주행 B, 통신·화면 C, 지도·좌표 D, 중앙 에이전트 E)이다",
+    "「C 분류 실행」「D 대시보드」처럼 이름 앞 글자는 1~3주차에 만든 부품 이름이라 담당자 글자와 다를 수 있다",
+    "영역을 건너는 선에는 통로 이름(TCP 포트, ROS 토픽·서비스·액션, MQTT 토픽, gz 토픽)을 적었다"
+   ]
+  },
+  {
+   "dot": "cyan",
+   "title": "띄우는 순서 (integration_stack 기본값)",
+   "items": [
+    "환경 변수(DDS 설정) → c_stack(맨 앞 stack_guard가 이전 실행 정리·감시, 그 뒤 Gazebo·MoveIt·C 분류·TCP·영상 중계·감독+인식) → B 색 상자 관측기",
+    "월드 생성 서비스 /world/sort_cell/create가 뜰 때까지 기다린 뒤 이동 로봇 생성·다리, Nav2(5초 뒤), 들기·배터리·연결부·스캔 필터, keepout 서버, E 중앙 에이전트",
+    "MQTT 브로커와 D 대시보드는 integration_stack이 띄우지 않는다"
+   ]
+  },
+  {
+   "dot": "amber",
+   "title": "통로를 볼 때",
+   "items": [
+    "/로 시작하는 이름과 lift·cmd_pos 같은 이름은 ROS 토픽·서비스·액션이다. TCP·MQTT·gz는 선 이름에 적었다",
+    "E 화면 상태 AgentStatus는 ROS 메시지가 아니라 MQTT eyetoarm/agent/status의 JSON이다",
+    "TCP 팔 진행 알림 ARM_STATUS는 설정을 켰을 때만 온다(기본 꺼짐). sort_goal_receiver → tcp_server의 arm_status 토픽 구독은 늘 있다",
+    "놓을 상자 표(/central_agent/place_table)는 C 분류 실행·인식 프로세스·B 관측기가 함께 받는다. 그림의 선은 E → C 하나로 줄였다",
+    "실행 폴더에 C 실행 상태(sort_run.sqlite3)·상자 수(bin_counts.json), E 상태 파일·사건 기록을 쓴다",
+    "대시보드의 주문 길 표시는 연결부가 내는 MQTT eyetoarm/amr/<serial>/order_route를 받는다(--mqtt-status일 때만)"
+   ]
+  }
+ ]
+}

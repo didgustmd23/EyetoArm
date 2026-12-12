@@ -1,169 +1,753 @@
 {
-  "schema_version": 1,
-  "diagram_type": "architecture",
-  "meta": {
-    "title": "EyetoArm 시스템 개요 (main 기준)",
-    "locale": "ko",
-    "output": ".archify/architecture-eyetoarm-readme-overview-20261130-234348/eyetoarm-overview.html",
-    "quality_profile": "showcase",
-    "repository": {"url": "https://github.com/didgustmd23/EyetoArm.git", "provider": "github", "link_mode": "web", "revision": "e8a8286106aa299184e93276a3d4fd0f99435b3b"}
+ "schema_version": 1,
+ "diagram_type": "architecture",
+ "meta": {
+  "title": "EyetoArm 시스템 개요 (창고 통합 실행 · main f0a5ea1 + #764)",
+  "locale": "ko",
+  "output": "docs/images/system_overview.html",
+  "quality_profile": "showcase",
+  "repository": {
+   "url": "https://github.com/didgustmd23/EyetoArm.git",
+   "provider": "github",
+   "link_mode": "web",
+   "revision": "f0a5ea1a2676852adb58cc6563b133f908aa1e35"
   },
-  "components": [
-    {
-      "id": "relay",
-      "type": "backend",
-      "label": "C 영상 중계기",
-      "sublabel": "display_relay · 47092",
-      "pos": [290, 40],
-      "size": [170, 72],
-      "sources": [
-        {"path": "robot_ws/src/robot_server_package/robot_server_package/display_relay.py", "line": 19, "label": "영상 포트 47092"},
-        {"path": "robot_ws/src/robot_server_package/robot_server_package/display_relay.py", "line": 654, "label": "A 결과 포트 47093"}
-      ]
+  "legend": {
+   "mode": "auto",
+   "entries": {
+    "backend": {
+     "label": "프로세스(WSL)"
     },
-    {
-      "id": "cams",
-      "type": "cloud",
-      "label": "카메라 3대",
-      "sublabel": "링크 · 그리퍼 깊이 · 고정",
-      "pos": [40, 220],
-      "size": [170, 72],
-      "sources": [
-        {"path": "simulation/models/ur5e_2f85/ur5e_2f85.urdf.xacro", "line": 16, "end_line": 18, "label": "링크 카메라"},
-        {"path": "simulation/models/ur5e_2f85/ur5e_2f85.urdf.xacro", "line": 22, "end_line": 24, "label": "그리퍼 깊이 카메라"},
-        {"path": "simulation/worlds/sort_cell.sdf", "line": 98, "label": "고정 카메라", "end_line": 99}
-      ]
+    "frontend": {
+     "label": "대시보드(Windows)"
     },
-    {
-      "id": "a",
-      "type": "backend",
-      "label": "A 검출·추적",
-      "sublabel": "AI 추론 · W 추적",
-      "tag": "run_pipeline",
-      "pos": [290, 220],
-      "size": [170, 72],
-      "sources": [
-        {"path": "src/eyetoarm/vision/ai_process.py", "line": 1, "end_line": 6, "label": "추론 자식 프로세스"},
-        {"path": "src/eyetoarm/vision/world_tracking.py", "line": 518, "end_line": 519, "label": "W 추적"},
-        {"path": "src/eyetoarm/vision/track_stream.py", "line": 25, "label": "/a/track_states"}
-      ]
+    "cloud": {
+     "label": "Gazebo 시뮬레이션"
     },
-    {
-      "id": "b",
-      "type": "backend",
-      "label": "B 좌표·목표",
-      "sublabel": "규격 · 집는 점",
-      "pos": [540, 220],
-      "size": [170, 72],
-      "sources": [
-        {"path": "src/eyetoarm/transforms/b_stage.py", "line": 117, "label": "BStage"},
-        {"path": "src/eyetoarm/transforms/sort_part_client.py", "line": 1, "end_line": 4, "label": "/sort_part 클라이언트"},
-        {"path": "src/eyetoarm/transforms/center_overlay_pub.py", "line": 32, "end_line": 34, "label": "중심점 영상·결과"}
-      ]
-    },
-    {
-      "id": "tcp",
-      "type": "backend",
-      "label": "C TCP 서버",
-      "sublabel": "TCP 1.1·1.2 · 47090",
-      "pos": [790, 220],
-      "size": [170, 72],
-      "sources": [
-        {"path": "robot_ws/src/robot_server_package/robot_server_package/tcp_server.py", "line": 19, "label": "포트 47090"},
-        {"path": "robot_ws/src/robot_server_package/robot_server_package/tcp_server.py", "line": 523, "label": "1.2 요청 처리"}
-      ]
-    },
-    {
-      "id": "dash",
-      "type": "frontend",
-      "label": "D 대시보드",
-      "sublabel": "조작 · 상태 · 영상",
-      "pos": [1080, 220],
-      "size": [170, 72],
-      "sources": [{"path": "dashboard-client/src/eyetoarm/gui/window.py", "line": 7, "end_line": 10, "label": "영상 47092 수신"}]
-    },
-    {
-      "id": "arm",
-      "type": "cloud",
-      "label": "UR5e + 2F-85",
-      "sublabel": "ros2_control",
-      "pos": [40, 400],
-      "size": [170, 72],
-      "sources": [{"path": "simulation/models/ur5e_2f85/ur5e_2f85.urdf.xacro", "line": 2, "end_line": 9, "label": "팔·그리퍼 모델"}]
-    },
-    {
-      "id": "exec",
-      "type": "backend",
-      "label": "C 분류 실행",
-      "sublabel": "목표 수신 · 실행기",
-      "tag": "sim·track",
-      "pos": [290, 400],
-      "size": [170, 72],
-      "sources": [
-        {"path": "robot_ws/src/robot_server_package/robot_server_package/sort_manager.py", "line": 83, "end_line": 87, "label": "sort_goal_receiver"},
-        {"path": "robot_ws/src/robot_server_package/robot_server_package/gazebo_sort_executor.py", "line": 95, "label": "gazebo_sort_executor"},
-        {"path": "robot_ws/src/robot_server_package/robot_server_package/gazebo_sort_executor.py", "line": 230, "label": "E-STOP 뒤 복구·HOME"}
-      ]
-    },
-    {
-      "id": "logi",
-      "type": "external",
-      "label": "물류 연동",
-      "sublabel": "중앙 에이전트 · 저상형 이동 로봇",
-      "tag": "예정 · 4~5주",
-      "pos": [790, 400],
-      "size": [170, 72],
-      "sources": [
-        {"path": "docs/architecture/시스템_아키텍처_및_프로젝트_계획.md", "line": 660, "label": "계획서 §2.8 물류 연동"},
-        {"path": "simulation/models/amr_lowdeck/model.sdf", "line": 22, "label": "저상형 이동 로봇 모델"}
-      ]
-    },
-    {
-      "id": "world",
-      "type": "cloud",
-      "label": "Gazebo 월드",
-      "sublabel": "DART · 물리 벨트 · 볼트",
-      "pos": [40, 580],
-      "size": [170, 72],
-      "sources": [
-        {"path": "scripts/sim_sort_cell.launch.py", "line": 55, "end_line": 56, "label": "DART 기본"},
-        {"path": "simulation/models/conveyor_belt/model.sdf", "line": 48, "end_line": 52, "label": "TrackController"},
-        {"path": "simulation/models/bolt_m3x20/model.sdf", "line": 3, "label": "ISO 4017 볼트"}
-      ]
+    "external": {
+     "label": "따로 띄우는 것"
     }
-  ],
-  "boundaries": [
-    {"kind": "region", "label": "WSL2 Ubuntu 24.04", "wraps": ["relay", "cams", "a", "b", "tcp", "arm", "exec", "logi", "world"]},
-    {"kind": "security-group", "label": "Gazebo Harmonic", "wraps": ["cams", "arm", "world"]},
-    {"kind": "region", "label": "Windows 11", "wraps": ["dash"]}
-  ],
-  "connections": [
-    {"id": "cams-a", "from": "cams", "to": "a", "label": "링크 영상", "variant": "emphasis"},
-    {"id": "a-b", "from": "a", "to": "b", "label": "후보 목록", "variant": "emphasis"},
-    {"id": "b-exec", "from": "b", "to": "exec", "label": "/sort_part", "variant": "emphasis", "fromSide": "bottom", "toSide": "right", "via": [[625, 436]]},
-    {"id": "a-exec", "from": "a", "to": "exec", "label": "/a/track_states"},
-    {"id": "exec-arm", "from": "exec", "to": "arm", "label": "팔·그리퍼", "variant": "emphasis"},
-    {"id": "world-exec", "from": "world", "to": "exec", "label": "sim 위치", "variant": "dashed", "fromSide": "right", "toSide": "bottom", "via": [[375, 616]]},
-    {"id": "cams-relay", "from": "cams", "to": "relay", "label": "카메라 영상", "fromSide": "top", "toSide": "left", "via": [[125, 76]]},
-    {"id": "a-relay", "from": "a", "to": "relay", "label": "검출 주석 영상", "variant": "dashed"},
-    {"id": "b-relay", "from": "b", "to": "relay", "label": "중심점 영상·결과", "variant": "dashed", "fromSide": "top", "toSide": "right", "via": [[625, 76]]},
-    {"id": "relay-dash", "from": "relay", "to": "dash", "label": "영상 47092", "fromSide": "top", "toSide": "top", "via": [[375, 16], [1165, 16]]},
-    {"id": "dash-tcp", "from": "dash", "to": "tcp", "label": "TCP 1.1·1.2 47090"}
-  ],
-  "cards": [
+   }
+  },
+  "translations": {
+   "viewer.kind.backend": "프로세스(WSL)",
+   "viewer.kind.frontend": "대시보드(Windows)",
+   "viewer.kind.cloud": "Gazebo 시뮬레이션",
+   "viewer.kind.external": "따로 띄우는 것"
+  }
+ },
+ "components": [
+  {
+   "id": "cams",
+   "type": "cloud",
+   "label": "카메라 3대",
+   "sublabel": "담당자 A · 카메라 3대",
+   "pos": [
+    40,
+    40
+   ],
+   "size": [
+    170,
+    72
+   ],
+   "sources": [
     {
-      "dot": "cyan",
-      "title": "주요 통로",
-      "items": [
-        "A → B 후보 목록(b_input/2), B → C /sort_part(SortPart.action)",
-        "A → C /a/track_states: track 모드에서 대상 위치, 기본 꺼짐",
-        "C 영상 중계 47092 → D, D → C TCP 47090(1.1 수동 이동, 1.2 분류 시작·정지·복구)"
-      ]
+     "path": "simulation/models/ur5e_2f85/ur5e_2f85.urdf.xacro",
+     "line": 16,
+     "end_line": 18,
+     "label": "링크 카메라"
     },
     {
-      "dot": "amber",
-      "title": "구현 상태",
-      "items": ["main 현재 구현 기준(시뮬레이션)", "4~5주 물류 연동(중앙 에이전트·이동 로봇)은 예정, 이동 로봇 모델만 있음", "사람 자세 제어는 설계 기록(일정에서 빠짐)", "상세 구성은 계획서 §2.1.1·§2.8"]
+     "path": "simulation/models/ur5e_2f85/ur5e_2f85.urdf.xacro",
+     "line": 22,
+     "end_line": 24,
+     "label": "그리퍼 깊이 카메라"
+    },
+    {
+     "path": "simulation/rack_preview/worlds/sort_warehouse_racks.sdf",
+     "line": 681,
+     "end_line": 683,
+     "label": "고정 카메라(창고 월드)"
     }
-  ]
+   ],
+   "tag": "담당자 A",
+   "explanation": "링크 카메라(15 Hz)·그리퍼 카메라(/gripper_cam/image)·고정 카메라(/overview_cam/image). 영상 중계는 그리퍼·고정 카메라를 D가 접속했을 때만 구독한다."
+  },
+  {
+   "id": "arm",
+   "type": "cloud",
+   "label": "UR5e + 2F-85",
+   "sublabel": "담당자 A · ros2_control",
+   "pos": [
+    290,
+    40
+   ],
+   "size": [
+    170,
+    72
+   ],
+   "sources": [
+    {
+     "path": "simulation/models/ur5e_2f85/ur5e_2f85.urdf.xacro",
+     "line": 2,
+     "end_line": 9,
+     "label": "팔·그리퍼 모델"
+    }
+   ],
+   "tag": "담당자 A"
+  },
+  {
+   "id": "world",
+   "type": "cloud",
+   "label": "Gazebo 창고 월드",
+   "sublabel": "담당자 A · D 창고 월드 사본 · DART",
+   "pos": [
+    540,
+    40
+   ],
+   "size": [
+    170,
+    72
+   ],
+   "sources": [
+    {
+     "path": "scripts/sim_sort_cell.launch.py",
+     "line": 127,
+     "label": "DART 기본"
+    },
+    {
+     "path": "scripts/integration_stack.launch.py",
+     "line": 100,
+     "end_line": 100,
+     "label": "기본 월드(D 창고)"
+    },
+    {
+     "path": "simulation/models/bolt_m3x20/model.sdf",
+     "line": 3,
+     "label": "ISO 4017 볼트"
+    }
+   ],
+   "tag": "담당자 A",
+   "explanation": "통합 실행 기본 월드는 D 창고 월드(sort_warehouse_racks.sdf)이고, 그 사본에 팔·벨트·볼트가 놓인다. 물리 엔진은 DART."
+  },
+  {
+   "id": "amrmodel",
+   "type": "cloud",
+   "label": "저상형 이동 로봇",
+   "sublabel": "담당자 A · 파레트 들기",
+   "pos": [
+    1160,
+    40
+   ],
+   "size": [
+    170,
+    72
+   ],
+   "sources": [
+    {
+     "path": "scripts/amr_spawn.launch.py",
+     "line": 58,
+     "end_line": 61,
+     "label": "로봇 생성"
+    },
+    {
+     "path": "simulation/models/amr_lowdeck/model.sdf",
+     "line": 172,
+     "end_line": 199,
+     "label": "구동·들기 판 플러그인"
+    }
+   ],
+   "tag": "담당자 A"
+  },
+  {
+   "id": "a",
+   "type": "backend",
+   "label": "A 검출·추적",
+   "sublabel": "담당자 B · AI 추론 · 추적",
+   "tag": "담당자 B",
+   "pos": [
+    40,
+    220
+   ],
+   "size": [
+    170,
+    72
+   ],
+   "sources": [
+    {
+     "path": "src/eyetoarm/vision/ai_process.py",
+     "line": 1,
+     "end_line": 6,
+     "label": "추론 자식 프로세스"
+    },
+    {
+     "path": "src/eyetoarm/vision/world_tracking.py",
+     "line": 518,
+     "end_line": 519,
+     "label": "W 추적"
+    },
+    {
+     "path": "src/eyetoarm/vision/track_stream.py",
+     "line": 25,
+     "label": "/a/track_states"
+    }
+   ]
+  },
+  {
+   "id": "b",
+   "type": "backend",
+   "label": "B 좌표·목표",
+   "sublabel": "담당자 B · 규격 · 집는 점",
+   "pos": [
+    290,
+    220
+   ],
+   "size": [
+    170,
+    72
+   ],
+   "sources": [
+    {
+     "path": "src/eyetoarm/transforms/b_stage.py",
+     "line": 130,
+     "label": "BStage"
+    },
+    {
+     "path": "src/eyetoarm/transforms/sort_part_client.py",
+     "line": 1,
+     "end_line": 4,
+     "label": "/sort_part 클라이언트"
+    },
+    {
+     "path": "src/eyetoarm/transforms/center_overlay_pub.py",
+     "line": 32,
+     "end_line": 34,
+     "label": "중심점 영상·결과"
+    }
+   ],
+   "tag": "담당자 B"
+  },
+  {
+   "id": "exec",
+   "type": "backend",
+   "label": "C 분류 실행",
+   "sublabel": "담당자 A · 목표 수신 · 실행기",
+   "tag": "담당자 A",
+   "pos": [
+    290,
+    400
+   ],
+   "size": [
+    170,
+    72
+   ],
+   "sources": [
+    {
+     "path": "robot_ws/src/robot_server_package/robot_server_package/sort_manager.py",
+     "line": 158,
+     "label": "c_sort_goal_receiver"
+    },
+    {
+     "path": "robot_ws/src/robot_server_package/robot_server_package/gazebo_sort_executor.py",
+     "line": 137,
+     "label": "gazebo_sort_executor"
+    },
+    {
+     "path": "robot_ws/src/robot_server_package/robot_server_package/gazebo_sort_executor.py",
+     "line": 345,
+     "label": "E-STOP 뒤 복구·HOME"
+    }
+   ]
+  },
+  {
+   "id": "relay",
+   "type": "backend",
+   "label": "C 영상 중계기",
+   "sublabel": "담당자 A · 47092",
+   "pos": [
+    40,
+    580
+   ],
+   "size": [
+    170,
+    72
+   ],
+   "sources": [
+    {
+     "path": "robot_ws/src/robot_server_package/robot_server_package/display_relay.py",
+     "line": 19,
+     "label": "영상 포트 47092"
+    },
+    {
+     "path": "robot_ws/src/robot_server_package/robot_server_package/display_relay.py",
+     "line": 727,
+     "label": "A 결과 포트 47093"
+    }
+   ],
+   "tag": "담당자 A"
+  },
+  {
+   "id": "tcp",
+   "type": "backend",
+   "label": "C TCP 서버",
+   "sublabel": "담당자 A · TCP 1.1·1.2 · 47090",
+   "pos": [
+    290,
+    580
+   ],
+   "size": [
+    170,
+    72
+   ],
+   "sources": [
+    {
+     "path": "robot_ws/src/robot_server_package/robot_server_package/tcp_server.py",
+     "line": 20,
+     "label": "포트 47090"
+    },
+    {
+     "path": "robot_ws/src/robot_server_package/robot_server_package/tcp_server.py",
+     "line": 1,
+     "label": "1.1 이동·1.2 분류 실행"
+    }
+   ],
+   "tag": "담당자 A"
+  },
+  {
+   "id": "agent",
+   "type": "backend",
+   "label": "E 중앙 에이전트",
+   "sublabel": "담당자 E · 운반 주문 · 상자 수",
+   "tag": "담당자 E",
+   "pos": [
+    660,
+    400
+   ],
+   "size": [
+    170,
+    72
+   ],
+   "sources": [
+    {
+     "path": "scripts/integration_stack.launch.py",
+     "line": 303,
+     "end_line": 314,
+     "label": "실행·상태 파일"
+    },
+    {
+     "path": "robot_ws/src/central_agent/central_agent/agent_node.py",
+     "line": 125,
+     "end_line": 140,
+     "label": "ROS 입출력"
+    },
+    {
+     "path": "robot_ws/src/central_agent/config_warehouse/agent.yaml",
+     "line": 39,
+     "end_line": 54,
+     "label": "MQTT·ROS 이름"
+    }
+   ]
+  },
+  {
+   "id": "amr",
+   "type": "backend",
+   "label": "이동 로봇 연결부",
+   "sublabel": "담당자 A · VDA 연결부 · 들기",
+   "tag": "담당자 A",
+   "pos": [
+    910,
+    400
+   ],
+   "size": [
+    170,
+    72
+   ],
+   "sources": [
+    {
+     "path": "robot_ws/src/eyetoarm_amr/launch/eyetoarm_amr.launch.py",
+     "line": 50,
+     "end_line": 55,
+     "label": "연결부 실행"
+    },
+    {
+     "path": "robot_ws/src/eyetoarm_amr/eyetoarm_amr/vda_connector_node.py",
+     "line": 262,
+     "end_line": 277,
+     "label": "MQTT 연결·state 주기"
+    },
+    {
+     "path": "robot_ws/src/eyetoarm_amr/eyetoarm_amr/route_export.py",
+     "line": 4,
+     "end_line": 5,
+     "label": "주문 길 토픽"
+    }
+   ]
+  },
+  {
+   "id": "nav",
+   "size": [
+    170,
+    72
+   ],
+   "pos": [
+    1160,
+    400
+   ],
+   "tag": "담당자 B",
+   "sublabel": "담당자 B · 주행 · 도킹 인식",
+   "label": "Nav2 묶음",
+   "type": "backend",
+   "sources": [
+    {
+     "path": "scripts/integration_stack.launch.py",
+     "line": 344,
+     "end_line": 348,
+     "label": "별도 프로세스"
+    },
+    {
+     "path": "scripts/amr_nav2.launch.py",
+     "line": 93,
+     "end_line": 122,
+     "label": "bringup·AMCL 지도"
+    },
+    {
+     "path": "scripts/amr_nav2.launch.py",
+     "line": 174,
+     "end_line": 184,
+     "label": "B 도킹 인식기"
+    }
+   ]
+  },
+  {
+   "id": "keepout",
+   "size": [
+    170,
+    72
+   ],
+   "pos": [
+    1160,
+    580
+   ],
+   "tag": "담당자 D",
+   "sublabel": "담당자 D · 창고 지도 · 마스크",
+   "label": "keepout 필터",
+   "type": "backend",
+   "sources": [
+    {
+     "path": "scripts/integration_stack.launch.py",
+     "line": 353,
+     "end_line": 360,
+     "label": "keepout 서버"
+    },
+    {
+     "path": "scripts/integration_stack.launch.py",
+     "line": 132,
+     "end_line": 134,
+     "label": "D 지도·마스크 경로"
+    }
+   ]
+  },
+  {
+   "id": "dash",
+   "type": "frontend",
+   "label": "D 대시보드",
+   "sublabel": "담당자 C · 조작·영상·지도",
+   "pos": [
+    165,
+    740
+   ],
+   "size": [
+    170,
+    72
+   ],
+   "sources": [
+    {
+     "path": "dashboard-client/src/eyetoarm/gui/window.py",
+     "line": 6,
+     "end_line": 7,
+     "label": "47090·47092"
+    },
+    {
+     "path": "dashboard-client/src/eyetoarm/gui/agent_mqtt.py",
+     "line": 8,
+     "end_line": 11,
+     "label": "E 상태·주문 길 MQTT(켤 때만)"
+    }
+   ],
+   "tag": "담당자 C"
+  },
+  {
+   "id": "broker",
+   "type": "external",
+   "label": "MQTT 브로커",
+   "sublabel": "담당자 C · localhost:1883",
+   "tag": "담당자 C",
+   "pos": [
+    910,
+    740
+   ],
+   "size": [
+    170,
+    72
+   ],
+   "sources": [
+    {
+     "path": "scripts/integration_stack.launch.py",
+     "line": 93,
+     "end_line": 93,
+     "label": "broker 기본 false"
+    },
+    {
+     "path": "scripts/integration_stack.launch.py",
+     "line": 254,
+     "end_line": 257,
+     "label": "시험용 브로커"
+    }
+   ]
+  }
+ ],
+ "boundaries": [
+  {
+   "kind": "region",
+   "label": "Gazebo 시뮬레이션",
+   "wraps": [
+    "cams",
+    "arm",
+    "world",
+    "amrmodel"
+   ],
+   "pad": 20
+  },
+  {
+   "kind": "region",
+   "label": "WSL2 Ubuntu 24.04 · ROS 2",
+   "wraps": [
+    "a",
+    "b",
+    "exec",
+    "relay",
+    "tcp",
+    "agent",
+    "amr",
+    "nav",
+    "keepout"
+   ],
+   "pad": 40
+  },
+  {
+   "kind": "security-group",
+   "label": "분류 셀: 인식·목표·팔 실행",
+   "wraps": [
+    "a",
+    "b",
+    "exec"
+   ],
+   "pad": 14
+  },
+  {
+   "kind": "security-group",
+   "label": "관제: TCP·영상 중계",
+   "wraps": [
+    "relay",
+    "tcp"
+   ],
+   "pad": 14
+  },
+  {
+   "kind": "security-group",
+   "label": "물류 운반: 에이전트·연결부·주행·지도",
+   "wraps": [
+    "agent",
+    "amr",
+    "nav",
+    "keepout"
+   ],
+   "pad": 14
+  },
+  {
+   "kind": "region",
+   "label": "Windows 대시보드",
+   "wraps": [
+    "dash"
+   ],
+   "pad": 24
+  },
+  {
+   "kind": "security-group",
+   "label": "관제: 화면",
+   "wraps": [
+    "dash"
+   ],
+   "pad": 14
+  },
+  {
+   "kind": "region",
+   "label": "MQTT 브로커 (따로 띄움)",
+   "wraps": [
+    "broker"
+   ],
+   "pad": 20
+  }
+ ],
+ "connections": [
+  {
+   "id": "cams-a",
+   "from": "cams",
+   "to": "a",
+   "label": "링크 영상",
+   "variant": "emphasis"
+  },
+  {
+   "id": "a-b",
+   "from": "a",
+   "to": "b",
+   "label": "후보 목록",
+   "variant": "emphasis"
+  },
+  {
+   "id": "b-exec",
+   "from": "b",
+   "to": "exec",
+   "label": "/sort_part",
+   "variant": "emphasis"
+  },
+  {
+   "id": "a-exec",
+   "from": "a",
+   "to": "exec",
+   "label": "/a/track_states"
+  },
+  {
+   "id": "exec-arm",
+   "from": "exec",
+   "to": "arm",
+   "label": "팔·그리퍼",
+   "variant": "emphasis"
+  },
+  {
+   "id": "world-exec",
+   "from": "world",
+   "to": "exec",
+   "label": "sim 위치",
+   "variant": "dashed"
+  },
+  {
+   "id": "cams-relay",
+   "from": "cams",
+   "to": "relay",
+   "label": "카메라 영상 토픽"
+  },
+  {
+   "id": "a-relay",
+   "from": "a",
+   "to": "relay",
+   "label": "검출 주석 영상",
+   "variant": "dashed"
+  },
+  {
+   "id": "b-relay",
+   "from": "b",
+   "to": "relay",
+   "label": "중심점 영상·결과",
+   "variant": "dashed"
+  },
+  {
+   "id": "relay-dash",
+   "from": "relay",
+   "to": "dash",
+   "label": "TCP 47092 영상"
+  },
+  {
+   "id": "dash-tcp",
+   "from": "dash",
+   "to": "tcp",
+   "label": "TCP 47090 명령·상태"
+  },
+  {
+   "id": "agent-exec",
+   "from": "agent",
+   "to": "exec",
+   "label": "ROS 놓을 상자 표·상자 수·잠금"
+  },
+  {
+   "id": "agent-broker",
+   "from": "agent",
+   "to": "broker",
+   "label": "MQTT 운반 주문·상태",
+   "variant": "emphasis"
+  },
+  {
+   "id": "amr-broker",
+   "from": "amr",
+   "to": "broker",
+   "label": "VDA 5050 MQTT · 주문 길",
+   "variant": "emphasis"
+  },
+  {
+   "id": "amr-lock",
+   "from": "amr",
+   "to": "agent",
+   "label": "구역 잠금"
+  },
+  {
+   "id": "amr-nav",
+   "from": "amr",
+   "to": "nav",
+   "label": "주행·도킹 액션"
+  },
+  {
+   "id": "keepout-nav",
+   "from": "keepout",
+   "to": "nav",
+   "label": "keepout 마스크"
+  },
+  {
+   "id": "nav-model",
+   "from": "nav",
+   "to": "amrmodel",
+   "label": "gz 다리: 속도·라이다"
+  },
+  {
+   "id": "amr-model",
+   "from": "amr",
+   "to": "amrmodel",
+   "label": "gz 다리: 들기 판"
+  },
+  {
+   "id": "dash-broker",
+   "from": "dash",
+   "to": "broker",
+   "label": "MQTT E 관제·주문 길(켤 때만)",
+   "variant": "dashed"
+  }
+ ],
+ "cards": [
+  {
+   "dot": "emerald",
+   "title": "영역과 담당",
+   "items": [
+    "바깥 상자는 실행 자리, 안쪽 상자는 기능 영역(분류 셀 / 물류 운반 / 관제)",
+    "「담당자 A~E」는 4~5주차 담당(계획서 §3), 이름 앞 글자(C 분류 실행 등)는 1~3주차 부품 이름"
+   ]
+  },
+  {
+   "dot": "cyan",
+   "title": "주요 통로",
+   "items": [
+    "A → B 후보 목록, B → C /sort_part(SortPart.action), A → C /a/track_states(운영 실행에서 켬)",
+    "C 영상 중계 47092 → D, D → C TCP 0.0.0.0:47090(1.1 수동 이동, 1.2 분류 시작·정지·복구, 1.4 팔 알림은 기본 꺼짐)",
+    "E → C 놓을 상자 표, C → E 상자 수·구역 잠금(ROS), E ↔ 이동 로봇 운반 주문·상태(MQTT, VDA 5050 3.0), 연결부 → 대시보드 주문 길(MQTT)"
+   ]
+  },
+  {
+   "dot": "amber",
+   "title": "구현 상태",
+   "items": [
+    "main f0a5ea1 + #764 구현 기준(시뮬레이션), 창고 통합 실행(integration_stack) 기본값",
+    "MQTT 브로커와 D 대시보드는 통합 실행이 띄우지 않음, D의 E 관제 보기는 --mqtt-status로 켤 때만",
+    "사람 자세 제어는 설계 기록(일정에서 빠짐)",
+    "프로세스·통로 상세는 계획서 §2.1(v2.7)·§2.1.1·§2.8"
+   ]
+  }
+ ]
 }

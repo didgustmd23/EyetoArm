@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg viewBox="0 0 1320 740" role="img" lang="ko" aria-labelledby="archify-diagram-title archify-diagram-description" data-animation="trace" data-preset="classic" data-quality-profile="showcase" data-node-ui="" data-reader-fit="intrinsic-height" data-reader-min-text="7.5" data-reader-primary-text="14" style="--flow-cycle: 5.369s; width: 1320px; height: 740px; min-width: 0px;" width="1320" height="740" xmlns="http://www.w3.org/2000/svg" data-theme="light"><style>
+<svg viewBox="0 0 1410 900" role="img" lang="ko" aria-labelledby="archify-diagram-title archify-diagram-description" data-animation="trace" data-preset="classic" data-quality-profile="showcase" data-node-ui="" data-reader-fit="intrinsic-height" data-reader-min-text="7.5" data-reader-primary-text="14" style="--flow-cycle: 5.920s; width: 1410px; height: 900px; min-width: 0px;" width="1410" height="900" xmlns="http://www.w3.org/2000/svg" data-theme="light"><style>
 /*
 JetBrains Mono variable WOFF2 subsets from Google Fonts service revision v24.
 These fixed bytes are shared by the viewer and its SVG/raster exports.
@@ -432,182 +432,317 @@ svg[data-preset="editorial"] { --flow-halo-peak: 0.07; --flow-glow-peak: 0.28; -
 }
 @keyframes archify-relay-ripple { 
   0% { r: 2px; opacity: var(--flow-peak, 0.6); }
-  13.97%, 100% { r: 20px; opacity: 0; }
+  12.669%, 100% { r: 20px; opacity: 0; }
 }
 @keyframes archify-relay-comet-0 { 
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  1.565% { opacity: var(--flow-peak, 0.9); }
-  7.823% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  10.804%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.419% { opacity: var(--flow-peak, 0.9); }
+  7.095% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  9.797%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-0 { 
   0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  7.823% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
-  24.588%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  7.095% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  22.297%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-1 { 
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  1.565% { opacity: var(--flow-peak, 0.9); }
-  7.823% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  10.804%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.419% { opacity: var(--flow-peak, 0.9); }
+  7.095% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  9.797%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-1 { 
   0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  7.823% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
-  24.588%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  7.095% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  22.297%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-2 { 
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  2.235% { opacity: var(--flow-peak, 0.9); }
-  20.356% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  23.336%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.419% { opacity: var(--flow-peak, 0.9); }
+  7.095% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  9.797%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-2 { 
   0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  20.356% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
-  37.12%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  7.095% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  22.297%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-3 { 
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  1.565% { opacity: var(--flow-peak, 0.9); }
-  7.823% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  10.804%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  2.027% { opacity: var(--flow-peak, 0.9); }
+  13.09% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  15.793%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-3 { 
   0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  7.823% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
-  24.588%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  13.09% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  28.293%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-4 { 
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  1.565% { opacity: var(--flow-peak, 0.9); }
-  7.823% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  10.804%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  2.027% { opacity: var(--flow-peak, 0.9); }
+  25.272% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  27.975%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-4 { 
   0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  7.823% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
-  24.588%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  25.272% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  40.475%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-5 { 
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  2.235% { opacity: var(--flow-peak, 0.9); }
-  20.356% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  23.336%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  2.027% { opacity: var(--flow-peak, 0.9); }
+  23.949% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  26.652%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-5 { 
-  0%, 6.107% { opacity: 0; }
-  20.356% { opacity: var(--flow-peak, 0.3); }
-  37.12%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  0%, 7.185% { opacity: 0; }
+  23.949% { opacity: var(--flow-peak, 0.3); }
+  39.152%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-6 { 
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  2.235% { opacity: var(--flow-peak, 0.9); }
-  20.356% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  23.336%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  2.027% { opacity: var(--flow-peak, 0.9); }
+  25.338% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  28.041%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-6 { 
   0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  20.356% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
-  37.12%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  25.338% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  40.541%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-7 { 
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  1.565% { opacity: var(--flow-peak, 0.9); }
-  7.823% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  10.804%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  2.027% { opacity: var(--flow-peak, 0.9); }
+  17.375% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  20.077%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-7 { 
-  0%, 2.347% { opacity: 0; }
-  7.823% { opacity: var(--flow-peak, 0.3); }
-  24.588%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  0%, 5.212% { opacity: 0; }
+  17.375% { opacity: var(--flow-peak, 0.3); }
+  32.577%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-8 { 
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  2.235% { opacity: var(--flow-peak, 0.9); }
-  20.356% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  23.336%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  2.027% { opacity: var(--flow-peak, 0.9); }
+  25.338% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  28.041%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-8 { 
-  0%, 6.107% { opacity: 0; }
-  20.356% { opacity: var(--flow-peak, 0.3); }
-  37.12%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  0%, 7.601% { opacity: 0; }
+  25.338% { opacity: var(--flow-peak, 0.3); }
+  40.541%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-9 { 
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  2.235% { opacity: var(--flow-peak, 0.9); }
-  27.94% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  30.921%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.419% { opacity: var(--flow-peak, 0.9); }
+  7.095% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  9.797%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-9 { 
   0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  27.94% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
-  44.705%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  7.095% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  22.297%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-10 { 
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  1.597% { opacity: var(--flow-peak, 0.9); }
-  7.983% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  10.963%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.419% { opacity: var(--flow-peak, 0.9); }
+  7.095% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  9.797%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-10 { 
   0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  7.983% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
-  24.747%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  7.095% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  22.297%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+}
+@keyframes archify-relay-comet-11 { 
+  0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
+  2.027% { opacity: var(--flow-peak, 0.9); }
+  12.066% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  14.768%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+}
+@keyframes archify-relay-wake-11 { 
+  0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
+  12.066% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  27.268%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+}
+@keyframes archify-relay-comet-12 { 
+  0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
+  2.027% { opacity: var(--flow-peak, 0.9); }
+  22.743% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  25.446%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+}
+@keyframes archify-relay-wake-12 { 
+  0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
+  22.743% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  37.946%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+}
+@keyframes archify-relay-comet-13 { 
+  0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
+  2.027% { opacity: var(--flow-peak, 0.9); }
+  16.168% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  18.871%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+}
+@keyframes archify-relay-wake-13 { 
+  0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
+  16.168% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  31.371%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+}
+@keyframes archify-relay-comet-14 { 
+  0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
+  1.419% { opacity: var(--flow-peak, 0.9); }
+  7.095% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  9.797%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+}
+@keyframes archify-relay-wake-14 { 
+  0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
+  7.095% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  22.297%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+}
+@keyframes archify-relay-comet-15 { 
+  0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
+  1.419% { opacity: var(--flow-peak, 0.9); }
+  7.095% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  9.797%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+}
+@keyframes archify-relay-wake-15 { 
+  0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
+  7.095% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  22.297%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+}
+@keyframes archify-relay-comet-16 { 
+  0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
+  1.419% { opacity: var(--flow-peak, 0.9); }
+  7.095% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  9.797%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+}
+@keyframes archify-relay-wake-16 { 
+  0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
+  7.095% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  22.297%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+}
+@keyframes archify-relay-comet-17 { 
+  0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
+  2.027% { opacity: var(--flow-peak, 0.9); }
+  17.375% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  20.077%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+}
+@keyframes archify-relay-wake-17 { 
+  0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
+  17.375% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  32.577%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+}
+@keyframes archify-relay-comet-18 { 
+  0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
+  2.027% { opacity: var(--flow-peak, 0.9); }
+  23.949% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  26.652%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+}
+@keyframes archify-relay-wake-18 { 
+  0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
+  23.949% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  39.152%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+}
+@keyframes archify-relay-comet-19 { 
+  0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
+  2.027% { opacity: var(--flow-peak, 0.9); }
+  25.338% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  28.041%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+}
+@keyframes archify-relay-wake-19 { 
+  0%, 7.601% { opacity: 0; }
+  25.338% { opacity: var(--flow-peak, 0.3); }
+  40.541%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-node-0 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
   0% { filter: var(--ambient-node-base-filter, none); }
-  2.235%, 7.823% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  22.352% { filter: var(--ambient-node-base-filter, none); }
+  2.027%, 7.095% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  20.27% { filter: var(--ambient-node-base-filter, none); }
 }
 @keyframes archify-relay-node-1 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
   0% { filter: var(--ambient-node-base-filter, none); }
-  2.235%, 7.823% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  22.352% { filter: var(--ambient-node-base-filter, none); }
+  2.027%, 7.095% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  20.27% { filter: var(--ambient-node-base-filter, none); }
 }
 @keyframes archify-relay-node-2 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
-  7.823% { filter: var(--ambient-node-base-filter, none); }
-  10.059%, 15.647% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  30.176% { filter: var(--ambient-node-base-filter, none); }
+  0% { filter: var(--ambient-node-base-filter, none); }
+  2.027%, 7.095% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  20.27% { filter: var(--ambient-node-base-filter, none); }
 }
 @keyframes archify-relay-node-3 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
-  17.509% { filter: var(--ambient-node-base-filter, none); }
-  19.745%, 25.333% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  39.862% { filter: var(--ambient-node-base-filter, none); }
+  0% { filter: var(--ambient-node-base-filter, none); }
+  2.027%, 7.095% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  20.27% { filter: var(--ambient-node-base-filter, none); }
 }
 @keyframes archify-relay-node-4 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
-  17.509% { filter: var(--ambient-node-base-filter, none); }
-  19.745%, 25.333% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  39.862% { filter: var(--ambient-node-base-filter, none); }
+  7.095% { filter: var(--ambient-node-base-filter, none); }
+  9.122%, 14.189% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  27.365% { filter: var(--ambient-node-base-filter, none); }
 }
 @keyframes archify-relay-node-5 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
-  17.509% { filter: var(--ambient-node-base-filter, none); }
-  19.745%, 25.333% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  39.862% { filter: var(--ambient-node-base-filter, none); }
+  25.338% { filter: var(--ambient-node-base-filter, none); }
+  27.365%, 32.432% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  45.608% { filter: var(--ambient-node-base-filter, none); }
 }
 @keyframes archify-relay-node-6 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
-  47.312% { filter: var(--ambient-node-base-filter, none); }
-  49.548%, 55.136% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  69.665% { filter: var(--ambient-node-base-filter, none); }
+  20.849% { filter: var(--ambient-node-base-filter, none); }
+  22.876%, 27.944% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  41.12% { filter: var(--ambient-node-base-filter, none); }
 }
 @keyframes archify-relay-node-7 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
-  27.195% { filter: var(--ambient-node-base-filter, none); }
-  29.431%, 35.019% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  49.548% { filter: var(--ambient-node-base-filter, none); }
+  16.168% { filter: var(--ambient-node-base-filter, none); }
+  18.195%, 23.263% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  36.438% { filter: var(--ambient-node-base-filter, none); }
 }
 @keyframes archify-relay-node-8 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
-  57.158% { filter: var(--ambient-node-base-filter, none); }
-  59.393%, 64.981% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  79.51% { filter: var(--ambient-node-base-filter, none); }
+  7.095% { filter: var(--ambient-node-base-filter, none); }
+  9.122%, 14.189% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  27.365% { filter: var(--ambient-node-base-filter, none); }
+}
+@keyframes archify-relay-node-9 { 
+  0%, 100% { filter: var(--ambient-node-base-filter, none); }
+  7.095% { filter: var(--ambient-node-base-filter, none); }
+  9.122%, 14.189% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  27.365% { filter: var(--ambient-node-base-filter, none); }
+}
+@keyframes archify-relay-node-10 { 
+  0%, 100% { filter: var(--ambient-node-base-filter, none); }
+  23.949% { filter: var(--ambient-node-base-filter, none); }
+  25.976%, 31.044% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  44.22% { filter: var(--ambient-node-base-filter, none); }
+}
+@keyframes archify-relay-node-11 { 
+  0%, 100% { filter: var(--ambient-node-base-filter, none); }
+  15.878% { filter: var(--ambient-node-base-filter, none); }
+  17.905%, 22.973% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  36.149% { filter: var(--ambient-node-base-filter, none); }
+}
+@keyframes archify-relay-node-12 { 
+  0%, 100% { filter: var(--ambient-node-base-filter, none); }
+  47.811% { filter: var(--ambient-node-base-filter, none); }
+  49.838%, 54.905% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  68.081% { filter: var(--ambient-node-base-filter, none); }
+}
+@keyframes archify-relay-node-13 { 
+  0%, 100% { filter: var(--ambient-node-base-filter, none); }
+  34.122% { filter: var(--ambient-node-base-filter, none); }
+  36.149%, 41.216% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  54.392% { filter: var(--ambient-node-base-filter, none); }
+}
+@keyframes archify-relay-node-14 { 
+  0%, 100% { filter: var(--ambient-node-base-filter, none); }
+  42.905% { filter: var(--ambient-node-base-filter, none); }
+  44.932%, 50% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  63.176% { filter: var(--ambient-node-base-filter, none); }
 }
 svg[data-node-ui] [data-node-id] &gt; rect:not(.c-mask) { stroke-width: 1.25px; }
 :is([data-theme="dark"] svg[data-node-ui], svg[data-node-ui][data-theme="dark"]) [data-node-id] &gt; rect:not(.c-mask).c-frontend { fill: color-mix(in srgb, var(--frontend-stroke) 13%, var(--mask)); stroke: color-mix(in srgb, var(--frontend-stroke) 72%, var(--mask)); }
@@ -629,7 +764,7 @@ svg[data-node-ui] g[data-edge-from] &gt; rect.c-mask { rx: 7px; stroke: var(--la
 svg[data-node-ui][data-preset="blueprint"] :is([data-graph-role="structural-frame-label-mask"], g[data-edge-from] &gt; rect.c-mask, .phase-chip) { rx: 2px; }
 svg[data-node-ui][data-preset="editorial"] :is([data-graph-role="structural-frame-label-mask"], g[data-edge-from] &gt; rect.c-mask, .phase-chip) { rx: 3px; }
 :root, svg { --bg: #f4f5f7; --grid: #e9edf2; --canvas-dot: #e2e7ec; --text: #111827; --text-muted: #5b6474; --text-dim: #9aa3b2; --text-faint: #6b7280; --panel: #ffffff; --panel-border: #e5e7eb; --lane-fill: rgba(248, 250, 252, 0.65); --lane-stroke: #cbd5e1; --arrow: #64748b; --arrow-emphasis: #059669; --edge-label: #5b6474; --mask: #ffffff; --frontend-fill: rgba(34, 211, 238, 0.15); --frontend-stroke: #0891b2; --backend-fill: rgba(52, 211, 153, 0.18); --backend-stroke: #059669; --database-fill: rgba(167, 139, 250, 0.2); --database-stroke: #7c3aed; --cloud-fill: rgba(251, 191, 36, 0.18); --cloud-stroke: #d97706; --security-fill: rgba(251, 113, 133, 0.15); --security-stroke: #e11d48; --messagebus-fill: rgba(251, 146, 60, 0.15); --messagebus-stroke: #ea580c; --external-fill: rgba(148, 163, 184, 0.18); --external-stroke: #64748b; --toolbar-bg: rgba(255, 255, 255, 0.92); --toolbar-border: #cbd5e1; --toolbar-text: #334155; --toolbar-hover: #ffffff; --toolbar-menu-bg: #ffffff; --reader-accent: #077f9c; --flow-cycle: ; --flow-halo-peak: ; --flow-glow-peak: ; --flow-tail-peak: ; --flow-head-peak: ; --flow-wake-peak: ; --flow-ripple-peak: ; --flow-peak: ; }
-</style><rect x="0" y="0" width="1320" height="740" fill="#f4f5f7"/><metadata id="archify-software-notices">NOTICE
+</style><rect x="0" y="0" width="1410" height="900" fill="#f4f5f7"/><metadata id="archify-software-notices">NOTICE
 Archify
 Copyright (c) 2026 tt-a1i (Archify)
 Copyright (c) 2025 Cocoon AI
@@ -995,7 +1130,7 @@ The Atlas 3D view includes the unmodified minified build of
 License. It is embedded in the analysis page and runs only when Atlas 3D is
 opened. The complete license is preserved in
 `modules/code-analysis/overlay/vendor/THREE-LICENSE.txt` in the packaged Skill.</metadata>
-        <title id="archify-diagram-title">EyetoArm 시스템 개요 (main 기준)</title>
+        <title id="archify-diagram-title">EyetoArm 시스템 개요 (창고 통합 실행 · main f0a5ea1 + #764)</title>
         <desc id="archify-diagram-description">Archify로 생성한 아키텍처 다이어그램입니다.</desc>
         <!-- Definitions -->
         <defs>
@@ -1041,241 +1176,430 @@ opened. The complete license is preserved in
         <rect width="100%" height="100%" fill="url(#grid)"/>
 
         <!-- Boundaries (behind everything) -->
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="region" data-composition-frame-id="0" data-composition-frame-label="WSL2 Ubuntu 24.04" x="10" y="10" width="980" height="662" rx="12" class="c-region" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="region" data-composition-frame-id="0" data-composition-frame-label="Gazebo 시뮬레이션" x="20" y="15" width="1330" height="117" rx="12" class="c-region" stroke-width="1"/>
 
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="security-group" data-composition-frame-id="1" data-composition-frame-label="Gazebo Harmonic" x="10" y="190" width="230" height="482" rx="8" class="c-security-group" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="region" data-composition-frame-id="1" data-composition-frame-label="WSL2 Ubuntu 24.04 · ROS 2" x="0" y="176" width="1370" height="496" rx="12" class="c-region" stroke-width="1"/>
 
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="region" data-composition-frame-id="2" data-composition-frame-label="Windows 11" x="1050" y="190" width="230" height="122" rx="12" class="c-region" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="security-group" data-composition-frame-id="2" data-composition-frame-label="분류 셀: 인식·목표·팔 실행" x="26" y="195" width="448" height="297" rx="8" class="c-security-group" stroke-width="1"/>
+
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="security-group" data-composition-frame-id="3" data-composition-frame-label="관제: TCP·영상 중계" x="26" y="555" width="448" height="117" rx="8" class="c-security-group" stroke-width="1"/>
+
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="security-group" data-composition-frame-id="4" data-composition-frame-label="물류 운반: 에이전트·연결부·주행·지도" x="646" y="375" width="698" height="297" rx="8" class="c-security-group" stroke-width="1"/>
+
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="region" data-composition-frame-id="5" data-composition-frame-label="Windows 대시보드" x="141" y="696" width="218" height="136" rx="12" class="c-region" stroke-width="1"/>
+
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="security-group" data-composition-frame-id="6" data-composition-frame-label="관제: 화면" x="151" y="715" width="198" height="117" rx="8" class="c-security-group" stroke-width="1"/>
+
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="region" data-composition-frame-id="7" data-composition-frame-label="MQTT 브로커 (따로 띄움)" x="890" y="715" width="210" height="117" rx="12" class="c-region" stroke-width="1"/>
 
         <!-- Connection paths (before components for correct z-order) -->
         <g data-graph-role="automatic-crossover" style="--step:0">
-          <path data-graph-role="automatic-crossover-underlay" d="M 210 256 L 290 256" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="cams" data-edge-to="a" data-edge-label="링크 영상" data-edge-key="0" data-edge-id="cams-a" data-composition-points="210,256;290,256" data-composition-crossover="halo" data-composition-independent="true" d="M 210 256 L 290 256" class="a-emphasis" data-animate="edge" style="--step: 0;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 116.95 112 L 116.95 220" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="cams" data-edge-to="a" data-edge-label="링크 영상" data-edge-key="0" data-edge-id="cams-a" data-composition-points="116.95,112;116.95,220" data-composition-crossover="halo" data-composition-independent="true" d="M 116.95 112 L 116.95 220" class="a-emphasis" data-animate="edge" style="--step: 0;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:1">
-          <path data-graph-role="automatic-crossover-underlay" d="M 460 256 L 540 256" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="a" data-edge-to="b" data-edge-label="후보 목록" data-edge-key="1" data-edge-id="a-b" data-composition-points="460,256;540,256" data-composition-crossover="halo" data-composition-independent="true" d="M 460 256 L 540 256" class="a-emphasis" data-animate="edge" style="--step: 1;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 210 247.95 L 290 247.95" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="a" data-edge-to="b" data-edge-label="후보 목록" data-edge-key="1" data-edge-id="a-b" data-composition-points="210,247.95;290,247.95" data-composition-crossover="halo" data-composition-independent="true" d="M 210 247.95 L 290 247.95" class="a-emphasis" data-animate="edge" style="--step: 1;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         </g>
-        <path data-edge-from="b" data-edge-to="exec" data-edge-label="/sort_part" data-edge-key="2" data-edge-id="b-exec" data-composition-points="625,292;625,436;460,436" d="M 625 292 L 625 428 Q 625 436 617 436 L 460 436" class="a-emphasis" data-animate="edge" style="--step: 2;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+        <g data-graph-role="automatic-crossover" style="--step:2">
+          <path data-graph-role="automatic-crossover-underlay" d="M 361 292 L 361 400" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="b" data-edge-to="exec" data-edge-label="/sort_part" data-edge-key="2" data-edge-id="b-exec" data-composition-points="361,292;361,400" data-composition-crossover="halo" data-composition-independent="true" d="M 361 292 L 361 400" class="a-emphasis" data-animate="edge" style="--step: 2;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+        </g>
         <g data-graph-role="automatic-crossover" style="--step:3">
-          <path data-graph-role="automatic-crossover-underlay" d="M 375 292 L 375 400" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="a" data-edge-to="exec" data-edge-label="/a/track_states" data-edge-key="3" data-edge-id="a-exec" data-composition-points="375,292;375,400" data-composition-crossover="halo" data-composition-independent="true" d="M 375 292 L 375 400" class="a-default" data-animate="edge" style="--step: 3;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 194 292 L 194 408 Q 194 416 202 416 L 290 416" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="a" data-edge-to="exec" data-edge-label="/a/track_states" data-edge-key="3" data-edge-id="a-exec" data-composition-points="194,292;194,416;290,416" data-composition-crossover="halo" data-composition-independent="true" d="M 194 292 L 194 408 Q 194 416 202 416 L 290 416" class="a-default" data-animate="edge" style="--step: 3;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:4">
-          <path data-graph-role="automatic-crossover-underlay" d="M 290 436 L 210 436" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="exec" data-edge-to="arm" data-edge-label="팔·그리퍼" data-edge-key="4" data-edge-id="exec-arm" data-composition-points="290,436;210,436" data-composition-crossover="halo" data-composition-independent="true" d="M 290 436 L 210 436" class="a-emphasis" data-animate="edge" style="--step: 4;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 404.05 400 L 404.05 384 Q 404.05 376 412.05 376 L 476 376 Q 484 376 484 368 L 484 84 Q 484 76 476 76 L 460 76" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="exec" data-edge-to="arm" data-edge-label="팔·그리퍼" data-edge-key="4" data-edge-id="exec-arm" data-composition-points="404.05,400;404.05,376;484,376;484,76;460,76" data-composition-crossover="halo" data-composition-independent="true" d="M 404.05 400 L 404.05 384 Q 404.05 376 412.05 376 L 476 376 Q 484 376 484 368 L 484 84 Q 484 76 476 76 L 460 76" class="a-emphasis" data-animate="edge" style="--step: 4;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         </g>
-        <path data-edge-from="world" data-edge-to="exec" data-edge-label="sim 위치" data-edge-key="5" data-edge-id="world-exec" data-composition-points="210,616;375,616;375,472" d="M 210 616 L 367 616 Q 375 616 375 608 L 375 472" class="a-dashed" data-animate="edge" style="--step: 5;" stroke-width="1.5" marker-end="url(#arrowhead-dashed)"/>
-        <path data-edge-from="cams" data-edge-to="relay" data-edge-label="카메라 영상" data-edge-key="6" data-edge-id="cams-relay" data-composition-points="125,220;125,76;290,76" d="M 125 220 L 125 84 Q 125 76 133 76 L 290 76" class="a-default" data-animate="edge" style="--step: 6;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        <g data-graph-role="automatic-crossover" style="--step:5">
+          <path data-graph-role="automatic-crossover-underlay" d="M 556 112 L 556 408 Q 556 416 548 416 L 460 416" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="world" data-edge-to="exec" data-edge-label="sim 위치" data-edge-key="5" data-edge-id="world-exec" data-composition-points="556,112;556,416;460,416" data-composition-crossover="halo" data-composition-independent="true" d="M 556 112 L 556 408 Q 556 416 548 416 L 460 416" class="a-dashed" data-animate="edge" style="--step: 5;" stroke-width="1.5" marker-end="url(#arrowhead-dashed)"/>
+        </g>
+        <g data-graph-role="automatic-crossover" style="--step:6">
+          <path data-graph-role="automatic-crossover-underlay" d="M 40 76 L 24 76 Q 16 76 16 84 L 16 608 Q 16 616 24 616 L 40 616" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="cams" data-edge-to="relay" data-edge-label="카메라 영상 토픽" data-edge-key="6" data-edge-id="cams-relay" data-composition-points="40,76;16,76;16,616;40,616" data-composition-crossover="halo" data-composition-independent="true" d="M 40 76 L 24 76 Q 16 76 16 84 L 16 608 Q 16 616 24 616 L 40 616" class="a-default" data-animate="edge" style="--step: 6;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        </g>
         <g data-graph-role="automatic-crossover" style="--step:7">
-          <path data-graph-role="automatic-crossover-underlay" d="M 375 220 L 375 112" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="a" data-edge-to="relay" data-edge-label="검출 주석 영상" data-edge-key="7" data-edge-id="a-relay" data-composition-points="375,220;375,112" data-composition-crossover="halo" data-composition-independent="true" d="M 375 220 L 375 112" class="a-dashed" data-animate="edge" style="--step: 7;" stroke-width="1.5" marker-end="url(#arrowhead-dashed)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 111 292 L 111 580" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="a" data-edge-to="relay" data-edge-label="검출 주석 영상" data-edge-key="7" data-edge-id="a-relay" data-composition-points="111,292;111,580" data-composition-crossover="halo" data-composition-independent="true" d="M 111 292 L 111 580" class="a-dashed" data-animate="edge" style="--step: 7;" stroke-width="1.5" marker-end="url(#arrowhead-dashed)"/>
         </g>
-        <path data-edge-from="b" data-edge-to="relay" data-edge-label="중심점 영상·결과" data-edge-key="8" data-edge-id="b-relay" data-composition-points="625,220;625,76;460,76" d="M 625 220 L 625 84 Q 625 76 617 76 L 460 76" class="a-dashed" data-animate="edge" style="--step: 8;" stroke-width="1.5" marker-end="url(#arrowhead-dashed)"/>
-        <path data-edge-from="relay" data-edge-to="dash" data-edge-label="영상 47092" data-edge-key="9" data-edge-id="relay-dash" data-composition-points="375,40;375,16;1165,16;1165,220" d="M 375 40 L 375 24 Q 375 16 383 16 L 1157 16 Q 1165 16 1165 24 L 1165 220" class="a-default" data-animate="edge" style="--step: 9;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        <g data-graph-role="automatic-crossover" style="--step:8">
+          <path data-graph-role="automatic-crossover-underlay" d="M 290 263 L 274 263 Q 266 263 266 271 L 266 527 Q 266 535 258 535 L 147 535 Q 139 535 139 543 L 139 580" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="b" data-edge-to="relay" data-edge-label="중심점 영상·결과" data-edge-key="8" data-edge-id="b-relay" data-composition-points="290,263;266,263;266,535;139,535;139,580" data-composition-crossover="halo" data-composition-independent="true" d="M 290 263 L 274 263 Q 266 263 266 271 L 266 527 Q 266 535 258 535 L 147 535 Q 139 535 139 543 L 139 580" class="a-dashed" data-animate="edge" style="--step: 8;" stroke-width="1.5" marker-end="url(#arrowhead-dashed)"/>
+        </g>
+        <g data-graph-role="automatic-crossover" style="--step:9">
+          <path data-graph-role="automatic-crossover-underlay" d="M 181 652 L 181 740" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="relay" data-edge-to="dash" data-edge-label="TCP 47092 영상" data-edge-key="9" data-edge-id="relay-dash" data-composition-points="181,652;181,740" data-composition-crossover="halo" data-composition-independent="true" d="M 181 652 L 181 740" class="a-default" data-animate="edge" style="--step: 9;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        </g>
         <g data-graph-role="automatic-crossover" style="--step:10">
-          <path data-graph-role="automatic-crossover-underlay" d="M 1080 256 L 960 256" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="dash" data-edge-to="tcp" data-edge-label="TCP 1.1·1.2 47090" data-edge-key="10" data-edge-id="dash-tcp" data-composition-points="1080,256;960,256" data-composition-crossover="halo" data-composition-independent="true" d="M 1080 256 L 960 256" class="a-default" data-animate="edge" style="--step: 10;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 306 740 L 306 652" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="dash" data-edge-to="tcp" data-edge-label="TCP 47090 명령·상태" data-edge-key="10" data-edge-id="dash-tcp" data-composition-points="306,740;306,652" data-composition-crossover="halo" data-composition-independent="true" d="M 306 740 L 306 652" class="a-default" data-animate="edge" style="--step: 10;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        </g>
+        <g data-graph-role="automatic-crossover" style="--step:11">
+          <path data-graph-role="automatic-crossover-underlay" d="M 660 436 L 460 436" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="agent" data-edge-to="exec" data-edge-label="ROS 놓을 상자 표·상자 수·잠금" data-edge-key="11" data-edge-id="agent-exec" data-composition-points="660,436;460,436" data-composition-crossover="halo" data-composition-independent="true" d="M 660 436 L 460 436" class="a-default" data-animate="edge" style="--step: 11;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        </g>
+        <g data-graph-role="automatic-crossover" style="--step:12">
+          <path data-graph-role="automatic-crossover-underlay" d="M 814 472 L 814 748 Q 814 756 822 756 L 910 756" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="agent" data-edge-to="broker" data-edge-label="MQTT 운반 주문·상태" data-edge-key="12" data-edge-id="agent-broker" data-composition-points="814,472;814,756;910,756" data-composition-crossover="halo" data-composition-independent="true" d="M 814 472 L 814 748 Q 814 756 822 756 L 910 756" class="a-emphasis" data-animate="edge" style="--step: 12;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+        </g>
+        <g data-graph-role="automatic-crossover" style="--step:13">
+          <path data-graph-role="automatic-crossover-underlay" d="M 1004.1 472 L 1004.1 740" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="amr" data-edge-to="broker" data-edge-label="VDA 5050 MQTT · 주문 길" data-edge-key="13" data-edge-id="amr-broker" data-composition-points="1004.1,472;1004.1,740" data-composition-crossover="halo" data-composition-independent="true" d="M 1004.1 472 L 1004.1 740" class="a-emphasis" data-animate="edge" style="--step: 12;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+        </g>
+        <g data-graph-role="automatic-crossover" style="--step:14">
+          <path data-graph-role="automatic-crossover-underlay" d="M 910 436 L 830 436" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="amr" data-edge-to="agent" data-edge-label="구역 잠금" data-edge-key="14" data-edge-id="amr-lock" data-composition-points="910,436;830,436" data-composition-crossover="halo" data-composition-independent="true" d="M 910 436 L 830 436" class="a-default" data-animate="edge" style="--step: 12;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        </g>
+        <g data-graph-role="automatic-crossover" style="--step:15">
+          <path data-graph-role="automatic-crossover-underlay" d="M 1080 436 L 1160 436" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="amr" data-edge-to="nav" data-edge-label="주행·도킹 액션" data-edge-key="15" data-edge-id="amr-nav" data-composition-points="1080,436;1160,436" data-composition-crossover="halo" data-composition-independent="true" d="M 1080 436 L 1160 436" class="a-default" data-animate="edge" style="--step: 12;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        </g>
+        <g data-graph-role="automatic-crossover" style="--step:16">
+          <path data-graph-role="automatic-crossover-underlay" d="M 1245 580 L 1245 472" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="keepout" data-edge-to="nav" data-edge-label="keepout 마스크" data-edge-key="16" data-edge-id="keepout-nav" data-composition-points="1245,580;1245,472" data-composition-crossover="halo" data-composition-independent="true" d="M 1245 580 L 1245 472" class="a-default" data-animate="edge" style="--step: 12;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        </g>
+        <g data-graph-role="automatic-crossover" style="--step:17">
+          <path data-graph-role="automatic-crossover-underlay" d="M 1252 400 L 1252 112" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="nav" data-edge-to="amrmodel" data-edge-label="gz 다리: 속도·라이다" data-edge-key="17" data-edge-id="nav-model" data-composition-points="1252,400;1252,112" data-composition-crossover="halo" data-composition-independent="true" d="M 1252 400 L 1252 112" class="a-default" data-animate="edge" style="--step: 12;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        </g>
+        <g data-graph-role="automatic-crossover" style="--step:18">
+          <path data-graph-role="automatic-crossover-underlay" d="M 1064 400 L 1064 104 Q 1064 96 1072 96 L 1160 96" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="amr" data-edge-to="amrmodel" data-edge-label="gz 다리: 들기 판" data-edge-key="18" data-edge-id="amr-model" data-composition-points="1064,400;1064,96;1160,96" data-composition-crossover="halo" data-composition-independent="true" d="M 1064 400 L 1064 104 Q 1064 96 1072 96 L 1160 96" class="a-default" data-animate="edge" style="--step: 12;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        </g>
+        <g data-graph-role="automatic-crossover" style="--step:19">
+          <path data-graph-role="automatic-crossover-underlay" d="M 335 776 L 910 776" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="dash" data-edge-to="broker" data-edge-label="MQTT E 관제·주문 길(켤 때만)" data-edge-key="19" data-edge-id="dash-broker" data-composition-points="335,776;910,776" data-composition-crossover="halo" data-composition-independent="true" d="M 335 776 L 910 776" class="a-dashed" data-animate="edge" style="--step: 12;" stroke-width="1.5" marker-end="url(#arrowhead-dashed)"/>
         </g>
 
         <!-- Components -->
-        <g id="node-relay" data-node-id="relay" data-node-label="C 영상 중계기" tabindex="0" role="button" aria-label="C 영상 중계기 포커스, display_relay · 47092, WSL2 Ubuntu 24.04" aria-pressed="false" data-node-kind="backend" data-node-sublabel="display_relay · 47092" data-node-context="WSL2 Ubuntu 24.04">
-          <title>C 영상 중계기 · display_relay · 47092 · WSL2 Ubuntu 24.04</title>
-          <rect x="290" y="40" width="170" height="72" rx="8" class="c-mask"/>
-          <rect x="290" y="40" width="170" height="72" rx="8" class="c-backend" data-animate="node" style="--step: 7; --flow-node-name: archify-relay-node-3;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(296 46) scale(0.6875)">
-            <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
-          </g>
-          <text data-node-label="" x="375" y="74" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">C 영상 중계기</text>
-        <text x="375" y="90" class="t-muted" font-size="10.5" text-anchor="middle">display_relay · 47092</text>
-        </g>
-
-        <g id="node-cams" data-node-id="cams" data-node-label="카메라 3대" tabindex="0" role="button" aria-label="카메라 3대 포커스, 링크 · 그리퍼 깊이 · 고정, WSL2 Ubuntu 24.04 › Gazebo Harmonic" aria-pressed="false" data-node-kind="cloud" data-node-sublabel="링크 · 그리퍼 깊이 · 고정" data-node-context="WSL2 Ubuntu 24.04 › Gazebo Harmonic">
-          <title>카메라 3대 · 링크 · 그리퍼 깊이 · 고정 · WSL2 Ubuntu 24.04 › Gazebo Harmonic</title>
-          <rect x="40" y="220" width="170" height="72" rx="8" class="c-mask"/>
-          <rect x="40" y="220" width="170" height="72" rx="8" class="c-cloud" data-animate="node" style="--step: 0; --flow-node-name: archify-relay-node-0;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="cloud" class="semantic-sigil s-cloud" transform="translate(46 226) scale(0.6875)">
+        <g id="node-cams" data-node-id="cams" data-node-label="카메라 3대" tabindex="0" role="button" aria-label="카메라 3대 포커스, 담당자 A · 카메라 3대, Gazebo 시뮬레이션" aria-pressed="false" data-node-kind="cloud" data-node-sublabel="담당자 A · 카메라 3대" data-node-tag="담당자 A" data-node-context="Gazebo 시뮬레이션">
+          <title>카메라 3대 · 담당자 A · 카메라 3대 · Gazebo 시뮬레이션 · 담당자 A</title>
+          <rect x="40" y="40" width="170" height="72" rx="8" class="c-mask"/>
+          <rect x="40" y="40" width="170" height="72" rx="8" class="c-cloud" data-animate="node" style="--step: 0; --flow-node-name: archify-relay-node-0;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="cloud" class="semantic-sigil s-cloud" transform="translate(46 46) scale(0.6875)">
             <path d="M4.3 12.5h7.3a2.4 2.4 0 0 0 .2-4.8 4 4 0 0 0-7.5-1.3A3.1 3.1 0 0 0 4.3 12.5Z"/>
           </g>
-          <text data-node-label="" x="125" y="254" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">카메라 3대</text>
-        <text x="125" y="270" class="t-muted" font-size="10.5" text-anchor="middle">링크 · 그리퍼 깊이 · 고정</text>
+          <text data-node-label="" x="125" y="74" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">카메라 3대</text>
+        <text x="125" y="90" class="t-muted" font-size="10.5" text-anchor="middle">담당자 A · 카메라 3대</text>
+        <text x="125" y="104" class="t-cloud" font-size="7" text-anchor="middle">담당자 A</text>
         </g>
 
-        <g id="node-a" data-node-id="a" data-node-label="A 검출·추적" tabindex="0" role="button" aria-label="A 검출·추적 포커스, AI 추론 · W 추적, WSL2 Ubuntu 24.04" aria-pressed="false" data-node-kind="backend" data-node-sublabel="AI 추론 · W 추적" data-node-tag="run_pipeline" data-node-context="WSL2 Ubuntu 24.04">
-          <title>A 검출·추적 · AI 추론 · W 추적 · WSL2 Ubuntu 24.04 · run_pipeline</title>
+        <g id="node-arm" data-node-id="arm" data-node-label="UR5e + 2F-85" tabindex="0" role="button" aria-label="UR5e + 2F-85 포커스, 담당자 A · ros2_control, Gazebo 시뮬레이션" aria-pressed="false" data-node-kind="cloud" data-node-sublabel="담당자 A · ros2_control" data-node-tag="담당자 A" data-node-context="Gazebo 시뮬레이션">
+          <title>UR5e + 2F-85 · 담당자 A · ros2_control · Gazebo 시뮬레이션 · 담당자 A</title>
+          <rect x="290" y="40" width="170" height="72" rx="8" class="c-mask"/>
+          <rect x="290" y="40" width="170" height="72" rx="8" class="c-cloud" data-animate="node" style="--step: 5; --flow-node-name: archify-relay-node-12;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="cloud" class="semantic-sigil s-cloud" transform="translate(296 46) scale(0.6875)">
+            <path d="M4.3 12.5h7.3a2.4 2.4 0 0 0 .2-4.8 4 4 0 0 0-7.5-1.3A3.1 3.1 0 0 0 4.3 12.5Z"/>
+          </g>
+          <text data-node-label="" x="375" y="74" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">UR5e + 2F-85</text>
+        <text x="375" y="90" class="t-muted" font-size="10.5" text-anchor="middle">담당자 A · ros2_control</text>
+        <text x="375" y="104" class="t-cloud" font-size="7" text-anchor="middle">담당자 A</text>
+        </g>
+
+        <g id="node-world" data-node-id="world" data-node-label="Gazebo 창고 월드" tabindex="0" role="button" aria-label="Gazebo 창고 월드 포커스, 담당자 A · D 창고 월드 사본 · DART, Gazebo 시뮬레이션" aria-pressed="false" data-node-kind="cloud" data-node-sublabel="담당자 A · D 창고 월드 사본 · DART" data-node-tag="담당자 A" data-node-context="Gazebo 시뮬레이션">
+          <title>Gazebo 창고 월드 · 담당자 A · D 창고 월드 사본 · DART · Gazebo 시뮬레이션 · 담당자 A</title>
+          <rect x="540" y="40" width="170" height="72" rx="8" class="c-mask"/>
+          <rect x="540" y="40" width="170" height="72" rx="8" class="c-cloud" data-animate="node" style="--step: 5; --flow-node-name: archify-relay-node-1;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="cloud" class="semantic-sigil s-cloud" transform="translate(546 46) scale(0.6875)">
+            <path d="M4.3 12.5h7.3a2.4 2.4 0 0 0 .2-4.8 4 4 0 0 0-7.5-1.3A3.1 3.1 0 0 0 4.3 12.5Z"/>
+          </g>
+          <text data-node-label="" x="625" y="74" class="t-primary" font-size="12.7" font-weight="600" text-anchor="middle">Gazebo 창고 월드</text>
+        <text x="625" y="90" class="t-muted" font-size="7.9" text-anchor="middle">담당자 A · D 창고 월드 사본 · DART</text>
+        <text x="625" y="104" class="t-cloud" font-size="7" text-anchor="middle">담당자 A</text>
+        </g>
+
+        <g id="node-amrmodel" data-node-id="amrmodel" data-node-label="저상형 이동 로봇" tabindex="0" role="button" aria-label="저상형 이동 로봇 포커스, 담당자 A · 파레트 들기, Gazebo 시뮬레이션" aria-pressed="false" data-node-kind="cloud" data-node-sublabel="담당자 A · 파레트 들기" data-node-tag="담당자 A" data-node-context="Gazebo 시뮬레이션">
+          <title>저상형 이동 로봇 · 담당자 A · 파레트 들기 · Gazebo 시뮬레이션 · 담당자 A</title>
+          <rect x="1160" y="40" width="170" height="72" rx="8" class="c-mask"/>
+          <rect x="1160" y="40" width="170" height="72" rx="8" class="c-cloud" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-10;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="cloud" class="semantic-sigil s-cloud" transform="translate(1166 46) scale(0.6875)">
+            <path d="M4.3 12.5h7.3a2.4 2.4 0 0 0 .2-4.8 4 4 0 0 0-7.5-1.3A3.1 3.1 0 0 0 4.3 12.5Z"/>
+          </g>
+          <text data-node-label="" x="1245" y="74" class="t-primary" font-size="12.7" font-weight="600" text-anchor="middle">저상형 이동 로봇</text>
+        <text x="1245" y="90" class="t-muted" font-size="10.5" text-anchor="middle">담당자 A · 파레트 들기</text>
+        <text x="1245" y="104" class="t-cloud" font-size="7" text-anchor="middle">담당자 A</text>
+        </g>
+
+        <g id="node-a" data-node-id="a" data-node-label="A 검출·추적" tabindex="0" role="button" aria-label="A 검출·추적 포커스, 담당자 B · AI 추론 · 추적, WSL2 Ubuntu 24.04 · ROS 2 › 분류 셀: 인식·목표·팔 실행" aria-pressed="false" data-node-kind="backend" data-node-sublabel="담당자 B · AI 추론 · 추적" data-node-tag="담당자 B" data-node-context="WSL2 Ubuntu 24.04 · ROS 2 › 분류 셀: 인식·목표·팔 실행">
+          <title>A 검출·추적 · 담당자 B · AI 추론 · 추적 · WSL2 Ubuntu 24.04 · ROS 2 › 분류 셀: 인식·목표·팔 실행 · 담당자 B</title>
+          <rect x="40" y="220" width="170" height="72" rx="8" class="c-mask"/>
+          <rect x="40" y="220" width="170" height="72" rx="8" class="c-backend" data-animate="node" style="--step: 1; --flow-node-name: archify-relay-node-4;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(46 226) scale(0.6875)">
+            <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
+          </g>
+          <text data-node-label="" x="125" y="254" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">A 검출·추적</text>
+        <text x="125" y="270" class="t-muted" font-size="10.5" text-anchor="middle">담당자 B · AI 추론 · 추적</text>
+        <text x="125" y="284" class="t-backend" font-size="7" text-anchor="middle">담당자 B</text>
+        </g>
+
+        <g id="node-b" data-node-id="b" data-node-label="B 좌표·목표" tabindex="0" role="button" aria-label="B 좌표·목표 포커스, 담당자 B · 규격 · 집는 점, WSL2 Ubuntu 24.04 · ROS 2 › 분류 셀: 인식·목표·팔 실행" aria-pressed="false" data-node-kind="backend" data-node-sublabel="담당자 B · 규격 · 집는 점" data-node-tag="담당자 B" data-node-context="WSL2 Ubuntu 24.04 · ROS 2 › 분류 셀: 인식·목표·팔 실행">
+          <title>B 좌표·목표 · 담당자 B · 규격 · 집는 점 · WSL2 Ubuntu 24.04 · ROS 2 › 분류 셀: 인식·목표·팔 실행 · 담당자 B</title>
           <rect x="290" y="220" width="170" height="72" rx="8" class="c-mask"/>
-          <rect x="290" y="220" width="170" height="72" rx="8" class="c-backend" data-animate="node" style="--step: 1; --flow-node-name: archify-relay-node-2;" stroke-width="1.5"/>
+          <rect x="290" y="220" width="170" height="72" rx="8" class="c-backend" data-animate="node" style="--step: 2; --flow-node-name: archify-relay-node-11;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(296 226) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
-          <text data-node-label="" x="375" y="254" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">A 검출·추적</text>
-        <text x="375" y="270" class="t-muted" font-size="10.5" text-anchor="middle">AI 추론 · W 추적</text>
-        <text x="375" y="284" class="t-backend" font-size="7" text-anchor="middle">run_pipeline</text>
+          <text data-node-label="" x="375" y="254" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">B 좌표·목표</text>
+        <text x="375" y="270" class="t-muted" font-size="10.5" text-anchor="middle">담당자 B · 규격 · 집는 점</text>
+        <text x="375" y="284" class="t-backend" font-size="7" text-anchor="middle">담당자 B</text>
         </g>
 
-        <g id="node-b" data-node-id="b" data-node-label="B 좌표·목표" tabindex="0" role="button" aria-label="B 좌표·목표 포커스, 규격 · 집는 점, WSL2 Ubuntu 24.04" aria-pressed="false" data-node-kind="backend" data-node-sublabel="규격 · 집는 점" data-node-context="WSL2 Ubuntu 24.04">
-          <title>B 좌표·목표 · 규격 · 집는 점 · WSL2 Ubuntu 24.04</title>
-          <rect x="540" y="220" width="170" height="72" rx="8" class="c-mask"/>
-          <rect x="540" y="220" width="170" height="72" rx="8" class="c-backend" data-animate="node" style="--step: 2; --flow-node-name: archify-relay-node-5;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(546 226) scale(0.6875)">
+        <g id="node-exec" data-node-id="exec" data-node-label="C 분류 실행" tabindex="0" role="button" aria-label="C 분류 실행 포커스, 담당자 A · 목표 수신 · 실행기, WSL2 Ubuntu 24.04 · ROS 2 › 분류 셀: 인식·목표·팔 실행" aria-pressed="false" data-node-kind="backend" data-node-sublabel="담당자 A · 목표 수신 · 실행기" data-node-tag="담당자 A" data-node-context="WSL2 Ubuntu 24.04 · ROS 2 › 분류 셀: 인식·목표·팔 실행">
+          <title>C 분류 실행 · 담당자 A · 목표 수신 · 실행기 · WSL2 Ubuntu 24.04 · ROS 2 › 분류 셀: 인식·목표·팔 실행 · 담당자 A</title>
+          <rect x="290" y="400" width="170" height="72" rx="8" class="c-mask"/>
+          <rect x="290" y="400" width="170" height="72" rx="8" class="c-backend" data-animate="node" style="--step: 3; --flow-node-name: archify-relay-node-6;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(296 406) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
-          <text data-node-label="" x="625" y="254" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">B 좌표·목표</text>
-        <text x="625" y="270" class="t-muted" font-size="10.5" text-anchor="middle">규격 · 집는 점</text>
+          <text data-node-label="" x="375" y="434" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">C 분류 실행</text>
+        <text x="375" y="450" class="t-muted" font-size="9.3" text-anchor="middle">담당자 A · 목표 수신 · 실행기</text>
+        <text x="375" y="464" class="t-backend" font-size="7" text-anchor="middle">담당자 A</text>
         </g>
 
-        <g id="node-tcp" data-node-id="tcp" data-node-label="C TCP 서버" tabindex="0" role="button" aria-label="C TCP 서버 포커스, TCP 1.1·1.2 · 47090, WSL2 Ubuntu 24.04" aria-pressed="false" data-node-kind="backend" data-node-sublabel="TCP 1.1·1.2 · 47090" data-node-context="WSL2 Ubuntu 24.04">
-          <title>C TCP 서버 · TCP 1.1·1.2 · 47090 · WSL2 Ubuntu 24.04</title>
-          <rect x="790" y="220" width="170" height="72" rx="8" class="c-mask"/>
-          <rect x="790" y="220" width="170" height="72" rx="8" class="c-backend" data-animate="node" style="--step: 11; --flow-node-name: archify-relay-node-8;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(796 226) scale(0.6875)">
+        <g id="node-relay" data-node-id="relay" data-node-label="C 영상 중계기" tabindex="0" role="button" aria-label="C 영상 중계기 포커스, 담당자 A · 47092, WSL2 Ubuntu 24.04 · ROS 2 › 관제: TCP·영상 중계" aria-pressed="false" data-node-kind="backend" data-node-sublabel="담당자 A · 47092" data-node-tag="담당자 A" data-node-context="WSL2 Ubuntu 24.04 · ROS 2 › 관제: TCP·영상 중계">
+          <title>C 영상 중계기 · 담당자 A · 47092 · WSL2 Ubuntu 24.04 · ROS 2 › 관제: TCP·영상 중계 · 담당자 A</title>
+          <rect x="40" y="580" width="170" height="72" rx="8" class="c-mask"/>
+          <rect x="40" y="580" width="170" height="72" rx="8" class="c-backend" data-animate="node" style="--step: 7; --flow-node-name: archify-relay-node-5;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(46 586) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
-          <text data-node-label="" x="875" y="254" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">C TCP 서버</text>
-        <text x="875" y="270" class="t-muted" font-size="10.5" text-anchor="middle">TCP 1.1·1.2 · 47090</text>
+          <text data-node-label="" x="125" y="614" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">C 영상 중계기</text>
+        <text x="125" y="630" class="t-muted" font-size="10.5" text-anchor="middle">담당자 A · 47092</text>
+        <text x="125" y="644" class="t-backend" font-size="7" text-anchor="middle">담당자 A</text>
         </g>
 
-        <g id="node-dash" data-node-id="dash" data-node-label="D 대시보드" tabindex="0" role="button" aria-label="D 대시보드 포커스, 조작 · 상태 · 영상, Windows 11" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="조작 · 상태 · 영상" data-node-context="Windows 11">
-          <title>D 대시보드 · 조작 · 상태 · 영상 · Windows 11</title>
-          <rect x="1080" y="220" width="170" height="72" rx="8" class="c-mask"/>
-          <rect x="1080" y="220" width="170" height="72" rx="8" class="c-frontend" data-animate="node" style="--step: 10; --flow-node-name: archify-relay-node-6;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="frontend" class="semantic-sigil s-frontend" transform="translate(1086 226) scale(0.6875)">
+        <g id="node-tcp" data-node-id="tcp" data-node-label="C TCP 서버" tabindex="0" role="button" aria-label="C TCP 서버 포커스, 담당자 A · TCP 1.1·1.2 · 47090, WSL2 Ubuntu 24.04 · ROS 2 › 관제: TCP·영상 중계" aria-pressed="false" data-node-kind="backend" data-node-sublabel="담당자 A · TCP 1.1·1.2 · 47090" data-node-tag="담당자 A" data-node-context="WSL2 Ubuntu 24.04 · ROS 2 › 관제: TCP·영상 중계">
+          <title>C TCP 서버 · 담당자 A · TCP 1.1·1.2 · 47090 · WSL2 Ubuntu 24.04 · ROS 2 › 관제: TCP·영상 중계 · 담당자 A</title>
+          <rect x="290" y="580" width="170" height="72" rx="8" class="c-mask"/>
+          <rect x="290" y="580" width="170" height="72" rx="8" class="c-backend" data-animate="node" style="--step: 11; --flow-node-name: archify-relay-node-14;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(296 586) scale(0.6875)">
+            <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
+          </g>
+          <text data-node-label="" x="375" y="614" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">C TCP 서버</text>
+        <text x="375" y="630" class="t-muted" font-size="9" text-anchor="middle">담당자 A · TCP 1.1·1.2 · 47090</text>
+        <text x="375" y="644" class="t-backend" font-size="7" text-anchor="middle">담당자 A</text>
+        </g>
+
+        <g id="node-agent" data-node-id="agent" data-node-label="E 중앙 에이전트" tabindex="0" role="button" aria-label="E 중앙 에이전트 포커스, 담당자 E · 운반 주문 · 상자 수, WSL2 Ubuntu 24.04 · ROS 2 › 물류 운반: 에이전트·연결부·주행·지도" aria-pressed="false" data-node-kind="backend" data-node-sublabel="담당자 E · 운반 주문 · 상자 수" data-node-tag="담당자 E" data-node-context="WSL2 Ubuntu 24.04 · ROS 2 › 물류 운반: 에이전트·연결부·주행·지도">
+          <title>E 중앙 에이전트 · 담당자 E · 운반 주문 · 상자 수 · WSL2 Ubuntu 24.04 · ROS 2 › 물류 운반: 에이전트·연결부·주행·지도 · 담당자 E</title>
+          <rect x="660" y="400" width="170" height="72" rx="8" class="c-mask"/>
+          <rect x="660" y="400" width="170" height="72" rx="8" class="c-backend" data-animate="node" style="--step: 11; --flow-node-name: archify-relay-node-8;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(666 406) scale(0.6875)">
+            <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
+          </g>
+          <text data-node-label="" x="745" y="434" class="t-primary" font-size="13.5" font-weight="600" text-anchor="middle">E 중앙 에이전트</text>
+        <text x="745" y="450" class="t-muted" font-size="9" text-anchor="middle">담당자 E · 운반 주문 · 상자 수</text>
+        <text x="745" y="464" class="t-backend" font-size="7" text-anchor="middle">담당자 E</text>
+        </g>
+
+        <g id="node-amr" data-node-id="amr" data-node-label="이동 로봇 연결부" tabindex="0" role="button" aria-label="이동 로봇 연결부 포커스, 담당자 A · VDA 연결부 · 들기, WSL2 Ubuntu 24.04 · ROS 2 › 물류 운반: 에이전트·연결부·주행·지도" aria-pressed="false" data-node-kind="backend" data-node-sublabel="담당자 A · VDA 연결부 · 들기" data-node-tag="담당자 A" data-node-context="WSL2 Ubuntu 24.04 · ROS 2 › 물류 운반: 에이전트·연결부·주행·지도">
+          <title>이동 로봇 연결부 · 담당자 A · VDA 연결부 · 들기 · WSL2 Ubuntu 24.04 · ROS 2 › 물류 운반: 에이전트·연결부·주행·지도 · 담당자 A</title>
+          <rect x="910" y="400" width="170" height="72" rx="8" class="c-mask"/>
+          <rect x="910" y="400" width="170" height="72" rx="8" class="c-backend" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-2;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(916 406) scale(0.6875)">
+            <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
+          </g>
+          <text data-node-label="" x="995" y="434" class="t-primary" font-size="12.7" font-weight="600" text-anchor="middle">이동 로봇 연결부</text>
+        <text x="995" y="450" class="t-muted" font-size="9.6" text-anchor="middle">담당자 A · VDA 연결부 · 들기</text>
+        <text x="995" y="464" class="t-backend" font-size="7" text-anchor="middle">담당자 A</text>
+        </g>
+
+        <g id="node-nav" data-node-id="nav" data-node-label="Nav2 묶음" tabindex="0" role="button" aria-label="Nav2 묶음 포커스, 담당자 B · 주행 · 도킹 인식, WSL2 Ubuntu 24.04 · ROS 2 › 물류 운반: 에이전트·연결부·주행·지도" aria-pressed="false" data-node-kind="backend" data-node-sublabel="담당자 B · 주행 · 도킹 인식" data-node-tag="담당자 B" data-node-context="WSL2 Ubuntu 24.04 · ROS 2 › 물류 운반: 에이전트·연결부·주행·지도">
+          <title>Nav2 묶음 · 담당자 B · 주행 · 도킹 인식 · WSL2 Ubuntu 24.04 · ROS 2 › 물류 운반: 에이전트·연결부·주행·지도 · 담당자 B</title>
+          <rect x="1160" y="400" width="170" height="72" rx="8" class="c-mask"/>
+          <rect x="1160" y="400" width="170" height="72" rx="8" class="c-backend" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-9;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(1166 406) scale(0.6875)">
+            <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
+          </g>
+          <text data-node-label="" x="1245" y="434" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">Nav2 묶음</text>
+        <text x="1245" y="450" class="t-muted" font-size="10" text-anchor="middle">담당자 B · 주행 · 도킹 인식</text>
+        <text x="1245" y="464" class="t-backend" font-size="7" text-anchor="middle">담당자 B</text>
+        </g>
+
+        <g id="node-keepout" data-node-id="keepout" data-node-label="keepout 필터" tabindex="0" role="button" aria-label="keepout 필터 포커스, 담당자 D · 창고 지도 · 마스크, WSL2 Ubuntu 24.04 · ROS 2 › 물류 운반: 에이전트·연결부·주행·지도" aria-pressed="false" data-node-kind="backend" data-node-sublabel="담당자 D · 창고 지도 · 마스크" data-node-tag="담당자 D" data-node-context="WSL2 Ubuntu 24.04 · ROS 2 › 물류 운반: 에이전트·연결부·주행·지도">
+          <title>keepout 필터 · 담당자 D · 창고 지도 · 마스크 · WSL2 Ubuntu 24.04 · ROS 2 › 물류 운반: 에이전트·연결부·주행·지도 · 담당자 D</title>
+          <rect x="1160" y="580" width="170" height="72" rx="8" class="c-mask"/>
+          <rect x="1160" y="580" width="170" height="72" rx="8" class="c-backend" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-3;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(1166 586) scale(0.6875)">
+            <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
+          </g>
+          <text data-node-label="" x="1245" y="614" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">keepout 필터</text>
+        <text x="1245" y="630" class="t-muted" font-size="9.3" text-anchor="middle">담당자 D · 창고 지도 · 마스크</text>
+        <text x="1245" y="644" class="t-backend" font-size="7" text-anchor="middle">담당자 D</text>
+        </g>
+
+        <g id="node-dash" data-node-id="dash" data-node-label="D 대시보드" tabindex="0" role="button" aria-label="D 대시보드 포커스, 담당자 C · 조작·영상·지도, Windows 대시보드 › 관제: 화면" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="담당자 C · 조작·영상·지도" data-node-tag="담당자 C" data-node-context="Windows 대시보드 › 관제: 화면">
+          <title>D 대시보드 · 담당자 C · 조작·영상·지도 · Windows 대시보드 › 관제: 화면 · 담당자 C</title>
+          <rect x="165" y="740" width="170" height="72" rx="8" class="c-mask"/>
+          <rect x="165" y="740" width="170" height="72" rx="8" class="c-frontend" data-animate="node" style="--step: 10; --flow-node-name: archify-relay-node-13;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="frontend" class="semantic-sigil s-frontend" transform="translate(171 746) scale(0.6875)">
             <rect x="2" y="3" width="12" height="10" rx="2"/>
             <path d="M2 6.5h12"/>
             <circle cx="4.1" cy="4.8" r=".7" class="sigil-fill"/>
             <circle cx="6.3" cy="4.8" r=".7" class="sigil-fill"/>
           </g>
-          <text data-node-label="" x="1165" y="254" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">D 대시보드</text>
-        <text x="1165" y="270" class="t-muted" font-size="10.5" text-anchor="middle">조작 · 상태 · 영상</text>
+          <text data-node-label="" x="250" y="774" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">D 대시보드</text>
+        <text x="250" y="790" class="t-muted" font-size="10.5" text-anchor="middle">담당자 C · 조작·영상·지도</text>
+        <text x="250" y="804" class="t-frontend" font-size="7" text-anchor="middle">담당자 C</text>
         </g>
 
-        <g id="node-arm" data-node-id="arm" data-node-label="UR5e + 2F-85" tabindex="0" role="button" aria-label="UR5e + 2F-85 포커스, ros2_control, WSL2 Ubuntu 24.04 › Gazebo Harmonic" aria-pressed="false" data-node-kind="cloud" data-node-sublabel="ros2_control" data-node-context="WSL2 Ubuntu 24.04 › Gazebo Harmonic">
-          <title>UR5e + 2F-85 · ros2_control · WSL2 Ubuntu 24.04 › Gazebo Harmonic</title>
-          <rect x="40" y="400" width="170" height="72" rx="8" class="c-mask"/>
-          <rect x="40" y="400" width="170" height="72" rx="8" class="c-cloud" data-animate="node" style="--step: 5; --flow-node-name: archify-relay-node-7;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="cloud" class="semantic-sigil s-cloud" transform="translate(46 406) scale(0.6875)">
-            <path d="M4.3 12.5h7.3a2.4 2.4 0 0 0 .2-4.8 4 4 0 0 0-7.5-1.3A3.1 3.1 0 0 0 4.3 12.5Z"/>
-          </g>
-          <text data-node-label="" x="125" y="434" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">UR5e + 2F-85</text>
-        <text x="125" y="450" class="t-muted" font-size="10.5" text-anchor="middle">ros2_control</text>
-        </g>
-
-        <g id="node-exec" data-node-id="exec" data-node-label="C 분류 실행" tabindex="0" role="button" aria-label="C 분류 실행 포커스, 목표 수신 · 실행기, WSL2 Ubuntu 24.04" aria-pressed="false" data-node-kind="backend" data-node-sublabel="목표 수신 · 실행기" data-node-tag="sim·track" data-node-context="WSL2 Ubuntu 24.04">
-          <title>C 분류 실행 · 목표 수신 · 실행기 · WSL2 Ubuntu 24.04 · sim·track</title>
-          <rect x="290" y="400" width="170" height="72" rx="8" class="c-mask"/>
-          <rect x="290" y="400" width="170" height="72" rx="8" class="c-backend" data-animate="node" style="--step: 3; --flow-node-name: archify-relay-node-4;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(296 406) scale(0.6875)">
-            <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
-          </g>
-          <text data-node-label="" x="375" y="434" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">C 분류 실행</text>
-        <text x="375" y="450" class="t-muted" font-size="10.5" text-anchor="middle">목표 수신 · 실행기</text>
-        <text x="375" y="464" class="t-backend" font-size="7" text-anchor="middle">sim·track</text>
-        </g>
-
-        <g id="node-logi" data-node-id="logi" data-node-label="물류 연동" tabindex="0" role="button" aria-label="물류 연동 포커스, 중앙 에이전트 · 저상형 이동 로봇, WSL2 Ubuntu 24.04" aria-pressed="false" data-node-kind="external" data-node-sublabel="중앙 에이전트 · 저상형 이동 로봇" data-node-tag="예정 · 4~5주" data-node-context="WSL2 Ubuntu 24.04">
-          <title>물류 연동 · 중앙 에이전트 · 저상형 이동 로봇 · WSL2 Ubuntu 24.04 · 예정 · 4~5주</title>
-          <rect x="790" y="400" width="170" height="72" rx="8" class="c-mask"/>
-          <rect x="790" y="400" width="170" height="72" rx="8" class="c-external" data-animate="node" style="--step: 8;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="external" class="semantic-sigil s-external" transform="translate(796 406) scale(0.6875)">
+        <g id="node-broker" data-node-id="broker" data-node-label="MQTT 브로커" tabindex="0" role="button" aria-label="MQTT 브로커 포커스, 담당자 C · localhost:1883, MQTT 브로커 (따로 띄움)" aria-pressed="false" data-node-kind="external" data-node-sublabel="담당자 C · localhost:1883" data-node-tag="담당자 C" data-node-context="MQTT 브로커 (따로 띄움)">
+          <title>MQTT 브로커 · 담당자 C · localhost:1883 · MQTT 브로커 (따로 띄움) · 담당자 C</title>
+          <rect x="910" y="740" width="170" height="72" rx="8" class="c-mask"/>
+          <rect x="910" y="740" width="170" height="72" rx="8" class="c-external" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-7;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="external" class="semantic-sigil s-external" transform="translate(916 746) scale(0.6875)">
             <rect x="2.5" y="5" width="8.5" height="8" rx="1.5"/>
             <path d="M8 2.5h5.5V8M13.5 2.5 7.5 8.5"/>
           </g>
-          <text data-node-label="" x="875" y="434" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">물류 연동</text>
-        <text x="875" y="450" class="t-muted" font-size="8.4" text-anchor="middle">중앙 에이전트 · 저상형 이동 로봇</text>
-        <text x="875" y="464" class="t-external" font-size="7" text-anchor="middle">예정 · 4~5주</text>
-        </g>
-
-        <g id="node-world" data-node-id="world" data-node-label="Gazebo 월드" tabindex="0" role="button" aria-label="Gazebo 월드 포커스, DART · 물리 벨트 · 볼트, WSL2 Ubuntu 24.04 › Gazebo Harmonic" aria-pressed="false" data-node-kind="cloud" data-node-sublabel="DART · 물리 벨트 · 볼트" data-node-context="WSL2 Ubuntu 24.04 › Gazebo Harmonic">
-          <title>Gazebo 월드 · DART · 물리 벨트 · 볼트 · WSL2 Ubuntu 24.04 › Gazebo Harmonic</title>
-          <rect x="40" y="580" width="170" height="72" rx="8" class="c-mask"/>
-          <rect x="40" y="580" width="170" height="72" rx="8" class="c-cloud" data-animate="node" style="--step: 5; --flow-node-name: archify-relay-node-1;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="cloud" class="semantic-sigil s-cloud" transform="translate(46 586) scale(0.6875)">
-            <path d="M4.3 12.5h7.3a2.4 2.4 0 0 0 .2-4.8 4 4 0 0 0-7.5-1.3A3.1 3.1 0 0 0 4.3 12.5Z"/>
-          </g>
-          <text data-node-label="" x="125" y="614" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">Gazebo 월드</text>
-        <text x="125" y="630" class="t-muted" font-size="10.5" text-anchor="middle">DART · 물리 벨트 · 볼트</text>
+          <text data-node-label="" x="995" y="774" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">MQTT 브로커</text>
+        <text x="995" y="790" class="t-muted" font-size="10.5" text-anchor="middle">담당자 C · localhost:1883</text>
+        <text x="995" y="804" class="t-external" font-size="7" text-anchor="middle">담당자 C</text>
         </g>
 
         <!-- Connection labels -->
         <g data-edge-from="cams" data-edge-to="a" data-edge-label="링크 영상" data-edge-key="0" data-edge-id="cams-a">
-          <rect x="223.4" y="236" width="53.199999999999996" height="14" rx="3" class="c-mask"/>
-          <text x="250" y="246" class="t-edge-emphasis" font-size="9.8" font-weight="500" text-anchor="middle">링크 영상</text>
+          <rect x="57.750000000000014" y="159" width="53.199999999999996" height="14" rx="3" class="c-mask"/>
+          <text x="84.35000000000001" y="169" class="t-edge-emphasis" font-size="9.8" font-weight="500" text-anchor="middle">링크 영상</text>
         </g>
         <g data-edge-from="a" data-edge-to="b" data-edge-label="후보 목록" data-edge-key="1" data-edge-id="a-b">
-          <rect x="473.4" y="236" width="53.199999999999996" height="14" rx="3" class="c-mask"/>
-          <text x="500" y="246" class="t-edge-emphasis" font-size="9.8" font-weight="500" text-anchor="middle">후보 목록</text>
+          <rect x="223.4" y="227.95" width="53.199999999999996" height="14" rx="3" class="c-mask"/>
+          <text x="250" y="237.95" class="t-edge-emphasis" font-size="9.8" font-weight="500" text-anchor="middle">후보 목록</text>
         </g>
         <g data-edge-from="b" data-edge-to="exec" data-edge-label="/sort_part" data-edge-key="2" data-edge-id="b-exec">
-          <rect x="513.5" y="416" width="58" height="14" rx="3" class="c-mask"/>
-          <text x="542.5" y="426" class="t-edge-emphasis" font-size="10" font-weight="500" textLength="54" lengthAdjust="spacingAndGlyphs" text-anchor="middle">/sort_part</text>
+          <rect x="297" y="339" width="58" height="14" rx="3" class="c-mask"/>
+          <text x="326" y="349" class="t-edge-emphasis" font-size="10" font-weight="500" textLength="54" lengthAdjust="spacingAndGlyphs" text-anchor="middle">/sort_part</text>
         </g>
         <g data-edge-from="a" data-edge-to="exec" data-edge-label="/a/track_states" data-edge-key="3" data-edge-id="a-exec">
-          <rect x="287" y="339" width="82" height="14" rx="3" class="c-mask"/>
-          <text x="328" y="349" class="t-edge-default" font-size="10" font-weight="500" textLength="78" lengthAdjust="spacingAndGlyphs" text-anchor="middle">/a/track_states</text>
+          <rect x="177" y="396" width="82" height="14" rx="3" class="c-mask"/>
+          <text x="218" y="406" class="t-edge-default" font-size="10" font-weight="500" textLength="78" lengthAdjust="spacingAndGlyphs" text-anchor="middle">/a/track_states</text>
         </g>
         <g data-edge-from="exec" data-edge-to="arm" data-edge-label="팔·그리퍼" data-edge-key="4" data-edge-id="exec-arm">
-          <rect x="223.4" y="416" width="53.199999999999996" height="14" rx="3" class="c-mask"/>
-          <text x="250" y="426" class="t-edge-emphasis" font-size="9.8" font-weight="500" text-anchor="middle">팔·그리퍼</text>
+          <rect x="417.42499999999995" y="356" width="53.199999999999996" height="14" rx="3" class="c-mask"/>
+          <text x="444.025" y="366" class="t-edge-emphasis" font-size="9.8" font-weight="500" text-anchor="middle">팔·그리퍼</text>
         </g>
         <g data-edge-from="world" data-edge-to="exec" data-edge-label="sim 위치" data-edge-key="5" data-edge-id="world-exec">
-          <rect x="350.8" y="524" width="48.4" height="14" rx="3" class="c-mask"/>
-          <text x="375" y="534" class="t-edge-dashed" font-size="9.6" font-weight="500" text-anchor="middle">sim 위치</text>
+          <rect x="483.8" y="396" width="48.4" height="14" rx="3" class="c-mask"/>
+          <text x="508" y="406" class="t-edge-dashed" font-size="9.6" font-weight="500" text-anchor="middle">sim 위치</text>
         </g>
-        <g data-edge-from="cams" data-edge-to="relay" data-edge-label="카메라 영상" data-edge-key="6" data-edge-id="cams-relay">
-          <rect x="176.1" y="56" width="62.8" height="14" rx="3" class="c-mask"/>
-          <text x="207.5" y="66" class="t-edge-default" font-size="9.6" font-weight="500" text-anchor="middle">카메라 영상</text>
+        <g data-edge-from="cams" data-edge-to="relay" data-edge-label="카메라 영상 토픽" data-edge-key="6" data-edge-id="cams-relay">
+          <rect x="22.000000000000007" y="204" width="86.8" height="14" rx="3" class="c-mask"/>
+          <text x="65.4" y="214" class="t-edge-default" font-size="9.3" font-weight="500" text-anchor="middle">카메라 영상 토픽</text>
         </g>
         <g data-edge-from="a" data-edge-to="relay" data-edge-label="검출 주석 영상" data-edge-key="7" data-edge-id="a-relay">
-          <rect x="336.4" y="200" width="77.2" height="14" rx="3" class="c-mask"/>
-          <text x="375" y="210" class="t-edge-dashed" font-size="9.3" font-weight="500" text-anchor="middle">검출 주석 영상</text>
+          <rect x="27.800000000000004" y="429" width="77.2" height="14" rx="3" class="c-mask"/>
+          <text x="66.4" y="439" class="t-edge-dashed" font-size="9.3" font-weight="500" text-anchor="middle">검출 주석 영상</text>
         </g>
         <g data-edge-from="b" data-edge-to="relay" data-edge-label="중심점 영상·결과" data-edge-key="8" data-edge-id="b-relay">
-          <rect x="499.1" y="56" width="86.8" height="14" rx="3" class="c-mask"/>
-          <text x="542.5" y="66" class="t-edge-dashed" font-size="9.3" font-weight="500" text-anchor="middle">중심점 영상·결과</text>
+          <rect x="222.6" y="379" width="86.8" height="14" rx="3" class="c-mask"/>
+          <text x="266" y="389" class="t-edge-dashed" font-size="9.3" font-weight="500" text-anchor="middle">중심점 영상·결과</text>
         </g>
-        <g data-edge-from="relay" data-edge-to="dash" data-edge-label="영상 47092" data-edge-key="9" data-edge-id="relay-dash">
-          <rect x="741" y="26" width="58" height="14" rx="3" class="c-mask"/>
-          <text x="770" y="36" class="t-edge-default" font-size="9.3" font-weight="500" text-anchor="middle">영상 47092</text>
+        <g data-edge-from="relay" data-edge-to="dash" data-edge-label="TCP 47092 영상" data-edge-key="9" data-edge-id="relay-dash">
+          <rect x="97.80000000000001" y="689" width="77.2" height="14" rx="3" class="c-mask"/>
+          <text x="136.4" y="699" class="t-edge-default" font-size="8.9" font-weight="500" text-anchor="middle">TCP 47092 영상</text>
         </g>
-        <g data-edge-from="dash" data-edge-to="tcp" data-edge-label="TCP 1.1·1.2 47090" data-edge-key="10" data-edge-id="dash-tcp">
-          <rect x="974.2" y="236" width="91.6" height="14" rx="3" class="c-mask"/>
-          <text x="1020" y="246" class="t-edge-default" font-size="10" font-weight="500" textLength="87.6" lengthAdjust="spacingAndGlyphs" text-anchor="middle">TCP 1.1·1.2 47090</text>
+        <g data-edge-from="dash" data-edge-to="tcp" data-edge-label="TCP 47090 명령·상태" data-edge-key="10" data-edge-id="dash-tcp">
+          <rect x="255.4" y="720" width="101.2" height="14" rx="3" class="c-mask"/>
+          <text x="306" y="730" class="t-edge-default" font-size="8.8" font-weight="500" text-anchor="middle">TCP 47090 명령·상태</text>
+        </g>
+        <g data-edge-from="agent" data-edge-to="exec" data-edge-label="ROS 놓을 상자 표·상자 수·잠금" data-edge-key="11" data-edge-id="agent-exec">
+          <rect x="485.4" y="446" width="149.2" height="14" rx="3" class="c-mask"/>
+          <text x="560" y="456" class="t-edge-default" font-size="8.8" font-weight="500" text-anchor="middle">ROS 놓을 상자 표·상자 수·잠금</text>
+        </g>
+        <g data-edge-from="agent" data-edge-to="broker" data-edge-label="MQTT 운반 주문·상태" data-edge-key="12" data-edge-id="agent-broker">
+          <rect x="706.8" y="607" width="101.2" height="14" rx="3" class="c-mask"/>
+          <text x="757.4" y="617" class="t-edge-emphasis" font-size="9" font-weight="500" text-anchor="middle">MQTT 운반 주문·상태</text>
+        </g>
+        <g data-edge-from="amr" data-edge-to="broker" data-edge-label="VDA 5050 MQTT · 주문 길" data-edge-key="13" data-edge-id="amr-broker">
+          <rect x="877.6999999999999" y="599" width="120.39999999999999" height="14" rx="3" class="c-mask"/>
+          <text x="937.9" y="609" class="t-edge-emphasis" font-size="8.6" font-weight="500" text-anchor="middle">VDA 5050 MQTT · 주문 길</text>
+        </g>
+        <g data-edge-from="amr" data-edge-to="agent" data-edge-label="구역 잠금" data-edge-key="14" data-edge-id="amr-lock">
+          <rect x="843.4" y="416" width="53.199999999999996" height="14" rx="3" class="c-mask"/>
+          <text x="870" y="426" class="t-edge-default" font-size="9.8" font-weight="500" text-anchor="middle">구역 잠금</text>
+        </g>
+        <g data-edge-from="amr" data-edge-to="nav" data-edge-label="주행·도킹 액션" data-edge-key="15" data-edge-id="amr-nav">
+          <rect x="1081.4" y="416" width="77.2" height="14" rx="3" class="c-mask"/>
+          <text x="1120" y="426" class="t-edge-default" font-size="9.3" font-weight="500" text-anchor="middle">주행·도킹 액션</text>
+        </g>
+        <g data-edge-from="keepout" data-edge-to="nav" data-edge-label="keepout 마스크" data-edge-key="16" data-edge-id="keepout-nav">
+          <rect x="1206.4" y="560" width="77.2" height="14" rx="3" class="c-mask"/>
+          <text x="1245" y="570" class="t-edge-default" font-size="9" font-weight="500" text-anchor="middle">keepout 마스크</text>
+        </g>
+        <g data-edge-from="nav" data-edge-to="amrmodel" data-edge-label="gz 다리: 속도·라이다" data-edge-key="17" data-edge-id="nav-model">
+          <rect x="1199" y="380" width="106" height="14" rx="3" class="c-mask"/>
+          <text x="1252" y="390" class="t-edge-default" font-size="9" font-weight="500" text-anchor="middle">gz 다리: 속도·라이다</text>
+        </g>
+        <g data-edge-from="amr" data-edge-to="amrmodel" data-edge-label="gz 다리: 들기 판" data-edge-key="18" data-edge-id="amr-model">
+          <rect x="1068.6" y="76" width="86.8" height="14" rx="3" class="c-mask"/>
+          <text x="1112" y="86" class="t-edge-default" font-size="9" font-weight="500" text-anchor="middle">gz 다리: 들기 판</text>
+        </g>
+        <g data-edge-from="dash" data-edge-to="broker" data-edge-label="MQTT E 관제·주문 길(켤 때만)" data-edge-key="19" data-edge-id="dash-broker">
+          <rect x="550.3" y="756" width="144.4" height="14" rx="3" class="c-mask"/>
+          <text x="622.5" y="766" class="t-edge-dashed" font-size="8.7" font-weight="500" text-anchor="middle">MQTT E 관제·주문 길(켤 때만)</text>
         </g>
 
         <!-- Boundary labels (foreground masks keep routes out of titles) -->
-        <g data-graph-role="structural-frame-label" data-composition-frame-id="0" data-composition-frame-kind="region" data-composition-frame-label="WSL2 Ubuntu 24.04">
-          <rect data-graph-role="structural-frame-label-mask" x="14" y="20" width="101.8" height="16" rx="3" class="c-mask"/>
-          <text data-boundary-label="" x="18" y="33" class="t-cloud" font-size="9" font-weight="600">WSL2 Ubuntu 24.04</text>
+        <g data-graph-role="structural-frame-label" data-composition-frame-id="0" data-composition-frame-kind="region" data-composition-frame-label="Gazebo 시뮬레이션">
+          <rect data-graph-role="structural-frame-label-mask" x="24" y="19" width="102.78710697419355" height="17" rx="3" class="c-mask"/>
+          <text data-boundary-label="" x="28" y="32.09677519354839" class="t-cloud" font-size="9.096775193548387" font-weight="600">Gazebo 시뮬레이션</text>
         </g>
 
-        <g data-graph-role="structural-frame-label" data-composition-frame-id="1" data-composition-frame-kind="security-group" data-composition-frame-label="Gazebo Harmonic">
-          <rect data-graph-role="structural-frame-label-mask" x="14" y="200" width="91" height="16" rx="3" class="c-mask"/>
-          <text data-boundary-label="" x="18" y="213" class="t-security" font-size="9" font-weight="600">Gazebo Harmonic</text>
+        <g data-graph-role="structural-frame-label" data-composition-frame-id="1" data-composition-frame-kind="region" data-composition-frame-label="WSL2 Ubuntu 24.04 · ROS 2">
+          <rect data-graph-role="structural-frame-label-mask" x="124.95" y="180" width="146.4516279032258" height="17" rx="3" class="c-mask"/>
+          <text data-boundary-label="" x="128.95" y="193.09677519354838" class="t-cloud" font-size="9.096775193548387" font-weight="600">WSL2 Ubuntu 24.04 · ROS 2</text>
         </g>
 
-        <g data-graph-role="structural-frame-label" data-composition-frame-id="2" data-composition-frame-kind="region" data-composition-frame-label="Windows 11">
-          <rect data-graph-role="structural-frame-label-mask" x="1054" y="200" width="64" height="16" rx="3" class="c-mask"/>
-          <text data-boundary-label="" x="1058" y="213" class="t-cloud" font-size="9" font-weight="600">Windows 11</text>
+        <g data-graph-role="structural-frame-label" data-composition-frame-id="2" data-composition-frame-kind="security-group" data-composition-frame-label="분류 셀: 인식·목표·팔 실행">
+          <rect data-graph-role="structural-frame-label-mask" x="124.95" y="199" width="151.90969301935485" height="17" rx="3" class="c-mask"/>
+          <text data-boundary-label="" x="128.95" y="212.09677519354838" class="t-security" font-size="9.096775193548387" font-weight="600">분류 셀: 인식·목표·팔 실행</text>
+        </g>
+
+        <g data-graph-role="structural-frame-label" data-composition-frame-id="3" data-composition-frame-kind="security-group" data-composition-frame-label="관제: TCP·영상 중계">
+          <rect data-graph-role="structural-frame-label-mask" x="147" y="559" width="113.70323720645162" height="17" rx="3" class="c-mask"/>
+          <text data-boundary-label="" x="151" y="572.0967751935484" class="t-security" font-size="9.096775193548387" font-weight="600">관제: TCP·영상 중계</text>
+        </g>
+
+        <g data-graph-role="structural-frame-label" data-composition-frame-id="4" data-composition-frame-kind="security-group" data-composition-frame-label="물류 운반: 에이전트·연결부·주행·지도">
+          <rect data-graph-role="structural-frame-label-mask" x="650" y="379" width="206.49034418064514" height="17" rx="3" class="c-mask"/>
+          <text data-boundary-label="" x="654" y="392.0967751935484" class="t-security" font-size="9.096775193548387" font-weight="600">물류 운반: 에이전트·연결부·주행·지도</text>
+        </g>
+
+        <g data-graph-role="structural-frame-label" data-composition-frame-id="5" data-composition-frame-kind="region" data-composition-frame-label="Windows 대시보드">
+          <rect data-graph-role="structural-frame-label-mask" x="189" y="700" width="97.32904185806451" height="17" rx="3" class="c-mask"/>
+          <text data-boundary-label="" x="193" y="713.0967751935484" class="t-cloud" font-size="9.096775193548387" font-weight="600">Windows 대시보드</text>
+        </g>
+
+        <g data-graph-role="structural-frame-label" data-composition-frame-id="6" data-composition-frame-kind="security-group" data-composition-frame-label="관제: 화면">
+          <rect data-graph-role="structural-frame-label-mask" x="189" y="719" width="64.58065116129032" height="17" rx="3" class="c-mask"/>
+          <text data-boundary-label="" x="193" y="732.0967751935484" class="t-security" font-size="9.096775193548387" font-weight="600">관제: 화면</text>
+        </g>
+
+        <g data-graph-role="structural-frame-label" data-composition-frame-id="7" data-composition-frame-kind="region" data-composition-frame-label="MQTT 브로커 (따로 띄움)">
+          <rect data-graph-role="structural-frame-label-mask" x="894" y="719" width="135.53549767096774" height="17" rx="3" class="c-mask"/>
+          <text data-boundary-label="" x="898" y="732.0967751935484" class="t-cloud" font-size="9.096775193548387" font-weight="600">MQTT 브로커 (따로 띄움)</text>
         </g>
 
         <!-- Legend -->
         <g data-legend="">
-          <text x="40" y="704" class="t-primary" font-size="12" font-weight="650">범례</text>
-          <g data-legend-semantic-kind="frontend" data-legend-x="40" data-legend-baseline="724" data-legend-width="105">
-            <rect x="40" y="715" width="16" height="10" rx="2.5" class="c-frontend" stroke-width="1"/>
-            <text x="62" y="724" class="t-muted" font-size="10" font-weight="500">프런트엔드</text>
+          <text x="40" y="864" class="t-primary" font-size="12" font-weight="650">범례</text>
+          <g data-legend-semantic-kind="frontend" data-legend-x="40" data-legend-baseline="884" data-legend-width="149">
+            <rect x="40" y="875" width="16" height="10" rx="2.5" class="c-frontend" stroke-width="1"/>
+            <text x="62" y="884" class="t-muted" font-size="10" font-weight="500">대시보드(Windows)</text>
           </g>
-          <g data-legend-semantic-kind="backend" data-legend-x="167" data-legend-baseline="724" data-legend-width="81">
-            <rect x="167" y="715" width="16" height="10" rx="2.5" class="c-backend" stroke-width="1"/>
-            <text x="189" y="724" class="t-muted" font-size="10" font-weight="500">백엔드</text>
+          <g data-legend-semantic-kind="backend" data-legend-x="211" data-legend-baseline="884" data-legend-width="124">
+            <rect x="211" y="875" width="16" height="10" rx="2.5" class="c-backend" stroke-width="1"/>
+            <text x="233" y="884" class="t-muted" font-size="10" font-weight="500">프로세스(WSL)</text>
           </g>
-          <g data-legend-semantic-kind="cloud" data-legend-x="270" data-legend-baseline="724" data-legend-width="93">
-            <rect x="270" y="715" width="16" height="10" rx="2.5" class="c-cloud" stroke-width="1"/>
-            <text x="292" y="724" class="t-muted" font-size="10" font-weight="500">클라우드</text>
+          <g data-legend-semantic-kind="cloud" data-legend-x="357" data-legend-baseline="884" data-legend-width="149">
+            <rect x="357" y="875" width="16" height="10" rx="2.5" class="c-cloud" stroke-width="1"/>
+            <text x="379" y="884" class="t-muted" font-size="10" font-weight="500">Gazebo 시뮬레이션</text>
           </g>
-          <g data-legend-semantic-kind="external" data-legend-x="385" data-legend-baseline="724" data-legend-width="68">
-            <rect x="385" y="715" width="16" height="10" rx="2.5" class="c-external" stroke-width="1"/>
-            <text x="407" y="724" class="t-muted" font-size="10" font-weight="500">외부</text>
+          <g data-legend-semantic-kind="external" data-legend-x="528" data-legend-baseline="884" data-legend-width="130">
+            <rect x="528" y="875" width="16" height="10" rx="2.5" class="c-external" stroke-width="1"/>
+            <text x="550" y="884" class="t-muted" font-size="10" font-weight="500">따로 띄우는 것</text>
           </g>
         </g>
       </svg>
