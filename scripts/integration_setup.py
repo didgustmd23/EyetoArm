@@ -12,6 +12,8 @@ E 설정·A 이동 로봇 설정)은 고치지 않는다.
 - Nav2 설정 사본: B 설정에 전역 keepout 필터, 장애물 스캔 토픽(다리 지우기 필터 출력), AMCL 프로필을 덮어쓴다.
 - keepout 필터 서버 설정, 시험용 MQTT 브로커 설정.
 - 중앙 에이전트 설정 폴더의 MQTT 포트가 통합 실행 포트와 같은지 확인한다(E 설정은 고치지 않으므로).
+- 이동 로봇 두 대(#746): 둘째 로봇(amr2)은 노드 설정 사본의 VDA 일련번호만 amr_2로 바꾸고, E 설정 폴더는 실행 폴더에
+  통째로 복사해 amr.serials만 [amr_1, amr_2]로 바꾼다(slots.yaml layout_file은 절대 경로로).
 """
 
 from __future__ import annotations
@@ -198,11 +200,14 @@ def _section(data: dict, key: str) -> dict:
 
 
 def amr_params_copy(src: Path, out: Path, *, root: Path, mqtt_port: int, pallets: list[str],
-                    dock_mode: str, dock_check: str, zone_lock: bool, route_layout: str = "") -> Path:
+                    dock_mode: str, dock_check: str, zone_lock: bool, route_layout: str = "",
+                    serial: str = "") -> Path:
     """창고 판 이동 로봇 노드 설정에 통합 실행 값을 덮어쓴 사본을 쓴다.
 
     route_layout이 비어 있으면 원본의 route_layout_file을 쓰되, 상대 경로면 저장소 최상위 기준 절대 경로로 바꾼다
     (원본은 저장소 최상위에서 띄워야만 파일을 찾는 상대 경로라, 다른 폴더에서 띄워도 되게 함).
+    serial이 있으면 연결부 VDA 일련번호(MQTT 토픽 vda5050/v3/eyetoarm/<serial>/…)를 그 값으로 바꾼다(#746 둘째 로봇).
+    비어 있으면 원본 값(amr_1) 그대로.
     """
     data = yaml.safe_load(src.read_text(encoding="utf-8"))
 
@@ -212,6 +217,8 @@ def amr_params_copy(src: Path, out: Path, *, root: Path, mqtt_port: int, pallets
     conn = _section(data, "/**/vda_connector")
     conn["mqtt_port"] = int(mqtt_port)
     conn["zone_lock_enabled"] = bool(zone_lock)
+    if serial.strip():
+        conn["serial_number"] = serial.strip()
     layout = route_layout.strip() or str(conn.get("route_layout_file", "") or "")
     if layout:
         conn["route_layout_file"] = str(resolve(layout, root))
@@ -299,6 +306,46 @@ def check_agent_port(config_dir: Path, mqtt_port: int) -> None:
     if port != int(mqtt_port):
         raise ValueError(f"중앙 에이전트 설정 {config_dir / 'agent.yaml'}의 mqtt.port {port}가 통합 실행 mqtt_port "
                          f"{mqtt_port}와 다릅니다. 같은 포트의 설정 폴더를 agent_config_dir:=로 넘기세요")
+
+
+def agent_config_copy(src_dir: Path, out_dir: Path, *, serials: list[str]) -> Path:
+    """E 설정 폴더 사본을 out_dir에 만들고 경로를 돌려준다(#746 이동 로봇 두 대, E 원본은 그대로).
+
+    agent.yaml·slots.yaml·thresholds.yaml 셋을 복사하되 두 곳만 바꾼다.
+    - agent.yaml amr.serials = serials(E는 이 목록의 로봇에만 작업을 준다).
+    - slots.yaml layout_file이 상대 경로면 절대 경로로: E는 설정 폴더에서 위로 올라가며 찾는데(config.find_layout),
+      사본 폴더(logs/…)에서는 원본 폴더 기준으로 찾던 파일을 못 찾을 수 있다. 원본 폴더 기준으로 같은 규칙으로 찾는다.
+    serials가 비었거나 이름이 겹치면 ValueError.
+    """
+    names = [s.strip() for s in serials]
+    if not names or any(not s for s in names) or len(set(names)) != len(names):
+        raise ValueError(f"이동 로봇 일련번호 목록이 비었거나 겹칩니다: {serials}")
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    head = f"# 통합 실행 사본(scripts/integration_stack.launch.py가 만듦). 원본: {src_dir}\n"
+
+    # 1) agent.yaml: 일련번호 목록만 바꾼다
+    agent = yaml.safe_load((src_dir / "agent.yaml").read_text(encoding="utf-8"))
+    agent["amr"]["serials"] = names
+    (out_dir / "agent.yaml").write_text(head + yaml.safe_dump(agent, sort_keys=False, allow_unicode=True),
+                                        encoding="utf-8")
+
+    # 2) slots.yaml: layout_file을 원본 폴더 기준으로 찾아 절대 경로로
+    slots = yaml.safe_load((src_dir / "slots.yaml").read_text(encoding="utf-8"))
+    rel = Path(str(slots.get("layout_file", "") or ""))
+    if str(rel) and not rel.is_absolute():
+        here = src_dir.resolve()
+        found = next((d / rel for d in (here, *here.parents) if (d / rel).exists()), None)
+        if found is None:
+            raise FileNotFoundError(f"E slots.yaml layout_file {rel}을 {src_dir}에서 위로 찾지 못했습니다")
+        slots["layout_file"] = str(found)
+    (out_dir / "slots.yaml").write_text(head + yaml.safe_dump(slots, sort_keys=False, allow_unicode=True),
+                                        encoding="utf-8")
+
+    # 3) thresholds.yaml: 그대로(주석까지)
+    (out_dir / "thresholds.yaml").write_text((src_dir / "thresholds.yaml").read_text(encoding="utf-8"),
+                                             encoding="utf-8")
+    return out_dir
 
 
 def parse_names(text: str) -> list[str]:

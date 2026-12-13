@@ -312,11 +312,20 @@ def _include_args(actions, file_name):
     raise AssertionError(f"{file_name} include 없음")
 
 
-def test_integration_default_rate_zero_reaches_c_stack(tmp_path):
-    """통합 실행 기본값은 clock_rate_hz 0.0을 c_stack에 넘긴다(이전과 같은 다리)."""
+def test_integration_default_rate_100_reaches_c_stack(tmp_path):
+    """통합 실행 기본값(#808)은 clock_rate_hz 100.0을 c_stack에 넘긴다(중계기가 솎아 냄)."""
     mod, context = _integration()
 
     args = _include_args(mod.plan(context(), tmp_path), "c_stack.launch.py")
+
+    assert args["clock_rate_hz"] == "100.0"
+
+
+def test_integration_rate_zero_restores_bridge(tmp_path):
+    """clock_rate_hz:=0을 주면 예전처럼 0.0을 c_stack에 넘긴다(다리가 /clock을 그대로 냄)."""
+    mod, context = _integration()
+
+    args = _include_args(mod.plan(context(clock_rate_hz="0"), tmp_path), "c_stack.launch.py")
 
     assert args["clock_rate_hz"] == "0.0"
 
