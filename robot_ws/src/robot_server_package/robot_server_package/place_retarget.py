@@ -20,6 +20,21 @@ from pathlib import Path
 RETARGET_CLASSES = ("BOLT_A", "BOLT_B")   # 상자로 옮기는 종류(너트는 옮기지 않음)
 RETARGET_REASON = "표 바뀜 → 새 상자"       # 실행 기록에 남기는 이유
 
+# #787: 새 놓을 곳을 못 정한 이유 중 표·계획이 바뀌면 풀리는 것. 이 이유일 때만 쥔 채 HOME에서 기다린다.
+# - no_table: 표에서 그 종류 항목이 빠짐(E가 다시 올리면 풀림)
+# - table_stale: 표가 오래됨(E가 다시 보내면 풀림)
+# - class_on_hold: 그 종류가 active = false(대기 파레트가 셀에 닿아 올라오면 풀림, #781 10:16 장면)
+# 기다려도 안 풀리는 이유(goal_generation_unknown·no_bin_for_slot·unknown_zone_slot)는 넣지 않는다.
+WAITABLE_WHYS = frozenset({"no_table", "table_stale", "class_on_hold"})
+
+# #794: 쥔 채 교대 구역을 바꾸다 못 받은 이유 중 기다리면 풀리는 것(이동 로봇이 그 구역 일을 마치면 풀림). #791
+# 실행에서 이동 로봇이 새 구역을 쥐고 있어 2 s 만에 든 채 잠겼다. 이 이유도 HOME에서 같은 상한까지 기다린다.
+# - zone_lock_held_by_other: 다른 쪽(이동 로봇)이 그 구역을 쥠
+# - zone_lock_queued: 넘김 차례를 기다림
+# AGENT_OFF·UNKNOWN_ZONE·LEASE_MISMATCH·서비스 없음 등은 zone_lock_refused로, 기다리지 않는다.
+ZONE_WAIT_WHYS = frozenset({"zone_lock_held_by_other", "zone_lock_queued"})
+ZONE_REFUSED_WHY = "zone_lock_refused"
+
 
 class SlotBinError(ValueError):
     """D 자리 표의 상자 기준값을 읽을 수 없음."""
@@ -39,6 +54,21 @@ class PlaceRetarget:
     slot_id: str
     center_xy_m: tuple[float, float]
     switch_zone: Callable[[], None] | None = None
+
+
+@dataclass(frozen=True)
+class PlaceWait:
+    """#787: 새 놓을 곳을 지금은 못 정했지만 기다리면 풀릴 수 있음. 실행기는 쥔 채 HOME에서 ``wait_s``(SIM 초)까지
+    새 놓을 곳을 다시 묻는다.
+
+    ``begin()``은 기다리기 시작할 때(피더 벨트 멈춤), ``end(result)``는 끝날 때 부른다(result: retargeted·timeout·
+    stopped). ``interrupted()``가 참이면(비상 정지·종료) 바로 그만 기다린다. 취소·STOP은 실행기가 따로 본다.
+    """
+    why: str
+    wait_s: float
+    begin: Callable[[], None] = lambda: None
+    end: Callable[[str], None] = lambda result: None
+    interrupted: Callable[[], bool] = lambda: False
 
 
 def load_slot_bins(path) -> dict[str, dict[str, tuple[float, float]]]:
@@ -83,4 +113,5 @@ def load_slot_bins(path) -> dict[str, dict[str, tuple[float, float]]]:
     return table
 
 
-__all__ = ["PlaceRetarget", "RETARGET_CLASSES", "RETARGET_REASON", "SlotBinError", "load_slot_bins"]
+__all__ = ["PlaceRetarget", "PlaceWait", "RETARGET_CLASSES", "RETARGET_REASON", "SlotBinError", "WAITABLE_WHYS",
+           "ZONE_REFUSED_WHY", "ZONE_WAIT_WHYS", "load_slot_bins"]

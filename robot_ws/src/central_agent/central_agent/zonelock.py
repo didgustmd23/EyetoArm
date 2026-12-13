@@ -60,6 +60,10 @@ def acquire(world: World, zone_id: str, requester: str, serial: str, lease_id: s
             return LockReply(True, lock.lease_id, lock.lease_until_ns, lock.holder)
         _enqueue(lock, requester)
         return LockReply(False, holder=lock.holder, reason='HELD_BY_OTHER')
+    # E-24: E가 푼 임대 번호로 온 갱신은 새 임대로 바꿔 주지 않음(번호 없이 다시 잡게).
+    # 모르는 번호(E를 새로 켬)는 쥔 쪽이 구역 안일 수 있어 예전처럼 새로 준다.
+    if lease_id and lease_id == lock.released_lease_id:
+        return LockReply(False, holder=lock.holder, reason='LEASE_MISMATCH')
     # 비어 있음: 넘김 요청 중이거나 이동 로봇 우선이면 분류 팔에 새 임대를 주지 않음(§7 규칙 3)
     if requester == Holder.ARM and (lock.handover_requested or lock.priority == Holder.AMR):
         _enqueue(lock, requester)
@@ -89,6 +93,7 @@ def grant_to_amr(world: World, zone_id: str, serial: str, now_ns: int,
 
 def force_release(lock: ZoneLock) -> None:
     """planner가 구역 밖임을 확인한 뒤(임대 끝남·작업 끝남) 푼다."""
+    lock.released_lease_id = lock.lease_id
     _clear(lock)
 
 

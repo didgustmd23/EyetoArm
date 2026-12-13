@@ -567,12 +567,26 @@
     "arm_goal": {
       "$comment": "진행 중인 볼트 목표 하나(§14.11). 너트 통과 목표는 싣지 않는다",
       "type": "object",
-      "required": ["goal_id", "part_class", "stage", "since_ms"],
+      "required": ["goal_id", "part_class", "stage", "since_ms", "target"],
       "additionalProperties": false,
       "properties": {
         "goal_id": {"$ref": "#/$defs/uuid_v4"},
         "part_class": {"enum": ["BOLT_A", "BOLT_B"]},
         "stage": {"enum": ["ACCEPTED", "PLANNING", "EXECUTING", "PLACING", "PAUSED"]},
+        "since_ms": {"$ref": "#/$defs/ms"},
+        "target": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/arm_target"}]}
+      }
+    },
+    "arm_target": {
+      "$comment": "팔이 향하는 집기 좌표(§14.11). 작업 좌표 W mm, theta_deg는 볼트 긴 축 0 ≤ θ < 180",
+      "type": "object",
+      "required": ["x_mm", "y_mm", "theta_deg", "source", "since_ms"],
+      "additionalProperties": false,
+      "properties": {
+        "x_mm": {"type": "number"},
+        "y_mm": {"type": "number"},
+        "theta_deg": {"type": "number", "minimum": 0, "exclusiveMaximum": 180},
+        "source": {"enum": ["B", "GRIPPER"]},
         "since_ms": {"$ref": "#/$defs/ms"}
       }
     },

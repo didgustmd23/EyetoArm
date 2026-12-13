@@ -19,7 +19,8 @@ _D_WH = _ROOT / "evaluation" / "logistics" / "map_coords" / "warehouse_slam_v1"
 _AGENT_CFG = _ROOT / "robot_ws" / "src" / "central_agent" / "config"
 _AGENT_WH = _ROOT / "robot_ws" / "src" / "central_agent" / "config_warehouse"   # agent_config_dir 기본값(창고 판)
 _CHANGED = ["scripts/integration_stack.launch.py", "scripts/integration_setup.py", "scripts/c_stack.launch.py",
-            "scripts/sim_sort_cell.launch.py", "tests/unit/test_integration_stack_launch.py", "README.md"]
+            "scripts/sim_sort_cell.launch.py", "tests/unit/test_integration_stack_launch.py", "README.md",
+            "scripts/gz_scene_wait.py", "tests/unit/test_gz_scene_wait.py"]
 
 
 def _load(name, path):
@@ -709,13 +710,22 @@ def test_gui_cmd_matches_sim_sort_cell():
     assert f'cmd={list(mod.GUI_CMD)!r}'.replace("'", '"') in text
 
 
+def _scene_wait(started):
+    """생성 종료 처리기가 돌려준 동작에서 (장면 기다림 프로세스, 그 종료 처리기)."""
+    _, acts = _ros()
+    waits = [a for a in started if isinstance(a, acts.ExecuteProcess) and _text(a.name) == "wait_amr_scene"]
+    handlers = _gui_handlers(started)
+    assert len(waits) == 1 and len(handlers) == 1
+    return waits[0], handlers[0]
+
+
 @pytest.mark.parametrize("cell, world_launch", [("true", "c_stack.launch.py"), ("false", "sim_sort_cell.launch.py")])
-def test_gui_with_amr_starts_after_amr_create(tmp_path, cell, world_launch):
-    """gui·amr 둘 다 켜면 월드 launch 화면은 끄고, 이동 로봇 생성이 끝날 때 한 번만 화면을 띄운다."""
+def test_gui_with_amr_starts_after_amr_in_scene(tmp_path, cell, world_launch):
+    """gui·amr 둘 다 켜면 월드 launch 화면은 끄고, 이동 로봇 생성이 끝나면 장면 기다림 뒤 화면을 한 번만 띄운다(#758)."""
     mod = _launch_module()
     _, acts = _ros()
 
-    actions = mod.plan(_context(mod, gui="true", cell=cell), tmp_path)
+    actions = mod.plan(_context(mod, gui="true", cell=cell, world_name="w758"), tmp_path)
     later = _after_world_actions(actions)
     handlers = _gui_handlers(later)
 
@@ -725,20 +735,40 @@ def test_gui_with_amr_starts_after_amr_create(tmp_path, cell, world_launch):
     spawn_at = next(i for i, a in enumerate(later) if "amr_spawn.launch.py" in _includes([a]))
     assert later.index(handlers[0]) < spawn_at
 
+    # 1) 생성 종료 때는 화면이 아니라 장면 기다림을 띄운다
     assert _call(handlers[0], _exit_event(_ARM_CREATE)) is None
     started = _call(handlers[0], _exit_event(_AMR_CREATE))
-    gui = _gui_processes(started)
+    assert not _gui_processes(started)
+    wait, on_wait = _scene_wait(started)
+    cmd = [_text(c) for c in wait.cmd]
+    assert Path(cmd[1]).name == "gz_scene_wait.py" and Path(cmd[1]).is_file()
+    assert cmd[2:] == ["--world", "w758", "--model", mod.NS, "--timeout-s", str(mod.GUI_WAIT_S)]
+
+    # 2) 기다림이 찾으면 화면을 띄운다
+    gui = _gui_processes(_call(on_wait, _exit_event(cmd, returncode=0)))
     assert len(gui) == 1 and [_text(p) for p in gui[0].cmd] == list(mod.GUI_CMD)
     assert isinstance(gui[0]._ExecuteLocal__on_exit, acts.Shutdown)   # 창을 닫으면 전체를 끔(sim_sort_cell과 같음)
-    group = [a for a in started if isinstance(a, acts.GroupAction)][0]
-    assert group._GroupAction__scoped and group._GroupAction__forwarding
 
     # 두 번째 생성 종료에는 다시 띄우지 않는다
     assert _call(handlers[0], _exit_event(_AMR_CREATE)) is None
 
 
+def test_gui_starts_with_error_when_scene_wait_times_out(tmp_path):
+    """장면 기다림이 상한을 넘겨도 화면은 띄우고, 오류 줄에 상한·종료 코드를 남긴다(#758)."""
+    mod = _launch_module()
+    _, acts = _ros()
+
+    handler = _gui_handlers(_after_world_actions(mod.plan(_context(mod, gui="true"), tmp_path)))[0]
+    _wait, on_wait = _scene_wait(_call(handler, _exit_event(_AMR_CREATE)))
+    started = _call(on_wait, _exit_event(["python3"], returncode=1))
+
+    assert len(_gui_processes(started)) == 1
+    notes = [_text(a.msg) for a in started if isinstance(a, acts.LogInfo)]
+    assert any(n.startswith("오류:") and f"{mod.GUI_WAIT_S} s" in n and "종료 코드 1" in n for n in notes)
+
+
 def test_gui_starts_even_when_amr_create_fails(tmp_path):
-    """생성이 실패해도 화면은 띄우고, 실패 종료 코드를 기록 줄에 남긴다."""
+    """생성이 실패하면 장면 기다림 없이 화면을 바로 띄우고, 실패 종료 코드를 기록 줄에 남긴다."""
     mod = _launch_module()
     _, acts = _ros()
 
@@ -746,6 +776,7 @@ def test_gui_starts_even_when_amr_create_fails(tmp_path):
     started = _call(handler, _exit_event(_AMR_CREATE, returncode=1))
 
     assert len(_gui_processes(started)) == 1
+    assert not _gui_handlers(started)
     notes = [_text(a.msg) for a in started if isinstance(a, acts.LogInfo)]
     assert any("종료 코드 1" in n for n in notes)
 
@@ -1013,3 +1044,72 @@ def test_launch_rejects_bad_sim_max_contacts_before_copy(tmp_path, value):
     with pytest.raises(ValueError, match="sim_max_contacts"):
         mod.plan(_context(mod, sim_max_contacts=value), tmp_path)
     assert not list(tmp_path.glob("*.sdf"))
+
+
+# ── #765 Mesa 우회(MESA_EXTENSION_OVERRIDE) ───────────────────────────────
+
+def _mesa_env(actions):
+    """동작 목록에서 MESA_EXTENSION_OVERRIDE를 넣는 SetEnvironmentVariable 값들."""
+    _, acts = _ros()
+    return [_text(a.value) for a in actions
+            if isinstance(a, acts.SetEnvironmentVariable) and _text(a.name) == "MESA_EXTENSION_OVERRIDE"]
+
+
+def _logs(actions):
+    """동작 목록의 LogInfo 글 모음."""
+    _, acts = _ros()
+    return [_text(a.msg) for a in actions if isinstance(a, acts.LogInfo)]
+
+
+def test_mesa_workaround_default_on():
+    """mesa_mdi_workaround 기본값은 true다."""
+    mod = _launch_module()
+
+    assert dict((n, d) for n, d, _t in mod.ARGUMENTS)["mesa_mdi_workaround"] == "true"
+
+
+def test_mesa_workaround_sets_env_before_children(tmp_path, monkeypatch):
+    """셸 값이 없으면 우회 값을 하위 launch보다 먼저 넣고, 켰다는 기록을 한 줄 남긴다."""
+    monkeypatch.delenv("MESA_EXTENSION_OVERRIDE", raising=False)
+    mod = _launch_module()
+    _, acts = _ros()
+
+    actions = mod.plan(_context(mod), tmp_path)
+
+    assert _mesa_env(actions) == ["-GL_ARB_multi_draw_indirect -GL_ARB_draw_indirect"]
+    index = next(i for i, a in enumerate(actions) if isinstance(a, acts.SetEnvironmentVariable)
+                 and _text(a.name) == "MESA_EXTENSION_OVERRIDE")
+    assert index < min(i for i, a in enumerate(actions) if isinstance(a, acts.GroupAction))
+    assert sum("Mesa 우회 켬" in m for m in _logs(actions)) == 1
+
+
+def test_mesa_workaround_false_leaves_env(tmp_path, monkeypatch):
+    """mesa_mdi_workaround:=false면 변수를 넣지 않고 껐다는 기록만 남긴다."""
+    monkeypatch.delenv("MESA_EXTENSION_OVERRIDE", raising=False)
+    mod = _launch_module()
+
+    actions = mod.plan(_context(mod, mesa_mdi_workaround="false"), tmp_path)
+
+    assert _mesa_env(actions) == []
+    assert sum("Mesa 우회 끔" in m for m in _logs(actions)) == 1
+
+
+def test_mesa_workaround_keeps_shell_value(tmp_path, monkeypatch):
+    """셸에 MESA_EXTENSION_OVERRIDE가 있으면(빈 값 포함) 덮지 않고 그대로 뒀다고 기록한다."""
+    mod = _launch_module()
+    for shell_value in ("-GL_ARB_foo", ""):
+        monkeypatch.setenv("MESA_EXTENSION_OVERRIDE", shell_value)
+
+        actions = mod.plan(_context(mod), tmp_path)
+
+        assert _mesa_env(actions) == []
+        assert sum("그대로 둠" in m for m in _logs(actions)) == 1
+
+
+def test_mesa_workaround_typo_stops(tmp_path):
+    """mesa_mdi_workaround에 오타를 주면 사본을 만들기 전에 멈춘다."""
+    mod = _launch_module()
+
+    with pytest.raises(Exception, match="ture"):
+        mod.plan(_context(mod, mesa_mdi_workaround="ture"), tmp_path / "run")
+    assert not (tmp_path / "run").exists()

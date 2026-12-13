@@ -45,7 +45,7 @@ class ScanFootprintFilter(Node):
         self.declare_parameter('footprint_topic', 'local_costmap/footprint')
         self.declare_parameter('polygon', BODY_POLYGON)
         self.declare_parameter('polygon_frame', 'base_link')
-        self.declare_parameter('polygon_padding', 0.015)
+        self.declare_parameter('polygon_padding', 0.03)       # BA-17: 0.015 → 0.03(근거·대가는 config/scan_filter.yaml)
         self._frame = str(self.get_parameter('polygon_frame').value)
         self._padding = float(self.get_parameter('polygon_padding').value)
         self._polygon = pad_polygon(parse_polygon(str(self.get_parameter('polygon').value)), self._padding)

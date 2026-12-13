@@ -48,6 +48,7 @@ RELEASE_OPEN_RAD = .40                # Q2: open only this far to release (about
                                        # Same controller speed as a full open, so the opening that could kick the
                                        # bolt (pick_bolt_demo RELEASE_STEP note) is unchanged; it just stops earlier.
 RELEASE_DONE_MARGIN_RAD = .02          # Q2: joint within this of the release target = the fingers let go
+PLACE_WAIT_POLL_S = .1                 # #787: 쥔 채 HOME에서 새 놓을 곳을 다시 묻는 간격(SIM 초)
 BIN_ARRIVAL_POLL_S = .02               # Q3: bin arrival = two consecutive samples inside the bin below its rim
 HOME_LIFT_M = .03                      # Q4: rise this much over the bin, then home, in one trajectory
 HOME_LIFT_S = .6                       # Q4: nominal seconds for the rise (HOME keeps its 3 s), both / ARM_SPEED_MULTIPLIER
@@ -169,6 +170,7 @@ class GazeboSortExecutor:
         self.home_after_cancel = lambda: False   # #394: set per goal; a cancel from A/B ends at home
         self.place_table_current = lambda: True  # #535: 놓기 직전 표 세대 확인(목표마다 받음, 설계 §5.4 D7)
         self.place_retarget = lambda: None       # #739: 세대가 다를 때 새 표의 놓을 곳(PlaceRetarget, 못 정하면 None)
+        self.place_wait = lambda: None           # #787: 못 정했을 때 기다릴지(PlaceWait, 안 기다리면 None)
         self._active_grip_target = None
         self._contact_seen = False             # #380: the last close stopped on contact (fingers on a part)
         self._grip_watch = None                # #380: (closer, first result future) watched while the arm moves
@@ -235,9 +237,9 @@ class GazeboSortExecutor:
         self.stop_detector.add(stamp or self._now_ns(), dict(zip(message.name, message.position)))
 
     def _confirm_stopped(self):
-        """Wait until the arm joints stay still for the detector window. The SIM-time limit is measured on
-        the joint samples' own stamps, not the node clock (stale after an idle period, #394 H-ES); a wall
-        guard covers a stopped SIM clock."""
+        """팔 관절이 판정 창 동안 멈춰 있을 때까지 기다린다. SIM 상한은 노드 시계가 아니라 관절 표본의 도장으로
+        잰다(쉰 뒤 노드 시계는 낡음, #394 H-ES). SIM 시계가 멈춘 경우는 벽시계 상한이 막는다.
+        확인을 시작하기 전(목표 사이 쉬는 동안보다 앞)의 표본은 판정기가 끊김 규칙으로 버린다(#776)."""
         self.stop_detector.reset()
         wall_end = time.monotonic() + STOP_LIMIT_NS / 1e9 * STOP_REAL_FACTOR
         while not self.stop_detector.stopped() and time.monotonic() < wall_end:
@@ -306,9 +308,47 @@ class GazeboSortExecutor:
         return self.holding_object
 
     def at_home(self, tolerance=.01):
-        """True when every arm joint is within `tolerance` rad of the fixed home (connects the arm first)."""
+        """모든 팔 관절이 고정 HOME에서 `tolerance` rad 안이면 참(먼저 팔에 연결한다).
+
+        #776: 성공 뒤 기다리지 않고 보낸 HOME 궤적(#463 Q6)이 남아 있으면 먼저 그 결과를 받고 관절값을 새로 받은
+        뒤에 본다. 목표 사이에는 팔 노드를 아무도 spin하지 않아 관절값이 HOME 궤적을 보내던 때(놓기 자세)에 멈춰
+        있기 때문이다. 결과를 제한 시간 안에 받지 못하거나 정지를 확인하지 못하면 SortFailure(STOP_UNCONFIRMED)."""
         self._ensure_arm_home()
+        if self._deferred_arm is not None:
+            self._settle_deferred_home()
         return bool(np.max(np.abs(self.arm.joints() - self.home)) <= tolerance)
+
+    def _settle_deferred_home(self):
+        """#776: 미뤄 둔 HOME 궤적(과 함께 보낸 그리퍼 열기)이 끝나기를 기다리고, 정지 확인으로 관절값을 새로 받는다.
+
+        그리퍼 열기도 기다리는 까닭: HOME 확인 뒤 refresh_hold_from_joint가 그리퍼 관절을 보는데, 열리는 도중
+        값(놓기 각 0.40 rad 등)을 보면 빈손을 쥠으로 잘못 본다.
+        궤적이 성공으로 끝났는지와 상관없이 판단은 새로 받은 관절값으로 한다(at_home이 HOME과 비교).
+        성공이 아니면 기록만 남긴다. 그때는 관절값이 HOME이 아니어서 부르는 쪽이 move_home으로 간다."""
+        limit_s = STOP_LIMIT_NS / 1e9 * STOP_REAL_FACTOR
+        for kind in ("arm", "grip"):
+            handle = self._deferred_arm if kind == "arm" else self._deferred_grip
+            if handle is None:
+                continue
+            result = handle.get_result_async()
+
+            # 아직 도는 중이면 끝나기를 기다린다(HOME 궤적은 수 초, 상한은 정지 확인의 벽시계 상한과 같음)
+            if not result.done():
+                rclpy.spin_until_future_complete(self.node, result, timeout_sec=limit_s)
+            if not result.done():
+                raise SortFailure("STOP_UNCONFIRMED")
+
+            # 끝난 명령은 더 멈출 것이 없으므로 잊는다(halt_deferred가 취소하려 하지 않게)
+            if kind == "arm" and self._deferred_arm is handle:
+                self._deferred_arm = None
+            elif kind == "grip" and self._deferred_grip is handle:
+                self._deferred_grip = None
+            status = getattr(result.result(), "status", None)
+            if status != GoalStatus.STATUS_SUCCEEDED:
+                self.node.get_logger().warning(f"SortPart deferred {kind} ended status={status}; checking joints")
+
+        # 정지 확인이 spin하는 동안 관절값(Arm 구독)도 새로 받는다
+        self._confirm_stopped()
 
     def last_seen_at_home(self, tolerance=.01):
         """#514 B1(get_run의 in_handover_zone): 마지막으로 받은 팔 관절값이 고정 HOME에서 `tolerance` rad 안이면
@@ -643,16 +683,20 @@ class GazeboSortExecutor:
                 *, wait_for_resume: Callable[[], bool] = lambda: False,
                 place_table_current: Callable[[], bool] = lambda: True,
                 place_retarget: Callable[[], object] = lambda: None,
+                place_wait: Callable[[], object] = lambda: None,
                 on_target: Callable[[float, float, float, float], None] | None = None):
         """on_target(x_m, y_m, closing_x, closing_y): 그리퍼 관측을 반영해 팔이 향하는 집기 좌표와 손가락이 닫히는
         방향이 정해질 때마다 부른다(화면 표시용).
         place_retarget()(#739): 놓기 직전 세대가 다를 때 부른다. 새 표의 같은 종류 놓을 곳(PlaceRetarget)을 돌려주면
-        그 상자에 놓고, None이면 예전처럼 PLACE_TABLE_STALE로 실패한다."""
+        그 상자에 놓고, None이면 예전처럼 PLACE_TABLE_STALE로 실패한다.
+        place_wait()(#787): place_retarget()가 None일 때 부른다. PlaceWait를 돌려주면 쥔 채 HOME에서 정한 시간까지 새
+        놓을 곳을 다시 묻고, None이면 기다리지 않는다."""
         self.on_target = on_target
         self.cancel_requested = cancel_requested
         self.home_after_cancel = home_after_cancel
         self.place_table_current = place_table_current
         self.place_retarget = place_retarget
+        self.place_wait = place_wait
         self._check_cancel()
         if goal.goal_kind != "PICK_PLACE" or goal.part_class not in PARTS:
             raise SortFailure("UNSUPPORTED_GOAL_KIND")
@@ -725,6 +769,7 @@ class GazeboSortExecutor:
             self._track = None
             self.place_table_current = lambda: True
             self.place_retarget = lambda: None
+            self.place_wait = lambda: None
             tracker.close()
             try:
                 self._finish_grip()
@@ -1003,31 +1048,31 @@ class GazeboSortExecutor:
 
         새 놓을 곳을 받지 못했거나, 그 xy가 이 종류의 어느 상자 판정에도 맞지 않으면 PLACE_TABLE_STALE로 실패한다.
         교대 구역을 바꿔야 하면 쥔 채 HOME(구역 밖)으로 빠진 뒤 바꾼다. 경로는 부르는 쪽이 지금 자세에서 다시 푼다.
+        #787·#794: 새 놓을 곳이 없거나 새 구역을 이동 로봇이 쥐고 있으면(기다리면 풀릴 이유) HOME에서 기다린다.
         """
-        target = self.place_retarget()
+        # 1) 새 놓을 곳과 구역 바꾸기(구역은 HOME에서). 이동 로봇이 쥐고 있어 못 받으면 아래에서 기다림
+        target, new, failure = self.place_retarget(), None, None
+        if target is not None:
+            new = self._retarget_spot(goal, target, place, spot)
+            if target.switch_zone is not None:
+                failure = self._switch_zone_at_home(target)
+                if failure is not None:
+                    target = None
+
+        # 2) #787·#794: 기다리면 풀릴 이유면 쥔 채 HOME에서 기다린다(못 받으면 target은 None 그대로)
         if target is None:
+            wait = self.place_wait()
+            if wait is None and failure is not None:
+                raise failure
+            if wait is not None:
+                target, new, failure = self._wait_for_place(goal, wait, spot, place, failure)
+        if target is None:
+            if failure is not None:
+                raise failure
             self._event(goal, "place_retarget_refused", from_bin_id=spot.bin_id, why="no_target")
             raise SortFailure("PLACE_TABLE_STALE")
 
-        # 1) 새 놓는 점: xy는 새 상자 기준값, 높이는 옛 상자 바닥 위 높이를 새 상자 바닥에 그대로
-        xy = np.asarray(target.center_xy_m, dtype=float)
-        new_spot = next((s for s in self.bin_layout.for_part(goal.part_class) if s.accepts_place_xy(xy)), None)
-        new_place = None if new_spot is None else np.r_[xy, place[2] - spot.floor_z_m + new_spot.floor_z_m]
-        if new_spot is None or not new_spot.accepts_place_z(new_place[2]):
-            self._event(goal, "place_retarget_refused", from_bin_id=spot.bin_id, why="no_bin_at_target",
-                        table_bin_id=target.bin_id, slot_id=target.slot_id, target_xy_m=xy.tolist())
-            self.node.get_logger().error(f"SortPart PLACE_RETARGET refused goal={goal.goal_id}: no {goal.part_class} "
-                                         f"bin at {np.round(xy, 3).tolist()} (table bin={target.bin_id})")
-            raise SortFailure("PLACE_TABLE_STALE")
-
-        # 2) 구역 바꾸기: 쥔 채 구역 밖(HOME)으로 빠진 뒤 옛 구역 반납·새 구역 받기. 못 받으면 그 사유로 실패
-        if target.switch_zone is not None:
-            self._check_cancel()
-            if self._retreat_z is not None:
-                self._move_vertical(max(self._retreat_z, self.demo.forward(self.chain, self.arm.joints())[2, 3]), 1.5)
-            self._follow([self.home], 3.)
-            target.switch_zone()
-
+        new_place, new_spot = new
         checkpoint["retarget"] = (new_place, new_spot)
         self.node.get_logger().warning(
             f"SortPart PLACE_RETARGET goal={goal.goal_id} part={goal.part_class} {spot.bin_id} -> {new_spot.bin_id} "
@@ -1037,6 +1082,111 @@ class GazeboSortExecutor:
                     slot_id=target.slot_id, from_place_m=np.asarray(place).tolist(), to_place_m=new_place.tolist(),
                     zone_switched=target.switch_zone is not None)
         return new_place, new_spot
+
+    def _retarget_spot(self, goal, target, place, spot):
+        """#739: 새 놓을 곳의 (새 놓는 점, 새 BinSpot). 그 xy가 이 종류의 어느 상자에도 맞지 않으면 PLACE_TABLE_STALE.
+
+        xy는 새 상자 기준값, 높이는 옛 상자 바닥 위 높이를 새 상자 바닥에 그대로 둔다.
+        """
+        xy = np.asarray(target.center_xy_m, dtype=float)
+        new_spot = next((s for s in self.bin_layout.for_part(goal.part_class) if s.accepts_place_xy(xy)), None)
+        new_place = None if new_spot is None else np.r_[xy, place[2] - spot.floor_z_m + new_spot.floor_z_m]
+        if new_spot is None or not new_spot.accepts_place_z(new_place[2]):
+            self._event(goal, "place_retarget_refused", from_bin_id=spot.bin_id, why="no_bin_at_target",
+                        table_bin_id=target.bin_id, slot_id=target.slot_id, target_xy_m=xy.tolist())
+            self.node.get_logger().error(f"SortPart PLACE_RETARGET refused goal={goal.goal_id}: no {goal.part_class} "
+                                         f"bin at {np.round(xy, 3).tolist()} (table bin={target.bin_id})")
+            raise SortFailure("PLACE_TABLE_STALE")
+        return new_place, new_spot
+
+    def _switch_zone_at_home(self, target, retreat=True):
+        """#739: 쥔 채 구역 밖(HOME)으로 빠진 뒤 옛 구역 반납·새 구역 받기. 받으면 None, 못 받으면 그 SortFailure.
+
+        #794: 못 받은 실패는 돌려주기만 한다. 기다리면 풀릴 이유인지는 부르는 쪽이 place_wait()로 묻는다.
+        HOME에서 기다리는 중에는 이미 HOME이므로 retreat=False로 부른다.
+        """
+        self._check_cancel()
+        if retreat:
+            self._retreat_home_holding()
+        try:
+            target.switch_zone()
+        except SortFailure as exc:
+            return exc
+        return None
+
+    def _retreat_home_holding(self):
+        """#739·#787: 쥔 채 위로 빠진 뒤 HOME(교대 구역 밖)으로 간다. 손은 건드리지 않는다."""
+        if self._retreat_z is not None:
+            self._move_vertical(max(self._retreat_z, self.demo.forward(self.chain, self.arm.joints())[2, 3]), 1.5)
+        self._follow([self.home], 3.)
+
+    def _wait_for_place(self, goal, wait, spot, place, failure=None):
+        """#787: 쥔 채 HOME에서 새 놓을 곳을 기다린다. (PlaceRetarget 또는 None, (새 놓는 점, 새 BinSpot) 또는 None,
+        마지막 구역 거절 SortFailure 또는 None)을 돌려준다. target이 None이면 부르는 쪽이 실패한다.
+
+        SIM 시계로 ``wait.wait_s``까지 PLACE_WAIT_POLL_S마다 ``place_retarget()``를 다시 묻는다. SIM 시계가 멈춘 경우는
+        벽시계 상한(wait_s × STOP_REAL_FACTOR)이 막는다. 취소·STOP(cancel_requested)·비상 정지·종료(wait.interrupted)가
+        오면 바로 그만둔다. 시작·끝을 사건 기록(place_wait_start·place_wait_end)과 로그에 한 줄씩 남긴다.
+        #794: 새 놓을 곳이 구역을 바꿔야 하면 여기서 바꾼다(받은 뒤 돌려준 target의 구역은 이미 바뀜). 이동 로봇이
+        쥐고 있으면 계속 기다리고, 다시 물을 수 없는 거절이면 그 실패를 낸다(끝 기록은 refused). 기다리는 중 표가 다시
+        바뀌면 매번 새 표로 다시 정한다.
+        """
+        self._check_cancel()
+        self._retreat_home_holding()
+
+        # 1) 시작: 벨트 멈춤, 기록
+        wait.begin()
+        start_ns = self._now_ns()
+        deadline_ns = start_ns + int(wait.wait_s * 1e9)
+        wall_end = time.monotonic() + wait.wait_s * STOP_REAL_FACTOR
+        self.node.get_logger().info(f"SortPart PLACE_WAIT start goal={goal.goal_id} part={goal.part_class} "
+                                    f"why={wait.why} wait_s={wait.wait_s:g} from_bin={spot.bin_id}")
+        self._event(goal, "place_wait_start", why=wait.why, wait_s=wait.wait_s, from_bin_id=spot.bin_id)
+
+        # 2) 다시 묻기: 받거나, 멈춤이 오거나, 시간이 다 될 때까지
+        target, new, result = None, None, "stopped"      # 예외로 끝나면 멈춤으로 본다
+        try:
+            while True:
+                self.arm.wait(PLACE_WAIT_POLL_S)
+                if self.cancel_requested() or wait.interrupted():
+                    break
+                target = self.place_retarget()
+                if target is None:
+                    failure = None            # 지금 이유는 놓을 곳 없음(끝나면 PLACE_TABLE_STALE)
+                else:
+                    target, new, failure = self._try_wait_target(goal, target, place, spot, failure)
+                    if target is not None:
+                        result = "retargeted"
+                        break
+                if self._now_ns() >= deadline_ns or time.monotonic() >= wall_end:
+                    result = "timeout"
+                    break
+        except SortFailure:
+            result = "refused"
+            raise
+        finally:
+            # 3) 끝: 벨트(받았으면 다시 돎), 기록. 예외로 끝나도 벨트·공급 표시는 돌려 둔다
+            waited_s = max(0, self._now_ns() - start_ns) / 1e9
+            wait.end(result)
+            self.node.get_logger().info(f"SortPart PLACE_WAIT end goal={goal.goal_id} part={goal.part_class} "
+                                        f"result={result} waited_s={waited_s:.2f}")
+            self._event(goal, "place_wait_end", result=result, why=wait.why, waited_s=round(waited_s, 3))
+        return target, new, failure
+
+    def _try_wait_target(self, goal, target, place, spot, failure):
+        """#794: 기다리는 중 받은 새 놓을 곳으로 놓는 점을 정하고, 구역을 바꿔야 하면 바꾼다.
+        (target 또는 None, 놓는 점 또는 None, 마지막 구역 거절)을 돌려준다. 이동 로봇이 쥐고 있으면(다시 물을 거절)
+        target None, 다시 물을 수 없는 거절이면 그 SortFailure를 낸다."""
+        new = self._retarget_spot(goal, target, place, spot)
+        if target.switch_zone is None:
+            return target, new, failure
+
+        refused = self._switch_zone_at_home(target, retreat=False)
+        if refused is None:
+            return target, new, None
+        if self.place_wait() is None:
+            raise refused
+        return None, None, refused
 
     def _rise_before_carry(self, goal, place, place_rotation):
         """#534(#526 rise_first): 들어 올린 자리에서 놓는 높이(공구 = 놓는 점 + 손끝 길이)까지 같은 xy로 곧게 올린 뒤,

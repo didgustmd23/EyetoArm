@@ -28,9 +28,13 @@
 (keepout·장애물 스캔 토픽·AMCL 프로필), keepout 서버 설정, 브로커 설정. 에이전트 상태·사건 기록·C 실행 상태도 이 폴더에 쓴다.
 
 ROS_DOMAIN_ID·GZ_PARTITION은 셸에서 export해도 되고 ros_domain_id:=·gz_partition:=로 줘도 된다(비우면 셸 값 그대로).
+
+Mesa 우회(#765): 기본으로 MESA_EXTENSION_OVERRIDE에 multi-draw-indirect 두 확장 숨김을 넣어 Gazebo 메모리 누수를 피한다.
+셸에 이미 값이 있으면 그대로 두고, mesa_mdi_workaround:=false면 건드리지 않는다.
 """
 
 import importlib.util
+import os
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -67,12 +71,19 @@ AGENT_CFG = ROOT / "robot_ws" / "src" / "central_agent" / "config_warehouse"   #
 D_WH = ROOT / "evaluation" / "logistics" / "map_coords" / "warehouse_slam_v1"   # D 창고 후보(지도·keepout·배치·도킹)
 DDS_PROFILE = ROOT / "config" / "dds" / "fastdds_large_image.xml"
 GUI_CMD = ("gz", "sim", "-g", "--force-version", "8")   # sim_sort_cell.launch.py gazebo_gui와 같은 명령
+# #758 이동 로봇 생성 뒤 서버 장면에 들어오기를 기다리는 벽시계 상한(초). 넘기면 오류 줄을 남기고 화면은 띄움
+GUI_WAIT_S = 60
 NS = "amr1"            # 이동 로봇 이름공간 = Gazebo 모델 이름 = 월드에서 뺄 include 이름
 
 _spec = importlib.util.spec_from_file_location("eyetoarm_integration_setup", SCRIPTS / "integration_setup.py")
 setup = importlib.util.module_from_spec(_spec)
 sys.modules[_spec.name] = setup
 _spec.loader.exec_module(setup)
+
+# #765 Mesa 우회: 분류 셀 단독 실행(sim_sort_cell.launch.py)과 같은 처리를 함께 쓴다(근거는 그 모듈 설명)
+_spec = importlib.util.spec_from_file_location("eyetoarm_mesa_workaround", SCRIPTS / "mesa_workaround.py")
+mesa_workaround = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(mesa_workaround)
 
 # A 인식 Python 고르기(#657, c_stack과 같은 규칙): 분류 셀을 띄우기 전에 여기서 먼저 확인한다
 _spec = importlib.util.spec_from_file_location("eyetoarm_a_python_select", SCRIPTS / "a_python_select.py")
@@ -92,6 +103,7 @@ ARGUMENTS = [
     ("agent", "true", "중앙 에이전트 agent_node(진짜 E)"),
     ("broker", "false", "true면 127.0.0.1 전용 mosquitto를 mqtt_port로 띄움(false면 이미 떠 있는 브로커 사용)"),
     ("gui", "false", "Gazebo 화면"),
+    (mesa_workaround.ARG_NAME, "true", mesa_workaround.ARG_DESCRIPTION + ". 분류 셀(sim_sort_cell)에도 같은 값을 넘김"),
     # 통신·격리
     ("mqtt_port", "1883", "MQTT 포트(연결부·브로커). 에이전트 설정 agent.yaml mqtt.port와 같아야 함"),
     ("ros_domain_id", "", "ROS_DOMAIN_ID. 비우면 셸 값 그대로"),
@@ -169,6 +181,15 @@ def _relay_aux_cameras(context):
     return value
 
 
+def _mesa_actions(context):
+    """Mesa 우회 환경 동작과 시작 기록 한 줄(#765, 공통 처리 scripts/mesa_workaround.py).
+
+    인자가 참이고 실행 셸에 MESA_EXTENSION_OVERRIDE가 없을 때만 우회 값을 넣는다. 셸 값이 있으면(빈 값 포함) 덮지 않고
+    (사용자가 정한 값 우선), 인자가 거짓이면 변수를 건드리지 않는다.
+    """
+    return mesa_workaround.mesa_actions(_on(context, mesa_workaround.ARG_NAME))
+
+
 def _include(path, args):
     """다른 launch 파일을 범위를 막은 묶음 안에서 띄운다.
 
@@ -199,6 +220,10 @@ def plan(context, run_dir):
     cell, amr, agent, broker = (_on(context, n) for n in ("cell", "amr", "agent", "broker"))
     # #747 영상 부하 인자: 오타면 사본을 만들기 전에 멈춘다
     aux_lazy, relay_aux = _on(context, "aux_camera_lazy"), _relay_aux_cameras(context)
+    # #765 Mesa 우회 인자: 오타면 사본을 만들기 전에 멈춘다(환경 동작은 아래 2)에서 넣음)
+    mesa_actions = _mesa_actions(context)
+    # 분류 셀(c_stack → sim_sort_cell)에도 같은 값을 넘긴다: false를 주면 안쪽에서도 꺼져야 실제로 꺼진다
+    mesa_on = str(_on(context, mesa_workaround.ARG_NAME)).lower()
     # #752a /clock 중계기 빈도: 오타·음수면 사본을 만들기 전에 멈춘다. 하위 launch에는 읽은 값을 넘긴다
     clock_rate = str(gz_clock_relay.parse_rate_arg(_value(context, "clock_rate_hz")))
     # #752 월드 부하 인자: 오타·범위 밖이면 사본을 만들기 전에 멈춘다
@@ -247,6 +272,7 @@ def plan(context, run_dir):
     actions += [
         SetEnvironmentVariable("ROS_AUTOMATIC_DISCOVERY_RANGE", "SUBNET"),
         SetEnvironmentVariable("FASTRTPS_DEFAULT_PROFILES_FILE", str(DDS_PROFILE)),
+        *mesa_actions,   # #765: Gazebo 서버·화면이 모두 같은 값을 받게 하위 launch보다 먼저
         AppendEnvironmentVariable("GZ_SIM_RESOURCE_PATH", str(ROOT / "simulation" / "rack_preview" / "models")),
         AppendEnvironmentVariable("GZ_SIM_RESOURCE_PATH", str(ROOT / "simulation" / "models")),
     ]
@@ -282,6 +308,8 @@ def plan(context, run_dir):
             "single_clock": str(agent and _on(context, "c_single_clock")).lower(),
             "place_layout": place_layout,
             "bin_count_file": run_dir / "bin_counts.json", "run_state": run_dir / "sort_run.sqlite3",
+            # c_stack은 이 인자를 선언하지 않고, 범위 안 값이 c_stack이 포함하는 sim_sort_cell까지 그대로 간다
+            mesa_workaround.ARG_NAME: mesa_on,
         }))
         # 물류 연동이면 B 색 상자 관측기도 띄운다: B --place-table은 상자 관측(/b/bin_observations)이 있어야 놓는 점을
         # 정한다(없으면 PLACE_OBS_MISSING로 건너뜀). 관측기 카메라 자세는 sort_cell.sdf 값이고 창고 월드 overview_cam도 같다
@@ -290,14 +318,14 @@ def plan(context, run_dir):
                                           name="b_bin_observer", output="screen"))
     else:
         actions.append(_include(SIM_LAUNCH, {"world": world, "gui": world_gui, "arm": "false",
-                                             "clock_rate_hz": clock_rate}))
+                                             "clock_rate_hz": clock_rate, mesa_workaround.ARG_NAME: mesa_on}))
 
     # 5) 월드가 뜬 뒤에 띄울 것: 이동 로봇·에이전트
     later = []
     if amr:
         # 화면 처리기는 로봇 생성보다 먼저 등록해야 생성 종료를 놓치지 않는다
         if gui_after_amr:
-            later.append(_gui_after_amr_create())
+            later.append(_gui_after_amr_create(world_name))
         later += _amr_actions(context, run_dir, world, world_name, map_yaml, docks, nav2_src, amr_src, connector, mask,
                               profile, port)
     if agent:
@@ -385,10 +413,12 @@ def _gazebo_gui():
                        scoped=True, forwarding=True)
 
 
-def _gui_after_amr_create():
-    """이동 로봇 생성 프로세스가 끝나면 Gazebo 화면을 한 번 띄우는 처리기.
+def _gui_after_amr_create(world_name):
+    """이동 로봇 생성 프로세스가 끝나면 서버 장면에 그 로봇이 들어오기를 기다렸다가 Gazebo 화면을 한 번 띄우는 처리기.
 
-    생성이 실패해도(종료 코드 ≠ 0) 화면은 띄운다: 운영자가 장면을 보고 판단할 수 있게 하고, 실패는 기록으로 남긴다.
+    #758: 생성 프로세스는 서버 대기열에 넣고 곧 끝나서, 서버가 밀리면 실제 생성이 화면 첫 장면보다 늦어 화면에 로봇이
+    안 나왔다. 그래서 장면 정보 서비스로 로봇을 확인한 뒤 띄운다(scripts/gz_scene_wait.py, 벽시계 GUI_WAIT_S 상한).
+    생성이 실패하거나 기다림이 상한을 넘겨도 화면은 띄운다: 운영자가 장면을 보고 판단할 수 있게 하고, 실패는 기록으로 남긴다.
     """
     started = []
 
@@ -398,13 +428,33 @@ def _gui_after_amr_create():
             return None
         started.append(event.returncode)
 
-        if event.returncode == 0:
-            note = f"이동 로봇 {NS} 생성 끝남, Gazebo 화면 시작"
-        else:
+        if event.returncode != 0:
             note = f"이동 로봇 {NS} 생성 실패(종료 코드 {event.returncode}), 장면 확인용으로 Gazebo 화면은 띄움"
-        return [LogInfo(msg=note), _gazebo_gui()]
+            return [LogInfo(msg=note), _gazebo_gui()]
+        return [LogInfo(msg=f"이동 로봇 {NS} 생성 요청 끝남, 서버 장면에 들어오기를 기다린 뒤 Gazebo 화면 시작"),
+                *_gui_after_scene_has_amr(world_name)]
 
     return RegisterEventHandler(OnProcessExit(on_exit=on_exit))
+
+
+def _gui_after_scene_has_amr(world_name, timeout_s=None):
+    """장면 기다림 프로세스와, 그것이 끝나면(찾았든 못 찾았든) 화면을 띄우는 처리기."""
+    timeout_s = GUI_WAIT_S if timeout_s is None else timeout_s
+    wait = ExecuteProcess(
+        cmd=[sys.executable, str(SCRIPTS / "gz_scene_wait.py"), "--world", world_name, "--model", NS,
+             "--timeout-s", str(timeout_s)],
+        name="wait_amr_scene", output="screen")
+
+    def on_exit(event, _context):
+        """찾았으면 그대로, 못 찾았으면 오류 줄을 남기고 화면을 띄운다."""
+        if event.returncode == 0:
+            note = f"서버 장면에 {NS} 확인, Gazebo 화면 시작"
+        else:
+            note = (f"오류: {timeout_s} s 안에 서버 장면에서 {NS}를 못 봄(종료 코드 {event.returncode}), "
+                    "화면에 로봇이 안 보일 수 있음. Gazebo 화면은 띄움")
+        return [LogInfo(msg=note), _gazebo_gui()]
+
+    return [wait, RegisterEventHandler(OnProcessExit(target_action=wait, on_exit=on_exit))]
 
 
 def _after_world(world_name, actions, timeout_s=180):
