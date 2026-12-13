@@ -36,6 +36,16 @@
     # 반드시 저장소 최상위(EyetoArm/)에서 ros2 launch 해야 한다. 다른 폴더에서 띄우면 파일을 못 찾아 연결부가 시작하지 않는다.
     drive_mode: graph
     route_layout_file: evaluation/logistics/map_coords/warehouse_slam_v1/nav2/candidate_layout.yaml
+    # 배터리로 마칠 수 없는 order 거부(#809, A 결정 2026-12-13). E 배정 검사(E-29)의 이중 안전장치.
+    # 필요 = (주행 m × drain + 예상 초 × idle) × (1 + 여유), 주행 m에 충전소 돌아가기 몫 포함. 충전 order는 거부하지 않음.
+    # 창고 판 가장 긴 운반에 충전소 돌아가기를 더해도 여유 50 % 필요량이 잔량 18 %보다 작음(시험 확인)
+    battery_check_enabled: true
+    battery_check_margin_percent: 50.0          # 가안(A 결정 2026-12-13 「가」)
+    battery_check_drain_per_meter: 0.15         # /**/battery drain_per_meter와 같게(시험 확인)
+    battery_check_idle_drain_per_sec: 0.01      # /**/battery idle_drain_per_sec와 같게(시험 확인)
+    battery_check_speed_mps: 0.3                # E agent.yaml est_speed_mps와 같게
+    battery_check_action_s: 30.0                # E agent.yaml est_handling_s와 같게
+    battery_check_charger_node: CHARGER_1
 /**/battery:
   ros__parameters:
     initial_percent: 100.0

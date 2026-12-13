@@ -41,6 +41,10 @@ WH_DIFF = {('/**/vda_connector', 'map_id'), ('/**/battery', 'charger_x'), ('/**/
            ('/**/lift', 'pallets'), ('/**', 'dock_mode'), ('/**/lift', 'dock_check'), ('/**/battery', 'charger_radius')}
 # 창고 판에만 있는 노드 매개변수(#640 길 그래프 주행. 강의실 판은 적지 않아 기본 direct)
 WH_ONLY = {('/**/vda_connector', 'drive_mode'), ('/**/vda_connector', 'route_layout_file')}
+# 창고 판에만 켜는 배터리 검사(#809, 강의실 판은 적지 않아 노드 기본 끔)
+WH_ONLY |= {('/**/vda_connector', f'battery_check_{k}') for k in
+            ('enabled', 'margin_percent', 'drain_per_meter', 'idle_drain_per_sec', 'speed_mps', 'action_s',
+             'charger_node')}
 
 
 def _yaml(path: Path) -> dict:

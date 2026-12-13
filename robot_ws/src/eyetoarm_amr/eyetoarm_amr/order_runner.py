@@ -97,6 +97,8 @@ class Ports:
     order_block: Callable[[], str] = lambda: ''            # 새 order를 막는 이유(''이면 받음, 파레트 밑 BA-05)
     # node로 주행하기 전에 할 일(충전소에서 빠져나오기, #558). 실패면 VDA 오류 사전 → order 실패, 아니면 None
     before_drive: Callable[[str], dict | None] = lambda _node_id: None
+    # order를 배터리로 마칠 수 없는 이유(''이면 받음, #809 battery_check.BatteryCheck). 받기 검사 맨 끝에 부른다
+    battery_check: Callable[[dict], str] = lambda _order: ''
 
 
 class OrderRunner:
@@ -232,6 +234,11 @@ class OrderRunner:
                 raise vm.OrderValidationError(vm.NO_ROUTE_TO_TARGET,
                                               f'node {node["nodeId"]} 좌표 없음(nodePosition·설정 표 모두)',
                                               [('orderId', oid), ('nodeId', node['nodeId'])])
+
+        # 5) 배터리로 마칠 수 없음(#809): 다른 검사를 모두 통과한 order만 길을 펼쳐 계산한다
+        short = self._ports.battery_check(msg)
+        if short:
+            raise vm.OrderValidationError(vm.INSUFFICIENT_BATTERY, short, [('orderId', oid)])
 
     def _accept(self, msg: dict) -> None:
         """order를 받아 상태를 새로 채운다(잠금 쥔 채)."""

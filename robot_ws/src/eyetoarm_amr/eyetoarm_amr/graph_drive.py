@@ -202,6 +202,11 @@ class GraphDriver:
         self._route_seq = 0                    # 주문 길 알림 번호(주행 한 번마다 +1, #721)
 
     @property
+    def graph(self) -> RouteGraph:
+        """주행에 쓰는 길 그래프(배터리 검사가 같은 그래프로 길이를 셈, #809). 읽기만 한다."""
+        return self._graph
+
+    @property
     def drive_in_slots(self) -> dict[str, str]:
         """칸까지 들어가 내려놓는 자리 → 그 접근점(사본)."""
         return dict(self._graph.drive_in_slots)

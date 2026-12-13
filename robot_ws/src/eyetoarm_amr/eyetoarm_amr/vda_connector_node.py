@@ -62,6 +62,7 @@ from std_msgs.msg import String
 from std_srvs.srv import Empty, Trigger
 
 from eyetoarm_amr import vda_messages as vm
+from eyetoarm_amr.battery_check import BatteryCheck, BatteryCheckConfig, RobotPlace
 from eyetoarm_amr.connector_core import ConnectorCore, Sources, TopicConfig
 from eyetoarm_amr.docking import DockConfig, DockedSlot, DockPorts, UnderPallet, charger_before_drive, with_docking
 from eyetoarm_amr.graph_drive import (DRIVE_MODES, HEADING_RETRY_MAX, HEADING_TOLERANCE_RAD,
@@ -164,6 +165,15 @@ class VdaConnectorNode(Node):
             'footprint_padding_m': FOOTPRINT_PADDING_M,       # Nav2 local costmap footprint_padding(기본 0.01)
             # #732: 충전소 dock_robot 성공 뒤 충전 서비스 전에 멈춤을 기다리는 상한(시뮬 시각, graph + 도킹 nav2일 때만)
             'charger_settle_s': 2.0,          # 가안. 0이면 기다리지 않음. 벽시계 상한은 settle_timeout_s
+            # #809: order를 받을 때 배터리로 마칠 수 있는지 검사(E 검사의 이중 안전장치, graph일 때만).
+            # 노드 기본은 끔(강의실 판 그대로), 창고 판 설정에서 켬. 소모율은 battery 절과 같은 값이어야 함
+            'battery_check_enabled': False,
+            'battery_check_margin_percent': 50.0,        # 가안(A 결정 2026-12-13 「가」)
+            'battery_check_drain_per_meter': 0.15,       # battery drain_per_meter와 같게
+            'battery_check_idle_drain_per_sec': 0.01,    # battery idle_drain_per_sec와 같게
+            'battery_check_speed_mps': 0.3,              # E est_speed_mps와 같게
+            'battery_check_action_s': 30.0,              # E est_handling_s와 같게
+            'battery_check_charger_node': 'CHARGER_1',
         }
         for name, value in p.items():
             self.declare_parameter(name, value)
@@ -188,6 +198,7 @@ class VdaConnectorNode(Node):
         # 2) 다른 노드에서 오는 값
         self._lock = threading.Lock()
         self._power = vm.power_supply(0.0, False)
+        self._battery_percent: float | None = None   # 받은 잔량 %(못 받았거나 NaN이면 None, 배터리 검사 #809)
         self._loads: list[dict] = []
         self._load_attached: bool | None = None   # 들기 노드 붙음 상태(None = 못 받음·해석 실패, 도킹 판단용 #551)
         self._position: dict | None = None
@@ -248,7 +259,8 @@ class VdaConnectorNode(Node):
         ports = Ports(navigate=navigate, run_action=with_docking(self._run_action, dock_cfg, dock_ports),
                       zone_lock=self._zone_lock, cancel_navigation=self._cancel_navigation,
                       order_block=under_pallet.order_block,
-                      before_drive=charger_before_drive(dock_cfg, dock_ports))
+                      before_drive=charger_before_drive(dock_cfg, dock_ports),
+                      battery_check=self._make_battery_check(g, docked_slot))
         self._core = ConnectorCore(
             topics, base,
             lambda on_change: OrderRunner(ports, settings.action_map, settings.node_table, on_change,
@@ -336,6 +348,37 @@ class VdaConnectorNode(Node):
             self.get_logger().info('길 그래프 주행 정밀 도착: 정밀 대상 order node로 가는 길의 마지막 navigate에만 '
                                    '(셀 TP_CELL_n, 출하장 TP_SHIP, 충전소 PRE_CHARGER_1)')
         return driver.navigate
+
+    def _make_battery_check(self, g, docked_slot: DockedSlot):
+        """order 받기 배터리 검사(#809). 끔이면 언제나 받는 함수, 켰는데 길 그래프 주행이 아니면 시작하지 않음."""
+        log = self.get_logger()
+        cfg = BatteryCheckConfig(bool(g('battery_check_enabled')), float(g('battery_check_margin_percent')),
+                                 float(g('battery_check_drain_per_meter')),
+                                 float(g('battery_check_idle_drain_per_sec')), float(g('battery_check_speed_mps')),
+                                 float(g('battery_check_action_s')), str(g('battery_check_charger_node')))
+        if not cfg.enabled:
+            log.info('배터리 검사 안 함: battery_check_enabled false(order를 잔량과 견주지 않음)')
+            return lambda _order: ''
+        if self._graph_driver is None:
+            raise ValueError('battery_check_enabled는 drive_mode graph에서만 쓸 수 있음(길 길이를 그래프로 셈)')
+
+        driver = self._graph_driver
+
+        def place() -> RobotPlace:
+            """GraphDriver 출발 node 순서와 같게: 도킹한 자리 > 지난 도착 node > AMCL xy."""
+            slot = docked_slot.node_id
+            if slot and slot in driver.graph.nodes:
+                return RobotPlace(node=slot)
+            if driver.at is not None:
+                return RobotPlace(node=driver.at)
+            pose = self._get_pose()
+            return RobotPlace(xy=None if pose is None else (pose[0], pose[1]))
+
+        check = BatteryCheck(driver.graph, cfg, place, self._get_battery_percent, info=log.info, warn=log.warn,
+                             drive_to_first_node=bool(g('drive_to_first_node')))
+        log.info(f'배터리 검사: 여유 {cfg.margin_percent:g} %, {cfg.drain_per_meter:g} %/m·{cfg.idle_drain_per_sec:g} %/s, '
+                 f'{cfg.speed_mps:g} m/s·동작 {cfg.action_s:g} s, 충전소 {cfg.charger_node}')
+        return check
 
     def _make_lane_guard(self, g, group) -> LaneCostmapGuard | None:
         """줄 직선 동작 앞 지도 지우기(#727). lane_costmap_clear false면 None(시작할 때 한 줄로 남김).
@@ -507,9 +550,11 @@ class VdaConnectorNode(Node):
     def _on_battery(self, msg: BatteryState) -> None:
         """잔량·충전 기억, 충전 여부가 바뀌면 state(VDA 사건)."""
         new = vm.power_supply(msg.percentage, msg.power_supply_status == BatteryState.POWER_SUPPLY_STATUS_CHARGING)
+        known = math.isfinite(msg.percentage)
         with self._lock:
             changed = new['charging'] != self._power['charging']
             self._power = new
+            self._battery_percent = new['stateOfCharge'] if known else None
         if changed:
             self._core.publish_state()
 
@@ -572,6 +617,11 @@ class VdaConnectorNode(Node):
         """powerSupply 사본."""
         with self._lock:
             return dict(self._power)
+
+    def _get_battery_percent(self) -> float | None:
+        """배터리 검사용 잔량 %(battery_state를 못 받았거나 NaN이면 None)."""
+        with self._lock:
+            return self._battery_percent
 
     def _get_pose(self):
         """그래프 주행용 AMCL (x, y, yaw). 모르면 None."""
