@@ -877,3 +877,39 @@ def test_two_idle_robots_never_get_the_same_task():
     w.amrs['amr_1'].last_seen_ns = w.amrs['amr_2'].last_seen_ns = sim.now
     assert _kinds(decide(w, sim.now, PRM)) == [(D.ASSIGN, two.task_id, 'amr_2')]
     assert three.state == T.PENDING                   # 로봇마다 한 tick에 1건
+
+
+# ---- A 요청 E-24·E-27 (2026-12-13) ----
+
+def test_renew_with_lease_e_released_is_refused_e24():
+    sim = Sim()
+    w = sim.world
+    old = sim.arm_lease
+    later = sim.lock.lease_until_ns + SEC
+    w.arm.last_seen_ns = w.amrs['amr_1'].last_seen_ns = later
+    apply(w, decide(w, later, PRM), later, PRM)                 # E가 만료로 풂
+    assert sim.lock.holder == Holder.NONE
+    r = zonelock.acquire(w, Z1, Holder.ARM, '', old, later, PRM.lease_ns)
+    assert not r.granted and r.reason == 'LEASE_MISMATCH'       # 옛 번호 갱신 → 새 임대 아님
+    r = zonelock.acquire(w, Z1, Holder.ARM, '', '', later, PRM.lease_ns)
+    assert r.granted and r.lease_id != old                      # 번호 없이 다시 잡기는 됨
+
+
+def test_unknown_lease_on_free_zone_still_granted_e24():
+    sim = Sim(arm_holds_lock=False)
+    r = zonelock.acquire(sim.world, Z2, Holder.ARM, '', 'L77', sim.now, PRM.lease_ns)
+    assert r.granted                     # E를 새로 켜 모르는 번호: 구역 안일 수 있어 예전처럼 줌
+
+
+def test_standby_not_activated_while_amr_holds_its_zone_e27():
+    sim = Sim()
+    sim.robot_ok = False
+    w = sim.world
+    assert zonelock.grant_to_amr(w, Z2, 'amr_1', sim.now, PRM.lease_ns).granted
+    sim.count('P1', 10)
+    sim.count('P1', 10, 'BOLT_B')
+    sim.tick()
+    assert w.pallets['P2'].state == P.STAGED and not w.place_table['BOLT_A'].active
+    zonelock.force_release(sim.zone(Z2))                        # 로봇이 구역을 놓음
+    sim.tick()
+    assert w.pallets['P2'].state == P.ACTIVE and w.place_table['BOLT_A'].active

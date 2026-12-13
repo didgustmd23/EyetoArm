@@ -312,6 +312,8 @@ def _swap_decisions(world: World, now_ns: int) -> list[Decision]:
     leaving = active if active is not None and registry.pallet_fill(
         world, active.pallet_id) == Fill.FULL else None
     coming = standby[0] if standby and (active is None or leaving is not None) else None
+    if coming is not None and _amr_in_zone(world, slots[coming.slot_id].zone_id):
+        coming = None       # E-27: 이동 로봇이 구역을 놓은 뒤 올림(그동안 그 종류는 HOLD)
     if leaving is not None:
         out.append(Decision(D.DEACTIVATE, pallet_id=leaving.pallet_id))
     if coming is not None:
@@ -371,6 +373,13 @@ def _swap_decisions(world: World, now_ns: int) -> list[Decision]:
             if to is not None:
                 move(Priority.RETURN_EMPTY, p, to, P.EMPTY_READY, plan_of(p))
     return out
+
+
+def _amr_in_zone(world: World, zone_id: str) -> bool:
+    """이동 로봇이 그 구역을 쥐었거나 그 구역 작업이 로봇에 나가 있다(분류 팔이 구역을 못 받음)."""
+    lock = world.zone_locks.get(zone_id)
+    return bool(zone_id) and ((lock is not None and lock.holder == Holder.AMR) or any(
+        t.zone_id == zone_id and t.state in T.ON_ROBOT for t in world.open_tasks()))
 
 
 def _battery_tasks(world: World, avail: dict[str, str], prm: Params) -> list[Decision]:
