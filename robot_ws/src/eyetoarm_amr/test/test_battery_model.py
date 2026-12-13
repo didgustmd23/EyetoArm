@@ -158,6 +158,21 @@ def test_amcl_charging_stops_when_leaving():
     assert b.step(1.0).charging is False
 
 
+def test_warehouse_radius_needs_docking_not_approach_point():
+    """#807 창고 판 반경 0.3 m: 도킹 끝 자세(오차 0.03 m)에서는 충전되고, 접근점(0.65 m)과 주행 허용 0.25 m만큼 다가온 곳(0.40 m)에서는 거부."""
+    cfg = BatteryConfig(charger_x=-6.225, charger_y=3.60, charger_radius=0.3)
+
+    docked = BatteryTracker(cfg)
+    docked.on_map_pose(-6.225 + 0.03, 3.60 - 0.03)
+    assert docked.start_charging() == (True, '충전 시작')
+
+    for y, shown in ((2.95, '0.65'), (3.20, '0.40')):
+        b = BatteryTracker(cfg)
+        b.on_map_pose(-6.225, y)
+        ok, why = b.start_charging()
+        assert ok is False and f'충전소에서 {shown} m' in why
+
+
 def test_bad_pose_source_rejected():
     """모르는 위치 기준은 설정 오류."""
     with pytest.raises(ValueError):

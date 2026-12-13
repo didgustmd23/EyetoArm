@@ -293,9 +293,9 @@ class VdaConnectorNode(Node):
         if not g('route_layout_file'):
             raise ValueError('drive_mode graph에는 route_layout_file(D config/logistics/layout.yaml)이 필요')
 
-        # 1) 그래프(D layout + A 통로 edge 표)와 동작 클라이언트
+        # 1) 그래프(D layout + A 추가 자리 표 + A 통로 edge 표)와 동작 클라이언트
         graph = load_layout_graph(g('route_layout_file'), settings.aisle_edges, settings.straight_lanes,
-                                  settings.turn_allowed_nodes)
+                                  settings.turn_allowed_nodes, settings.extra_layout)
         config = GraphDriveConfig(float(g('straight_speed_mps')), float(g('straight_time_factor')),
                                   float(g('spin_time_allowance_s')), float(g('cell_lane_tolerance_m')),
                                   float(g('departure_tolerance_rad')), float(g('settle_timeout_s')),

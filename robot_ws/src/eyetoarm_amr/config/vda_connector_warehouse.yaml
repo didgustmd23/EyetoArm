@@ -19,6 +19,9 @@ nodes:
   SHIP_2: {x: -5.175, y: -3.00, theta: -1.5708}     # PRE_SHIP_2(SHIP_1을 지나가지 않음)
   CHARGER_1: {x: -6.225, y: 2.95, theta: 1.5708}    # PRE_CHARGER_1
   PARK: {x: -6.225, y: 2.95, theta: 1.5708}         # PRE_PARK = PRE_CHARGER_1, 도킹 없이 대기
+  # #807 이동 로봇 두 대용 대기 자리(797 계획 2, 2026-12-13 A 확정). 옛 PARK는 E·D가 아직 써서 남겨 둠(지울 곳은 #804 목록)
+  PARK_A: {x: -0.30, y: 3.20, theta: 1.5708}        # PRE_PARK_A, 도킹 없이 대기(자리 (−0.30, 3.85) 앞 0.65 m)
+  PARK_B: {x: -1.05, y: 3.20, theta: 1.5708}        # PRE_PARK_B, 도킹 없이 대기(자리 (−1.05, 3.85) 앞 0.65 m)
 action_map:
   pick: lift/{loadId}/pick
   drop: lift/{loadId}/drop
@@ -59,6 +62,16 @@ zone_lock:
 # straight_lanes: 출하 줄 TP_SHIP_k → PRE_SHIP_k → SHIP_k(D: 들어갈 때 전진, 나올 때 후진, 칸마다 따로).
 #   셀 줄 [TP_CELL_k, PRE_CELL_k, CELL_k]는 코드가 layout에서 만든다(가장 가까운 TP_ = TP_CELL_k, +x 방향 0.41 + 0.65 m).
 route_graph:
+  # extra_layout: A가 D 후보 layout에 덧붙이는 자리·접근점(#807). 항목 모양은 D candidate_layout.yaml과 같다.
+  #   대기 자리 두 개 PARK_A·PARK_B는 797 계획 2(2026-12-13 A 확정) 좌표다. D 후보 파일에는 아직 없어 D 파일은 고치지 않고
+  #   여기서만 더한다(시험 A_ONLY_SLOTS). D가 후보에 넣으면 이 표에서 뺀다. 월드 바닥 표시는 sort_warehouse_racks.sdf park_a_mark·park_b_mark.
+  extra_layout:
+    slots:
+      - {slot_id: PARK_A, kind: PARK, vda_node_id: PARK_A, pose: {x: -0.30, y: 3.85, theta: 1.5708}, zone_id: "", transport: true}
+      - {slot_id: PARK_B, kind: PARK, vda_node_id: PARK_B, pose: {x: -1.05, y: 3.85, theta: 1.5708}, zone_id: "", transport: true}
+    approach_points:
+      - {node_id: PRE_PARK_A, slot_id: PARK_A, pose: {x: -0.30, y: 3.20, theta: 1.5708}}
+      - {node_id: PRE_PARK_B, slot_id: PARK_B, pose: {x: -1.05, y: 3.20, theta: 1.5708}}
   aisle_edges:
     - [TP_CELL_1, AISLE_R_F]      # #728 D-20: 옛 TP_CELL_1 ─ AISLE_R_E ─ AISLE_R_F
     - [AISLE_R_F, TP_SHIP_2]
@@ -72,7 +85,14 @@ route_graph:
     - [TP_CELL_2, TP_CELL_1]
     - [AISLE_B_L, PRE_CHARGER_1]
     - [AISLE_B_L, PRE_PARK]
+    # #807 대기 자리 A·B 갈래(A 추가, D 후보 graph에 없음 — 시험 A_ONLY_EDGES). 북쪽 통로 AISLE_B_L ─ AISLE_L_F는 나누지 않고
+    #   통로 끝 AISLE_L_F (−0.60, 2.80)에서 두 접근점으로 비스듬히 navigate(PRE_PARK_A 0.50 m, PRE_PARK_B 0.60 m).
+    #   통로를 AISLE_L_P에서 나누면 북쪽 통로를 지나는 모든 길에 navigate 목표가 하나 더 생겨 한 대 동작이 바뀌므로
+    #   12-14 동결 전에는 나누지 않는다(A 결정 2026-12-13, 나누기는 D-21·E-31 반영 뒤).
+    #   대신 PARK_B에서 서쪽으로 나갈 때는 AISLE_L_F까지 갔다가 돌아 나온다.
+    - [AISLE_L_F, PRE_PARK_A]
+    - [AISLE_L_F, PRE_PARK_B]
   straight_lanes:
     - [TP_SHIP_1, PRE_SHIP_1, SHIP_1]
     - [TP_SHIP_2, PRE_SHIP_2, SHIP_2]
-  turn_allowed_nodes: [PRE_CHARGER_1, PRE_PARK]
+  turn_allowed_nodes: [PRE_CHARGER_1, PRE_PARK, PRE_PARK_A, PRE_PARK_B]   # PRE_PARK_A·B도 빈 로봇만 가는 자리(#807)

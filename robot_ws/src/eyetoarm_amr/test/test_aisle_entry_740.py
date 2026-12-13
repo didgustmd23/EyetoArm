@@ -31,8 +31,8 @@ LOST = (-2.975, 1.0)
 
 
 def wh_graph():
-    """창고 판 길 그래프(통합 실행과 같은 파일)."""
-    return load_layout_graph(str(WH_LAYOUT), WH.aisle_edges, WH.straight_lanes, WH.turn_allowed_nodes)
+    """창고 판 길 그래프(통합 실행과 같은 파일, A 추가 대기 자리 #807 포함)."""
+    return load_layout_graph(str(WH_LAYOUT), WH.aisle_edges, WH.straight_lanes, WH.turn_allowed_nodes, WH.extra_layout)
 
 
 def straight(g, name, xy=LOST):
