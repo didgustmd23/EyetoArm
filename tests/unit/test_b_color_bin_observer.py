@@ -91,6 +91,20 @@ class LayoutRefsTest(unittest.TestCase):
                 self.assertLess(np.hypot(o["center_m"][0] - REFS[key][0], o["center_m"][1] - REFS[key][1]), 0.01)
                 self.assertAlmostEqual(o["plane_z_m"], 0.100)
 
+    def test_shifted_pallet_far_bin_uses_found_occluder(self):
+        """파레트가 어긋나게 놓여도 앞 상자에 가린 먼 상자가 맞음. 표에 먼 상자만 있어도(앞 상자 비활성) 같음."""
+        cell = {k: v for k, v in REFS.items() if k[0] != "CELL_NUT"}
+        for dx, dy in ((0.03, 0.0), (-0.03, 0.0), (0.0, 0.05), (0.0, -0.05)):
+            moved = {k: (x + dx, y + dy, z) for k, (x, y, z) in cell.items()}
+            img = draw_bins([(moved[k], HSV[k[1]]) for k in moved])
+            far = [("BOLT_B", "green", "", 0, "CELL_1"), ("BOLT_A", "blue", "", 0, "CELL_2")]
+            for table in (ob.table_from_refs(cell), far):
+                for o in ob.observe(img, table, refs=cell):
+                    with self.subTest(shift=(dx, dy), rows=len(table), slot=o["slot_id"], part=o["part_class"]):
+                        x, y, _ = moved[(o["slot_id"], o["part_class"])]
+                        self.assertTrue(o["found"])
+                        self.assertLess(np.hypot(o["center_m"][0] - x, o["center_m"][1] - y), 0.005)
+
     def test_bin_far_from_reference_is_not_found(self):
         moved = (REFS[("CELL_1", "BOLT_A")][0] + 0.15, REFS[("CELL_1", "BOLT_A")][1], REFS[("CELL_1", "BOLT_A")][2])   # 0.15 m > r_match
         img = draw_bins([(moved, HSV["BOLT_A"])])
