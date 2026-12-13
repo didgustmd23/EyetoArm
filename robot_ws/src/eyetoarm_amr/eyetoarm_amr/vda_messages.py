@@ -48,6 +48,9 @@ ZONE_LOCK_RELEASE_FAILED = 'ZONE_LOCK_RELEASE_FAILED'
 # 교대 구역 임대 갱신 실패(예상 밖 예외·거절·LEASE_MISMATCH로 임대를 잃음). WARNING, 참조 zoneId·nodeId·reason.
 # 표 9에 해당 항목이 없어 이 프로젝트 이름(이름·등급 가안: A 확정 필요).
 ZONE_LOCK_RENEW_FAILED = 'ZONE_LOCK_RENEW_FAILED'
+# 배터리로 그 order를 마칠 수 없어 거부(#809, A 결정 2026-12-13). WARNING, 참조 orderId.
+# errorDescription에 필요·예상·여유·주행 m·초·잔량 숫자. 표 9에 해당 항목이 없어 이 프로젝트 이름.
+INSUFFICIENT_BATTERY = 'INSUFFICIENT_BATTERY'
 
 UINT32_MAX = 2**32 - 1
 
