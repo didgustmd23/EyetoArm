@@ -57,7 +57,9 @@ ZONE_LOCK_LAYOUT = "config/logistics/layout.yaml"   # #578: 구역 표(D slots[]
 # 도착 뒤 정착·정지 확인 0.3 s를 더함. 측정 근거: 752 step2 0896df11의 「HOME start」→「HOME done」이 SIM 1.80 s.
 # 남은 유효 시간이 이보다 짧으면 HOME·반납·새 구역 잡기를 하기 전에 GOAL_EXPIRED로 바로 거절한다.
 ZONE_SWITCH_HOME_S = 1.8
-PLACE_RETARGET_WAIT_S = 30.   # #787: 쥔 부품의 놓을 곳이 사라졌을 때 HOME에서 새 놓을 곳을 기다리는 SIM 초(0 = 안 기다림)
+# #787: 쥔 부품의 놓을 곳이 사라졌을 때 HOME에서 새 놓을 곳을 기다리는 SIM 초(0 = 안 기다림).
+# #794: 이동 로봇이 구역을 한 번에 쥐는 최대 약 SIM 95 s + 여유로 30 → 120. 벽시계 보호 상한은 ×3 = 360 s.
+PLACE_RETARGET_WAIT_S = 120.
 
 # #514 B1(EA-01, 로봇 실행 설계 §9.1): get_run이 알리는 잠금 원인(E가 정한 이름, A 결정 2026-12-01).
 LOCK_USER_E_STOP = "USER_E_STOP"            # 사용자 ~/e_stop
@@ -1659,7 +1661,8 @@ def main(args=None) -> int:
                         help="#753c: SIM 초 추정, 팔이 HOME이 아닐 때 구역 넘김(HOME·반납·잡기)에 드는 시간. 남은 유효 "
                              f"시간이 이보다 짧으면 넘김 전에 GOAL_EXPIRED로 거절(기본 {ZONE_SWITCH_HOME_S})")
     parser.add_argument("--place-retarget-wait-s", type=float, default=PLACE_RETARGET_WAIT_S,
-                        help="#787: SIM 초, 쥔 부품의 놓을 곳이 사라졌을 때(그 종류 active=false·표 오래됨·표에 없음) "
+                        help="#787·#794: SIM 초, 쥔 부품의 놓을 곳이 사라졌거나(그 종류 active=false·표 오래됨·표에 없음) "
+                             "새 구역을 이동 로봇이 쥐고 있을 때 "
                              f"HOME에서 새 놓을 곳을 기다리는 시간. 0이면 바로 실패(기본 {PLACE_RETARGET_WAIT_S:g})")
     parser.add_argument("--moving-settle-max-s", type=float, default=MOVING_SETTLE_MAX_S,
                         help="#753c: 움직이는 부품을 따라 잡는 단계의 궤적마다 관절 정착을 기다리는 SIM 초 상한. 넘으면 "

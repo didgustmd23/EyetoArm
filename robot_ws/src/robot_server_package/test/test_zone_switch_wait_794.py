@@ -278,7 +278,7 @@ def test_node_waits_for_the_zone_then_places(ros, tmp_path):
         result = t538.run_goal(node, "BOLT_A", 1)
 
         assert result.status == "SUCCEEDED" and not node._estop_latched
-        assert (seen["wait"].why, seen["wait"].wait_s) == ("zone_lock_held_by_other", 30.)
+        assert (seen["wait"].why, seen["wait"].wait_s) == ("zone_lock_held_by_other", SM.PLACE_RETARGET_WAIT_S)
         assert seen["skipped"] and seen["asked_again"]
         assert node._zone_lock.held()[0] == "HZ_CELL_2" and ("HZ_CELL_1", "RELEASE", "L1") in e.actions()
         refused = t538.events_of(events, "zone_lock_goal_refused")
