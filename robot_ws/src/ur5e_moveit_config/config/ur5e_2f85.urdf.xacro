@@ -78,4 +78,14 @@
       <parameters>$(arg simulation_controllers)</parameters>
     </plugin>
   </gazebo>
+
+  <!-- 팔은 world에 고정인데도 받침 메시(base_link_inertia_collision)가 바닥 평면과 늘 접촉점 약 20개를 만들어
+       걸음마다 접촉 풀이 비용이 든다. 그래서 Gazebo에서만 이 collision의 충돌을 끈다(#815·#816 측정 RTF +6.9%).
+       받침 링크는 고정 이음 합치기로 base_link에 들어가므로 reference는 base_link여야 한다(base_link_inertia면 반영 안 됨).
+       <gazebo> 태그라 robot_description URDF의 충돌 모양은 그대로이고 MoveIt 계획은 바뀌지 않는다. -->
+  <gazebo reference="base_link">
+    <collision name="base_link_inertia_collision">
+      <surface><contact><collide_bitmask>0x00</collide_bitmask></contact></surface>
+    </collision>
+  </gazebo>
 </robot>
