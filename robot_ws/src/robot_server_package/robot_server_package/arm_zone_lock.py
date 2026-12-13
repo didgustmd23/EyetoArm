@@ -135,6 +135,8 @@ class EnsureResult:
     zone_id: str = ""
     reason: str = ""
     detail: str = ""
+    code: str = ""          # #794: 화면 알림 사유 코드(WAIT_TIMEOUT·AGENT_OFF 등). 기다리면 풀릴지 가르는 데 쓴다
+    last_wait: str = ""     # #794: code가 WAIT_TIMEOUT이면 마지막 기다림 사유(QUEUED·HELD_BY_OTHER)
 
 
 class ArmZoneLock:
@@ -176,6 +178,11 @@ class ArmZoneLock:
         self._thread: threading.Thread | None = None
 
     # ── 조회 ─────────────────────────────────────────────────────────
+    @property
+    def retry_interval_s(self) -> float:
+        """#794: QUEUED·HELD_BY_OTHER 뒤 다시 묻는 간격(벽시계 초). 쥔 채 HOME에서 기다리는 쪽도 이 간격으로 묻는다."""
+        return self._timing.retry_interval_s
+
     def held(self) -> tuple[str, str, int] | None:
         """쥔 임대 사본 (zone_id, lease_id, lease_until_ns). 없으면 None."""
         with self._lock:
@@ -285,17 +292,21 @@ class ArmZoneLock:
             self._leave_and_release("handover", go_home)
 
     # ── 목표 받기 전 ─────────────────────────────────────────────────
-    def ensure(self, slot_id: str, go_home: Callable[[], bool] | None = None) -> EnsureResult:
+    def ensure(self, slot_id: str, go_home: Callable[[], bool] | None = None, max_wait_s: float | None = None,
+               quiet: bool = False) -> EnsureResult:
         """목표 하나를 받기 전에 그 자리의 구역을 쥐고 있게 한다(실행 잠금을 잡은 쪽에서, 진행 중 목표 없음).
 
         잠금이 필요 없는 자리면 바로 ok. 못 받으면 ok 거짓과 거부 사유.
         go_home(#739): 옛 구역 반납 전 HOME 확인을 이것으로 한다. 놓기 직전 표가 바뀌어 부품을 쥔 채 HOME으로 빠진
         실행기가 구역을 바꿀 때 쓴다(생성 때 받은 확인은 HOME에서 부품을 쥐고 있으면 잠그므로 쓰지 않음).
+        max_wait_s(#794): 새로 요청할 때 QUEUED·HELD_BY_OTHER를 다시 묻는 상한(None이면 설정값, 0이면 한 번만 물음).
+        quiet(#794): 참이면 기다림·기다림 상한 거절을 로그·사건 기록에 남기지 않는다(쥔 채 HOME에서 되풀이해 물을 때,
+        첫 거절은 이미 남겼으므로). 다른 사유의 거절은 그대로 남긴다.
         """
         known, zone = self.zone_for_slot(slot_id)
         if not known:
             self._status("REFUSED", "", "UNKNOWN_SLOT", f"slot_id {slot_id!r}가 구역 표에 없음")
-            return EnsureResult(False, "", REFUSE_UNKNOWN_SLOT, f"slot_id {slot_id!r}가 구역 표에 없음")
+            return EnsureResult(False, "", REFUSE_UNKNOWN_SLOT, f"slot_id {slot_id!r}가 구역 표에 없음", "UNKNOWN_SLOT")
         if not zone:
             return EnsureResult(True, "")
 
@@ -331,11 +342,11 @@ class ArmZoneLock:
             return self._refused(zone, f"RENEW {error}", "", "RENEW_FAILED", error)
 
         # 4) 새로 요청, 받을 때까지(또는 상한까지) 다시 묻기
-        return self._acquire_new(zone)
+        return self._acquire_new(zone, self._timing.max_wait_s if max_wait_s is None else max_wait_s, quiet)
 
-    def _acquire_new(self, zone: str) -> EnsureResult:
+    def _acquire_new(self, zone: str, max_wait_s: float, quiet: bool = False) -> EnsureResult:
         """새 ACQUIRE. QUEUED·HELD_BY_OTHER는 간격을 두고 다시 묻고, 상한을 넘거나 다른 사유면 거부."""
-        deadline = self._monotonic() + self._timing.max_wait_s
+        deadline = self._monotonic() + max_wait_s
         waited_reason = ""
         while True:
             reply = self._request(zone, ACQUIRE, "")
@@ -348,12 +359,17 @@ class ArmZoneLock:
                 code = "SERVICE_TIMEOUT" if reason == "TIMEOUT" else reason
                 return self._refused(zone, reason, reply.detail, code)
             if reason != waited_reason:
-                self._log("info", f"교대 구역 {zone} 기다림: {reason}(쥔 쪽 {reply.holder or '?'})")
+                if not quiet:
+                    self._log("info", f"교대 구역 {zone} 기다림: {reason}(쥔 쪽 {reply.holder or '?'})")
                 self._status("WAITING", zone, reason)
                 waited_reason = reason
             if self._monotonic() + self._timing.retry_interval_s > deadline:
-                return self._refused(zone, f"WAIT_TIMEOUT {self._timing.max_wait_s:g} s, 마지막 {reason}", "",
-                                     "WAIT_TIMEOUT", f"마지막 {reason}")
+                text = f"WAIT_TIMEOUT {max_wait_s:g} s, 마지막 {reason}"
+                if quiet:
+                    # #794: 쥔 채 HOME에서 되풀이해 묻는 중. 화면은 기다림으로 두고 기록은 남기지 않음
+                    return EnsureResult(False, zone, REFUSE_NOT_GRANTED, f"{text} (구역 {zone})", "WAIT_TIMEOUT",
+                                        reason)
+                return self._refused(zone, text, "", "WAIT_TIMEOUT", f"마지막 {reason}", last_wait=reason)
             if self._stop.wait(self._timing.retry_interval_s):
                 return self._refused(zone, "CLIENT_CLOSED", "", "CLIENT_CLOSED")
 
@@ -366,13 +382,14 @@ class ArmZoneLock:
         self._status("HELD", zone)
         return EnsureResult(True, zone)
 
-    def _refused(self, zone: str, reason: str, detail: str, code: str, note: str | None = None) -> EnsureResult:
+    def _refused(self, zone: str, reason: str, detail: str, code: str, note: str | None = None,
+                 last_wait: str = "") -> EnsureResult:
         """못 받음: 기록하고 거부 결과. code·note는 화면에 알릴 사유 코드와 설명(note가 없으면 detail)."""
         self._status("REFUSED", zone, code, detail if note is None else note)
         text = f"{reason}{f' ({detail})' if detail else ''} (구역 {zone})"
         self._log("warn", f"교대 구역 잠금 못 받음: {text}")
         self._record("zone_lock_not_granted", zone_id=zone, reason=reason, detail=detail)
-        return EnsureResult(False, zone, REFUSE_NOT_GRANTED, text)
+        return EnsureResult(False, zone, REFUSE_NOT_GRANTED, text, code, last_wait)
 
     # ── 임대 갱신 ────────────────────────────────────────────────────
     def _renew(self, lease: _Lease) -> bool:

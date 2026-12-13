@@ -119,7 +119,7 @@ def test_executor_stop_during_wait_ends_at_once(monkeypatch, how):
     ex, world, calls, log, spy, _ = waiting_executor(monkeypatch, retarget_after_s=None, wait_s=30.)
     original = ex._wait_for_place
 
-    def wait_for_place(goal, wait, spot):
+    def wait_for_place(goal, wait, *args):
         # 시작 0.5 s 뒤 멈춤이 온다. cancel_requested는 기다리기 시작한 뒤에만 바꾼다(그 전 확인은 그대로 통과)
         def late():
             return spy.start_ns is not None and world.ns - spy.start_ns >= SEC // 2
@@ -132,7 +132,7 @@ def test_executor_stop_during_wait_ends_at_once(monkeypatch, how):
                 real(seconds)
                 spy.stop = late()
             ex.arm.wait = arm_wait
-        return original(goal, wait, spot)
+        return original(goal, wait, *args)
     ex._wait_for_place = wait_for_place
 
     out, _ = base.run_pick(ex, world, base.goal(world))
@@ -352,8 +352,8 @@ def test_node_belt_stops_while_waiting_and_runs_again_after(ros, tmp_path):
 
 
 def test_constructor_and_command_line_reject_bad_wait():
-    """place_retarget_wait_s는 0 이상 유한 수만 받는다(생성자·명령줄), 기본은 30."""
-    assert SM.PLACE_RETARGET_WAIT_S == 30.
+    """place_retarget_wait_s는 0 이상 유한 수만 받는다(생성자·명령줄), 기본은 120(#794)."""
+    assert SM.PLACE_RETARGET_WAIT_S == 120.
     with pytest.raises(ValueError):
         SM.SortGoalReceiver.__init__(object.__new__(SM.SortGoalReceiver), place_retarget_wait_s=-1.)
     with pytest.raises(ValueError):

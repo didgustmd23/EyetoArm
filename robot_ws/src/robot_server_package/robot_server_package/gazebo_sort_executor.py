@@ -1048,34 +1048,31 @@ class GazeboSortExecutor:
 
         새 놓을 곳을 받지 못했거나, 그 xy가 이 종류의 어느 상자 판정에도 맞지 않으면 PLACE_TABLE_STALE로 실패한다.
         교대 구역을 바꿔야 하면 쥔 채 HOME(구역 밖)으로 빠진 뒤 바꾼다. 경로는 부르는 쪽이 지금 자세에서 다시 푼다.
+        #787·#794: 새 놓을 곳이 없거나 새 구역을 이동 로봇이 쥐고 있으면(기다리면 풀릴 이유) HOME에서 기다린다.
         """
-        target = self.place_retarget()
+        # 1) 새 놓을 곳과 구역 바꾸기(구역은 HOME에서). 이동 로봇이 쥐고 있어 못 받으면 아래에서 기다림
+        target, new, failure = self.place_retarget(), None, None
+        if target is not None:
+            new = self._retarget_spot(goal, target, place, spot)
+            if target.switch_zone is not None:
+                failure = self._switch_zone_at_home(target)
+                if failure is not None:
+                    target = None
+
+        # 2) #787·#794: 기다리면 풀릴 이유면 쥔 채 HOME에서 기다린다(못 받으면 target은 None 그대로)
         if target is None:
-            # #787: 기다리면 풀릴 이유면 쥔 채 HOME에서 새 놓을 곳을 기다린다(못 받으면 None 그대로)
             wait = self.place_wait()
+            if wait is None and failure is not None:
+                raise failure
             if wait is not None:
-                target = self._wait_for_place(goal, wait, spot)
+                target, new, failure = self._wait_for_place(goal, wait, spot, place, failure)
         if target is None:
+            if failure is not None:
+                raise failure
             self._event(goal, "place_retarget_refused", from_bin_id=spot.bin_id, why="no_target")
             raise SortFailure("PLACE_TABLE_STALE")
 
-        # 1) 새 놓는 점: xy는 새 상자 기준값, 높이는 옛 상자 바닥 위 높이를 새 상자 바닥에 그대로
-        xy = np.asarray(target.center_xy_m, dtype=float)
-        new_spot = next((s for s in self.bin_layout.for_part(goal.part_class) if s.accepts_place_xy(xy)), None)
-        new_place = None if new_spot is None else np.r_[xy, place[2] - spot.floor_z_m + new_spot.floor_z_m]
-        if new_spot is None or not new_spot.accepts_place_z(new_place[2]):
-            self._event(goal, "place_retarget_refused", from_bin_id=spot.bin_id, why="no_bin_at_target",
-                        table_bin_id=target.bin_id, slot_id=target.slot_id, target_xy_m=xy.tolist())
-            self.node.get_logger().error(f"SortPart PLACE_RETARGET refused goal={goal.goal_id}: no {goal.part_class} "
-                                         f"bin at {np.round(xy, 3).tolist()} (table bin={target.bin_id})")
-            raise SortFailure("PLACE_TABLE_STALE")
-
-        # 2) 구역 바꾸기: 쥔 채 구역 밖(HOME)으로 빠진 뒤 옛 구역 반납·새 구역 받기. 못 받으면 그 사유로 실패
-        if target.switch_zone is not None:
-            self._check_cancel()
-            self._retreat_home_holding()
-            target.switch_zone()
-
+        new_place, new_spot = new
         checkpoint["retarget"] = (new_place, new_spot)
         self.node.get_logger().warning(
             f"SortPart PLACE_RETARGET goal={goal.goal_id} part={goal.part_class} {spot.bin_id} -> {new_spot.bin_id} "
@@ -1086,18 +1083,53 @@ class GazeboSortExecutor:
                     zone_switched=target.switch_zone is not None)
         return new_place, new_spot
 
+    def _retarget_spot(self, goal, target, place, spot):
+        """#739: 새 놓을 곳의 (새 놓는 점, 새 BinSpot). 그 xy가 이 종류의 어느 상자에도 맞지 않으면 PLACE_TABLE_STALE.
+
+        xy는 새 상자 기준값, 높이는 옛 상자 바닥 위 높이를 새 상자 바닥에 그대로 둔다.
+        """
+        xy = np.asarray(target.center_xy_m, dtype=float)
+        new_spot = next((s for s in self.bin_layout.for_part(goal.part_class) if s.accepts_place_xy(xy)), None)
+        new_place = None if new_spot is None else np.r_[xy, place[2] - spot.floor_z_m + new_spot.floor_z_m]
+        if new_spot is None or not new_spot.accepts_place_z(new_place[2]):
+            self._event(goal, "place_retarget_refused", from_bin_id=spot.bin_id, why="no_bin_at_target",
+                        table_bin_id=target.bin_id, slot_id=target.slot_id, target_xy_m=xy.tolist())
+            self.node.get_logger().error(f"SortPart PLACE_RETARGET refused goal={goal.goal_id}: no {goal.part_class} "
+                                         f"bin at {np.round(xy, 3).tolist()} (table bin={target.bin_id})")
+            raise SortFailure("PLACE_TABLE_STALE")
+        return new_place, new_spot
+
+    def _switch_zone_at_home(self, target, retreat=True):
+        """#739: 쥔 채 구역 밖(HOME)으로 빠진 뒤 옛 구역 반납·새 구역 받기. 받으면 None, 못 받으면 그 SortFailure.
+
+        #794: 못 받은 실패는 돌려주기만 한다. 기다리면 풀릴 이유인지는 부르는 쪽이 place_wait()로 묻는다.
+        HOME에서 기다리는 중에는 이미 HOME이므로 retreat=False로 부른다.
+        """
+        self._check_cancel()
+        if retreat:
+            self._retreat_home_holding()
+        try:
+            target.switch_zone()
+        except SortFailure as exc:
+            return exc
+        return None
+
     def _retreat_home_holding(self):
         """#739·#787: 쥔 채 위로 빠진 뒤 HOME(교대 구역 밖)으로 간다. 손은 건드리지 않는다."""
         if self._retreat_z is not None:
             self._move_vertical(max(self._retreat_z, self.demo.forward(self.chain, self.arm.joints())[2, 3]), 1.5)
         self._follow([self.home], 3.)
 
-    def _wait_for_place(self, goal, wait, spot):
-        """#787: 쥔 채 HOME에서 새 놓을 곳을 기다린다. 받으면 PlaceRetarget, 못 받으면 None(부르는 쪽이 실패).
+    def _wait_for_place(self, goal, wait, spot, place, failure=None):
+        """#787: 쥔 채 HOME에서 새 놓을 곳을 기다린다. (PlaceRetarget 또는 None, (새 놓는 점, 새 BinSpot) 또는 None,
+        마지막 구역 거절 SortFailure 또는 None)을 돌려준다. target이 None이면 부르는 쪽이 실패한다.
 
         SIM 시계로 ``wait.wait_s``까지 PLACE_WAIT_POLL_S마다 ``place_retarget()``를 다시 묻는다. SIM 시계가 멈춘 경우는
         벽시계 상한(wait_s × STOP_REAL_FACTOR)이 막는다. 취소·STOP(cancel_requested)·비상 정지·종료(wait.interrupted)가
         오면 바로 그만둔다. 시작·끝을 사건 기록(place_wait_start·place_wait_end)과 로그에 한 줄씩 남긴다.
+        #794: 새 놓을 곳이 구역을 바꿔야 하면 여기서 바꾼다(받은 뒤 돌려준 target의 구역은 이미 바뀜). 이동 로봇이
+        쥐고 있으면 계속 기다리고, 다시 물을 수 없는 거절이면 그 실패를 낸다(끝 기록은 refused). 기다리는 중 표가 다시
+        바뀌면 매번 새 표로 다시 정한다.
         """
         self._check_cancel()
         self._retreat_home_holding()
@@ -1112,19 +1144,26 @@ class GazeboSortExecutor:
         self._event(goal, "place_wait_start", why=wait.why, wait_s=wait.wait_s, from_bin_id=spot.bin_id)
 
         # 2) 다시 묻기: 받거나, 멈춤이 오거나, 시간이 다 될 때까지
-        target, result = None, "stopped"      # 예외로 끝나면 멈춤으로 본다
+        target, new, result = None, None, "stopped"      # 예외로 끝나면 멈춤으로 본다
         try:
             while True:
                 self.arm.wait(PLACE_WAIT_POLL_S)
                 if self.cancel_requested() or wait.interrupted():
                     break
                 target = self.place_retarget()
-                if target is not None:
-                    result = "retargeted"
-                    break
+                if target is None:
+                    failure = None            # 지금 이유는 놓을 곳 없음(끝나면 PLACE_TABLE_STALE)
+                else:
+                    target, new, failure = self._try_wait_target(goal, target, place, spot, failure)
+                    if target is not None:
+                        result = "retargeted"
+                        break
                 if self._now_ns() >= deadline_ns or time.monotonic() >= wall_end:
                     result = "timeout"
                     break
+        except SortFailure:
+            result = "refused"
+            raise
         finally:
             # 3) 끝: 벨트(받았으면 다시 돎), 기록. 예외로 끝나도 벨트·공급 표시는 돌려 둔다
             waited_s = max(0, self._now_ns() - start_ns) / 1e9
@@ -1132,7 +1171,22 @@ class GazeboSortExecutor:
             self.node.get_logger().info(f"SortPart PLACE_WAIT end goal={goal.goal_id} part={goal.part_class} "
                                         f"result={result} waited_s={waited_s:.2f}")
             self._event(goal, "place_wait_end", result=result, why=wait.why, waited_s=round(waited_s, 3))
-        return target
+        return target, new, failure
+
+    def _try_wait_target(self, goal, target, place, spot, failure):
+        """#794: 기다리는 중 받은 새 놓을 곳으로 놓는 점을 정하고, 구역을 바꿔야 하면 바꾼다.
+        (target 또는 None, 놓는 점 또는 None, 마지막 구역 거절)을 돌려준다. 이동 로봇이 쥐고 있으면(다시 물을 거절)
+        target None, 다시 물을 수 없는 거절이면 그 SortFailure를 낸다."""
+        new = self._retarget_spot(goal, target, place, spot)
+        if target.switch_zone is None:
+            return target, new, failure
+
+        refused = self._switch_zone_at_home(target, retreat=False)
+        if refused is None:
+            return target, new, None
+        if self.place_wait() is None:
+            raise refused
+        return None, None, refused
 
     def _rise_before_carry(self, goal, place, place_rotation):
         """#534(#526 rise_first): 들어 올린 자리에서 놓는 높이(공구 = 놓는 점 + 손끝 길이)까지 같은 xy로 곧게 올린 뒤,

@@ -34,11 +34,11 @@ from .sort_event_log import SortEventLog
 from .bin_count import DEFAULT_BIN_IDS, BinCounter
 from .bin_layout import BinLayoutError, load_layout
 from .place_table import PLACE_TABLE_TOPIC, PlaceTableError, PlaceTableView
-from .place_retarget import (RETARGET_REASON, WAITABLE_WHYS, PlaceRetarget, PlaceWait, SlotBinError,
-                             load_slot_bins)
+from .place_retarget import (RETARGET_REASON, WAITABLE_WHYS, ZONE_REFUSED_WHY, ZONE_WAIT_WHYS, PlaceRetarget,
+                             PlaceWait, SlotBinError, load_slot_bins)
 from .sim_clock import SimClock
-from .arm_zone_lock import (ZONE_LOCK_STATE_TOPIC, ArmZoneLock, ArmZoneLockTiming, RosArmZoneLockCall,
-                            ZoneTableError, load_zone_table)
+from .arm_zone_lock import (WAIT_REASONS, ZONE_LOCK_STATE_TOPIC, ArmZoneLock, ArmZoneLockTiming,
+                            RosArmZoneLockCall, ZoneTableError, load_zone_table)
 
 
 ACTION_NAME = "/sort_part"
@@ -57,7 +57,9 @@ ZONE_LOCK_LAYOUT = "config/logistics/layout.yaml"   # #578: 구역 표(D slots[]
 # 도착 뒤 정착·정지 확인 0.3 s를 더함. 측정 근거: 752 step2 0896df11의 「HOME start」→「HOME done」이 SIM 1.80 s.
 # 남은 유효 시간이 이보다 짧으면 HOME·반납·새 구역 잡기를 하기 전에 GOAL_EXPIRED로 바로 거절한다.
 ZONE_SWITCH_HOME_S = 1.8
-PLACE_RETARGET_WAIT_S = 30.   # #787: 쥔 부품의 놓을 곳이 사라졌을 때 HOME에서 새 놓을 곳을 기다리는 SIM 초(0 = 안 기다림)
+# #787: 쥔 부품의 놓을 곳이 사라졌을 때 HOME에서 새 놓을 곳을 기다리는 SIM 초(0 = 안 기다림).
+# #794: 이동 로봇이 구역을 한 번에 쥐는 최대 약 SIM 95 s + 여유로 30 → 120. 벽시계 보호 상한은 ×3 = 360 s.
+PLACE_RETARGET_WAIT_S = 120.
 
 # #514 B1(EA-01, 로봇 실행 설계 §9.1): get_run이 알리는 잠금 원인(E가 정한 이름, A 결정 2026-12-01).
 LOCK_USER_E_STOP = "USER_E_STOP"            # 사용자 ~/e_stop
@@ -1195,7 +1197,7 @@ class SortGoalReceiver(Node):
             if not known:
                 why = "unknown_zone_slot"
             elif zone and (held is None or held[0] != zone):
-                switch = lambda: self._switch_zone_holding(request, entry.slot_id)  # noqa: E731
+                switch = lambda: self._switch_zone_holding(request, entry.slot_id, place_state)  # noqa: E731
 
         if why:
             # #787: HOME에서 기다리며 다시 물을 때 같은 이유를 0.1 s마다 남기지 않도록 이유가 바뀔 때만 기록
@@ -1210,20 +1212,35 @@ class SortGoalReceiver(Node):
 
         place_state.pop("refused_why", None)
         place_state["generation"] = entry.generation
-        self._record("place_retarget", goal_id=request.goal_id, part_class=part_class, reason=RETARGET_REASON,
-                     goal_generation=int(request.place_table_generation), table_bin_id=entry.bin_id,
-                     place_table_generation=entry.generation, pallet_id=entry.pallet_id, slot_id=entry.slot_id,
-                     center_xy_m=list(center), zone_switch=switch is not None)
+        # #794: 구역을 기다리며 같은 자리를 되풀이해 정할 때는 한 번만 기록
+        key = (entry.generation, entry.bin_id, entry.slot_id)
+        if place_state.get("retarget_key") != key:
+            self._record("place_retarget", goal_id=request.goal_id, part_class=part_class, reason=RETARGET_REASON,
+                         goal_generation=int(request.place_table_generation), table_bin_id=entry.bin_id,
+                         place_table_generation=entry.generation, pallet_id=entry.pallet_id, slot_id=entry.slot_id,
+                         center_xy_m=list(center), zone_switch=switch is not None)
+        place_state["retarget_key"] = key
         return PlaceRetarget(part_class, entry.generation, entry.bin_id, entry.pallet_id, entry.slot_id,
                              center, switch)
 
     def _place_wait(self, request, place_state):
         """#787: 방금 새 놓을 곳을 못 정한 이유가 기다리면 풀릴 것(WAITABLE_WHYS)이고 기다리는 시간이 0보다 크면
-        PlaceWait, 아니면 None(실행기가 예전처럼 바로 PLACE_TABLE_STALE로 실패)."""
+        PlaceWait, 아니면 None(실행기가 예전처럼 바로 PLACE_TABLE_STALE로 실패).
+        #794: 쥔 채 구역을 바꾸다 이동 로봇이 쥐고 있어 못 받은 경우(ZONE_WAIT_WHYS)도 같은 상한까지 기다린다."""
         why = place_state.get("refused_why")
-        if why not in WAITABLE_WHYS or self._place_retarget_wait_s <= 0:
+        if (why not in WAITABLE_WHYS and why not in ZONE_WAIT_WHYS) or self._place_retarget_wait_s <= 0:
             return None
-        return PlaceWait(why, self._place_retarget_wait_s, begin=self._place_wait_begin, end=self._place_wait_end,
+
+        # #794: 기다리는 동안 구역은 한 번씩만 묻는다(_switch_zone_holding이 이 표시를 봄)
+        def begin():
+            place_state["waiting"] = True
+            self._place_wait_begin()
+
+        def end(result):
+            place_state.pop("waiting", None)
+            self._place_wait_end(result)
+
+        return PlaceWait(why, self._place_retarget_wait_s, begin=begin, end=end,
                          interrupted=lambda: self._estop_latched or self._shutdown.is_set())
 
     def _place_wait_begin(self):
@@ -1252,19 +1269,49 @@ class SortGoalReceiver(Node):
         except Exception as exc:   # noqa: BLE001 - 놓기는 이어 가고 벨트 실패만 알림
             self.get_logger().error(f"Belt restart after the place wait failed: {type(exc).__name__}: {exc}")
 
-    def _switch_zone_holding(self, request, slot_id):
+    def _switch_zone_holding(self, request, slot_id, place_state):
         """#739: 쥔 채 HOME에 온 실행기가 새 자리의 교대 구역으로 바꾼다. 옛 구역 반납 전 HOME 확인은 팔 관절로만
-        한다(기본 확인은 HOME에서 부품을 쥐고 있으면 잠그므로 쓰지 않음). 못 받으면 그 사유로 SortFailure."""
-        result = self._zone_lock.ensure(slot_id, go_home=lambda: bool(self._backend.at_home()))
+        한다(기본 확인은 HOME에서 부품을 쥐고 있으면 잠그므로 쓰지 않음). 못 받으면 그 사유로 SortFailure.
+
+        #794: 못 받은 이유를 place_state["refused_why"]에 둔다. 이동 로봇이 쥐고 있어서(기다림 상한에 걸린 QUEUED·
+        HELD_BY_OTHER)면 ZONE_WAIT_WHYS의 이유라 실행기가 HOME에서 기다리며 다시 부른다. 기다리는 중(place_state
+        ["waiting"])에는 구역 모듈의 다시 묻는 간격마다 한 번만 묻고(그 사이 부르면 묻지 않고 같은 거절), 이유가 바뀔
+        때만 로그·사건 기록을 남긴다.
+        """
+        waiting = bool(place_state.get("waiting"))
+        failure = place_state.get("zone_failure")
+        now = time.monotonic()
+        if waiting and failure is not None and now - place_state.get("zone_asked", 0.) < self._zone_lock.retry_interval_s:
+            place_state["refused_why"] = place_state["zone_refused_why"]   # 새 놓을 곳을 정하며 지워졌을 수 있음
+            raise failure
+
+        result = self._zone_lock.ensure(slot_id, go_home=lambda: bool(self._backend.at_home()),
+                                        max_wait_s=0. if waiting else None, quiet=waiting)
+        place_state["zone_asked"] = time.monotonic()      # 물은 뒤부터 간격을 센다(첫 요청은 상한까지 기다림)
         if result.ok:
+            for key in ("refused_why", "zone_refused_why", "zone_failure", "zone_asked"):
+                place_state.pop(key, None)
             return
-        self.get_logger().warning(f"SortPart goal={request.goal_id} part={request.part_class} slot={slot_id!r}: "
-                                  f"zone switch while holding failed: {result.reason} {result.detail}")
-        self._record("zone_lock_goal_refused", goal_id=request.goal_id, part_class=request.part_class,
-                     slot_id=slot_id, zone_id=result.zone_id, reason=result.reason, detail=result.detail,
-                     holding=True)
+
+        # 1) 이유: 기다리면 풀릴 것(이동 로봇이 쥠·차례 기다림)과 그 밖(AGENT_OFF·UNKNOWN_ZONE·LEASE_MISMATCH 등)
+        if result.code == "WAIT_TIMEOUT" and result.last_wait in WAIT_REASONS:
+            why = f"zone_lock_{result.last_wait.lower()}"
+        else:
+            why = ZONE_REFUSED_WHY
+
+        # 2) 기록: 이유가 바뀔 때만
+        if place_state.get("zone_refused_why") != why:
+            self.get_logger().warning(f"SortPart goal={request.goal_id} part={request.part_class} slot={slot_id!r}: "
+                                      f"zone switch while holding failed: {result.reason} {result.detail}")
+            self._record("zone_lock_goal_refused", goal_id=request.goal_id, part_class=request.part_class,
+                         slot_id=slot_id, zone_id=result.zone_id, reason=result.reason, detail=result.detail,
+                         holding=True, why=why)
+        place_state["zone_refused_why"] = why
+        place_state["refused_why"] = why
+
         failure = SortFailure(result.reason)
         failure.detail = result.detail
+        place_state["zone_failure"] = failure
         raise failure
 
     def _auto_recovery_allowed(self, cause, attempts):
@@ -1614,7 +1661,8 @@ def main(args=None) -> int:
                         help="#753c: SIM 초 추정, 팔이 HOME이 아닐 때 구역 넘김(HOME·반납·잡기)에 드는 시간. 남은 유효 "
                              f"시간이 이보다 짧으면 넘김 전에 GOAL_EXPIRED로 거절(기본 {ZONE_SWITCH_HOME_S})")
     parser.add_argument("--place-retarget-wait-s", type=float, default=PLACE_RETARGET_WAIT_S,
-                        help="#787: SIM 초, 쥔 부품의 놓을 곳이 사라졌을 때(그 종류 active=false·표 오래됨·표에 없음) "
+                        help="#787·#794: SIM 초, 쥔 부품의 놓을 곳이 사라졌거나(그 종류 active=false·표 오래됨·표에 없음) "
+                             "새 구역을 이동 로봇이 쥐고 있을 때 "
                              f"HOME에서 새 놓을 곳을 기다리는 시간. 0이면 바로 실패(기본 {PLACE_RETARGET_WAIT_S:g})")
     parser.add_argument("--moving-settle-max-s", type=float, default=MOVING_SETTLE_MAX_S,
                         help="#753c: 움직이는 부품을 따라 잡는 단계의 궤적마다 관절 정착을 기다리는 SIM 초 상한. 넘으면 "
