@@ -197,6 +197,63 @@ def test_bad_aisle_edges_are_rejected(edges, message):
         graph_from_layout(layout, edges)
 
 
+# A 추가 자리 표(#807): 강의실 layout에 대기 자리 하나와 그 접근점을 덧붙여 본다(좌표는 시험용)
+EXTRA = {
+    'slots': [{'slot_id': 'PARK_X', 'kind': 'PARK', 'vda_node_id': 'PARK_X',
+               'pose': {'x': -7.425, 'y': 3.00, 'theta': 1.5708}, 'transport': True}],
+    'approach_points': [{'node_id': 'PRE_PARK_X', 'slot_id': 'PARK_X',
+                         'pose': {'x': -7.425, 'y': 2.35, 'theta': 1.5708}}],
+}
+
+
+def test_extra_layout_adds_slot_and_approach_without_touching_layout():
+    """A 추가 표의 자리·접근점이 그래프에 들어가고(자리 order → 그 접근점), D layout 사전은 그대로다."""
+    import yaml
+    from eyetoarm_amr.route_graph import merge_layout
+    layout = yaml.safe_load(LAYOUT.read_text(encoding='utf-8'))
+    before = len(layout['slots'])
+
+    edges = SETTINGS.aisle_edges + [('TP_SHIP', 'PRE_PARK_X')]
+    g = graph_from_layout(merge_layout(layout, EXTRA), edges, SETTINGS.straight_lanes, SETTINGS.turn_allowed_nodes)
+
+    assert len(layout['slots']) == before
+    assert g.destination_of('PARK_X') == 'PRE_PARK_X'
+    assert g.shortest('PRE_PARK_X', 'PRE_CELL_1') is not None
+    assert merge_layout(layout, {}) is layout
+
+
+def test_extra_layout_name_clash_with_d_layout_is_rejected():
+    """A 추가 표가 D layout에 이미 있는 이름을 다시 쓰면 그래프를 만들지 않는다(D가 넣으면 A 표에서 빼야 함)."""
+    import yaml
+    from eyetoarm_amr.route_graph import merge_layout
+    layout = yaml.safe_load(LAYOUT.read_text(encoding='utf-8'))
+    clash = {'approach_points': [{'node_id': 'PRE_PARK', 'slot_id': 'PARK',
+                                  'pose': {'x': 0.0, 'y': 0.0, 'theta': 0.0}}]}
+
+    with pytest.raises(RouteGraphError, match='node 이름 중복: PRE_PARK'):
+        graph_from_layout(merge_layout(layout, clash), SETTINGS.aisle_edges)
+
+
+@pytest.mark.parametrize('section, message', [
+    ([], '사전'),
+    ({'edges': []}, '모르는 키'),
+    ({'slots': {'PARK_X': {}}}, '사전 목록'),
+    ({'aisle_nodes': ['AISLE_X']}, '사전 목록'),
+])
+def test_bad_extra_layout_is_rejected(section, message):
+    """route_graph.extra_layout이 사전이 아니거나 모르는 키·목록이 아닌 값이면 설정을 읽지 않는다."""
+    from eyetoarm_amr.settings import parse_extra_layout
+    with pytest.raises(ValueError, match=message):
+        parse_extra_layout(section)
+
+
+def test_missing_extra_layout_is_empty():
+    """extra_layout이 없으면 빈 사전(강의실 판 설정은 A 추가 자리가 없음)."""
+    from eyetoarm_amr.settings import parse_extra_layout
+    assert parse_extra_layout(None) == {}
+    assert SETTINGS.extra_layout == {}
+
+
 # ---------------------------------------------------------------- 4 시나리오
 
 def test_cell_1_pick_to_ship_1_drop():

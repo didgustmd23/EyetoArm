@@ -673,6 +673,51 @@
         <visual name="carton_0"><pose>2.0000 0.9000 0.3250 0 0.00000 0</pose><geometry><box><size>0.4500 0.4000 0.2500</size></box></geometry><material><ambient>0.45 0.33 0.20 1</ambient><diffuse>0.66 0.50 0.32 1</diffuse><specular>0.3 0.3 0.3 1</specular><pbr><metal><metalness>0.0</metalness><roughness>0.9</roughness></metal></pbr></material></visual>
       </link>
     </model>
+    <!-- #797 대기 자리 2개(이동 로봇 2대용) 바닥 표시(#807 이 월드에 넣음, 글자 방향 #804): PARK_A (-0.30, 3.85), PARK_B (-1.05, 3.85). world = map 좌표, 로봇 앞 world +y(θ +π/2).
+         시각 전용(collision 없음), static. 출하 대기 칸(shipping_stage_preview SHIP_1·SHIP_2)과 같은 방식:
+         바깥 0.68 m 흰 U자(선 폭 0.05, 안쪽 0.58 m > 파레트 든 외곽 0.48 m, 빈 외곽 0.40 × 0.30 m), 두 자리 중심 간격 0.75 m.
+         열린 쪽 = 진입 쪽(world −y, 각 접근점 PRE_PARK_k (x, 3.20) 방향), 입구 모서리 짧은 띠 0.12 m, 입구 밖 노란 갈매기표(world +y 방향).
+         U자 안 가운데 노란 글자 A·B(높이 0.26 m, 획 0.035 m, 들어가는 로봇 쪽에서 똑바로 읽힘: 글자 위 = 벽 쪽 world +y, 아래 = 통로 쪽). 이름 PARK_A·PARK_B와 같음.
+         맨바닥이라 도색 두께 1 mm, 윗면 z 0.001 m(벽 쪽 노란 선과 같은 높이). 접근점은 지나가는 점이고 서면 통로를 막으므로 칠하지 않음 -->
+    <model name="park_a_mark">
+      <static>true</static>
+      <pose>-0.300 3.850 0 0 0 1.57079632679</pose>
+      <link name="floor_paint">
+        <visual name="back"><pose>0.3150 0.0000 0.0005 0 0 0.000000</pose><geometry><box><size>0.0500 0.6800 0.0010</size></box></geometry><material><ambient>0.80 0.80 0.78 1</ambient><diffuse>0.92 0.92 0.90 1</diffuse><specular>0.05 0.05 0.05 1</specular></material></visual>
+        <visual name="side_a"><pose>0.0000 -0.3150 0.0005 0 0 0.000000</pose><geometry><box><size>0.6800 0.0500 0.0010</size></box></geometry><material><ambient>0.80 0.80 0.78 1</ambient><diffuse>0.92 0.92 0.90 1</diffuse><specular>0.05 0.05 0.05 1</specular></material></visual>
+        <visual name="side_b"><pose>0.0000 0.3150 0.0005 0 0 0.000000</pose><geometry><box><size>0.6800 0.0500 0.0010</size></box></geometry><material><ambient>0.80 0.80 0.78 1</ambient><diffuse>0.92 0.92 0.90 1</diffuse><specular>0.05 0.05 0.05 1</specular></material></visual>
+        <visual name="mouth_a"><pose>-0.3150 -0.2800 0.0005 0 0 0.000000</pose><geometry><box><size>0.0500 0.1200 0.0010</size></box></geometry><material><ambient>0.80 0.80 0.78 1</ambient><diffuse>0.92 0.92 0.90 1</diffuse><specular>0.05 0.05 0.05 1</specular></material></visual>
+        <visual name="mouth_b"><pose>-0.3150 0.2800 0.0005 0 0 0.000000</pose><geometry><box><size>0.0500 0.1200 0.0010</size></box></geometry><material><ambient>0.80 0.80 0.78 1</ambient><diffuse>0.92 0.92 0.90 1</diffuse><specular>0.05 0.05 0.05 1</specular></material></visual>
+        <visual name="chev_a"><pose>-0.4200 0.0250 0.0005 0 0 -0.785398</pose><geometry><box><size>0.0750 0.0160 0.0010</size></box></geometry><material><ambient>0.75 0.60 0.05 1</ambient><diffuse>0.98 0.80 0.10 1</diffuse><specular>0.05 0.05 0.05 1</specular></material></visual>
+        <visual name="chev_b"><pose>-0.4200 -0.0250 0.0005 0 0 0.785398</pose><geometry><box><size>0.0750 0.0160 0.0010</size></box></geometry><material><ambient>0.75 0.60 0.05 1</ambient><diffuse>0.98 0.80 0.10 1</diffuse><specular>0.05 0.05 0.05 1</specular></material></visual>
+        <visual name="letter_a0"><pose>0.0000 0.0500 0.0005 0 0 -0.367174</pose><geometry><box><size>0.2786 0.0350 0.0010</size></box></geometry><material><ambient>0.75 0.60 0.05 1</ambient><diffuse>0.98 0.80 0.10 1</diffuse><specular>0.05 0.05 0.05 1</specular></material></visual>
+        <visual name="letter_a1"><pose>0.0000 -0.0500 0.0005 0 0 0.367174</pose><geometry><box><size>0.2786 0.0350 0.0010</size></box></geometry><material><ambient>0.75 0.60 0.05 1</ambient><diffuse>0.98 0.80 0.10 1</diffuse><specular>0.05 0.05 0.05 1</specular></material></visual>
+        <visual name="letter_a2"><pose>-0.0350 -0.0000 0.0005 0 0 -1.570796</pose><geometry><box><size>0.1300 0.0350 0.0010</size></box></geometry><material><ambient>0.75 0.60 0.05 1</ambient><diffuse>0.98 0.80 0.10 1</diffuse><specular>0.05 0.05 0.05 1</specular></material></visual>
+      </link>
+    </model>
+    <model name="park_b_mark">
+      <static>true</static>
+      <pose>-1.050 3.850 0 0 0 1.57079632679</pose>
+      <link name="floor_paint">
+        <visual name="back"><pose>0.3150 0.0000 0.0005 0 0 0.000000</pose><geometry><box><size>0.0500 0.6800 0.0010</size></box></geometry><material><ambient>0.80 0.80 0.78 1</ambient><diffuse>0.92 0.92 0.90 1</diffuse><specular>0.05 0.05 0.05 1</specular></material></visual>
+        <visual name="side_a"><pose>0.0000 -0.3150 0.0005 0 0 0.000000</pose><geometry><box><size>0.6800 0.0500 0.0010</size></box></geometry><material><ambient>0.80 0.80 0.78 1</ambient><diffuse>0.92 0.92 0.90 1</diffuse><specular>0.05 0.05 0.05 1</specular></material></visual>
+        <visual name="side_b"><pose>0.0000 0.3150 0.0005 0 0 0.000000</pose><geometry><box><size>0.6800 0.0500 0.0010</size></box></geometry><material><ambient>0.80 0.80 0.78 1</ambient><diffuse>0.92 0.92 0.90 1</diffuse><specular>0.05 0.05 0.05 1</specular></material></visual>
+        <visual name="mouth_a"><pose>-0.3150 -0.2800 0.0005 0 0 0.000000</pose><geometry><box><size>0.0500 0.1200 0.0010</size></box></geometry><material><ambient>0.80 0.80 0.78 1</ambient><diffuse>0.92 0.92 0.90 1</diffuse><specular>0.05 0.05 0.05 1</specular></material></visual>
+        <visual name="mouth_b"><pose>-0.3150 0.2800 0.0005 0 0 0.000000</pose><geometry><box><size>0.0500 0.1200 0.0010</size></box></geometry><material><ambient>0.80 0.80 0.78 1</ambient><diffuse>0.92 0.92 0.90 1</diffuse><specular>0.05 0.05 0.05 1</specular></material></visual>
+        <visual name="chev_a"><pose>-0.4200 0.0250 0.0005 0 0 -0.785398</pose><geometry><box><size>0.0750 0.0160 0.0010</size></box></geometry><material><ambient>0.75 0.60 0.05 1</ambient><diffuse>0.98 0.80 0.10 1</diffuse><specular>0.05 0.05 0.05 1</specular></material></visual>
+        <visual name="chev_b"><pose>-0.4200 -0.0250 0.0005 0 0 0.785398</pose><geometry><box><size>0.0750 0.0160 0.0010</size></box></geometry><material><ambient>0.75 0.60 0.05 1</ambient><diffuse>0.98 0.80 0.10 1</diffuse><specular>0.05 0.05 0.05 1</specular></material></visual>
+        <visual name="letter_b0"><pose>0.0000 0.0825 0.0005 0 0 0.000000</pose><geometry><box><size>0.2600 0.0350 0.0010</size></box></geometry><material><ambient>0.75 0.60 0.05 1</ambient><diffuse>0.98 0.80 0.10 1</diffuse><specular>0.05 0.05 0.05 1</specular></material></visual>
+        <visual name="letter_b1"><pose>0.1125 0.0200 0.0005 0 0 -1.570796</pose><geometry><box><size>0.1600 0.0350 0.0010</size></box></geometry><material><ambient>0.75 0.60 0.05 1</ambient><diffuse>0.98 0.80 0.10 1</diffuse><specular>0.05 0.05 0.05 1</specular></material></visual>
+        <visual name="letter_b2"><pose>0.0000 0.0200 0.0005 0 0 -1.570796</pose><geometry><box><size>0.1600 0.0350 0.0010</size></box></geometry><material><ambient>0.75 0.60 0.05 1</ambient><diffuse>0.98 0.80 0.10 1</diffuse><specular>0.05 0.05 0.05 1</specular></material></visual>
+        <visual name="letter_b3"><pose>-0.1125 0.0150 0.0005 0 0 -1.570796</pose><geometry><box><size>0.1700 0.0350 0.0010</size></box></geometry><material><ambient>0.75 0.60 0.05 1</ambient><diffuse>0.98 0.80 0.10 1</diffuse><specular>0.05 0.05 0.05 1</specular></material></visual>
+        <visual name="letter_b4"><pose>0.0650 -0.0725 0.0005 0 0 0.000000</pose><geometry><box><size>0.0700 0.0350 0.0010</size></box></geometry><material><ambient>0.75 0.60 0.05 1</ambient><diffuse>0.98 0.80 0.10 1</diffuse><specular>0.05 0.05 0.05 1</specular></material></visual>
+        <visual name="letter_b5"><pose>-0.0650 -0.0825 0.0005 0 0 0.000000</pose><geometry><box><size>0.0800 0.0350 0.0010</size></box></geometry><material><ambient>0.75 0.60 0.05 1</ambient><diffuse>0.98 0.80 0.10 1</diffuse><specular>0.05 0.05 0.05 1</specular></material></visual>
+        <visual name="letter_b6"><pose>0.0950 -0.0650 0.0005 0 0 -2.356194</pose><geometry><box><size>0.0500 0.0350 0.0010</size></box></geometry><material><ambient>0.75 0.60 0.05 1</ambient><diffuse>0.98 0.80 0.10 1</diffuse><specular>0.05 0.05 0.05 1</specular></material></visual>
+        <visual name="letter_b7"><pose>0.0250 -0.0650 0.0005 0 0 -0.785398</pose><geometry><box><size>0.0500 0.0350 0.0010</size></box></geometry><material><ambient>0.75 0.60 0.05 1</ambient><diffuse>0.98 0.80 0.10 1</diffuse><specular>0.05 0.05 0.05 1</specular></material></visual>
+        <visual name="letter_b8"><pose>-0.0300 -0.0700 0.0005 0 0 -2.356194</pose><geometry><box><size>0.0500 0.0350 0.0010</size></box></geometry><material><ambient>0.75 0.60 0.05 1</ambient><diffuse>0.98 0.80 0.10 1</diffuse><specular>0.05 0.05 0.05 1</specular></material></visual>
+        <visual name="letter_b9"><pose>-0.0950 -0.0700 0.0005 0 0 -0.785398</pose><geometry><box><size>0.0500 0.0350 0.0010</size></box></geometry><material><ambient>0.75 0.60 0.05 1</ambient><diffuse>0.98 0.80 0.10 1</diffuse><specular>0.05 0.05 0.05 1</specular></material></visual>
+      </link>
+    </model>
     <!-- 충전소 = 대기(CHARGER_1 = PARK), 창고 (−3.60, −3.25), 방향 0°(지금 판과 같은 모델 자세 규칙) -->
     <include><uri>model://charging_dock_preview</uri><name>charger_1</name><pose>-6.225 3.600 0 0 0 -1.570796</pose></include>
     <!-- 출하장: 미리보기 모델 shipping_stage_preview(builder3). 원점 = 장판 가운데 창고 (3.650, −2.675), 모델 축 = 창고 축

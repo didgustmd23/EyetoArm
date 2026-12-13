@@ -463,16 +463,32 @@ def _add_lane(graph: RouteGraph, lane: list[str], drive_in: bool = False) -> Non
     graph.lanes.append(list(lane))
 
 
+def merge_layout(layout: dict, extra: dict | None) -> dict:
+    """D layout 내용에 A 추가 표(#807, 연결부 설정 route_graph.extra_layout)의 자리·접근점·통로 node를 덧붙인 새 사전.
+
+    D layout은 고치지 않는다. 이름이 겹치면 그래프를 만들 때 RouteGraphError(node 이름 중복)가 난다.
+    """
+    if not extra:
+        return layout
+
+    merged = dict(layout)
+    for key in ('slots', 'approach_points', 'aisle_nodes'):
+        rows = extra.get(key) or []
+        if rows:
+            merged[key] = list(layout.get(key) or []) + list(rows)
+    return merged
+
+
 def load_layout_graph(layout_path: str, aisle_edges: list, straight_lanes: list = (),
-                      turn_allowed: list = ()) -> RouteGraph:
-    """layout 파일 경로에서 읽는다."""
+                      turn_allowed: list = (), extra_layout: dict | None = None) -> RouteGraph:
+    """layout 파일 경로에서 읽는다. extra_layout이 있으면 D layout에 덧붙인다(#807)."""
     import yaml
 
     with open(layout_path, encoding='utf-8') as f:
         data = yaml.safe_load(f)
     if not isinstance(data, dict):
         raise RouteGraphError(f'{layout_path}: 사전이 아님')
-    return graph_from_layout(data, aisle_edges, straight_lanes, turn_allowed)
+    return graph_from_layout(merge_layout(data, extra_layout), aisle_edges, straight_lanes, turn_allowed)
 
 
 def wrap_angle(angle: float) -> float:

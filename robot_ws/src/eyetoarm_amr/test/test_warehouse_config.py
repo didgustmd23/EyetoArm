@@ -31,12 +31,14 @@ WH_WORLD = REPO / 'simulation' / 'rack_preview' / 'worlds' / 'sort_warehouse_rac
 SHIP_MAT = REPO / 'simulation' / 'rack_preview' / 'models' / 'shipping_stage_preview' / 'model.sdf'
 # B Nav2 도킹 목록(amr_nav2.launch.py 기본값)
 B_DOCKS = REPO / 'config' / 'nav2' / 'docks.yaml'
+B_NAV2 = REPO / 'config' / 'nav2' / 'amr_nav2_params.yaml'
 E_SLOTS = PKG.parent / 'central_agent' / 'config' / 'slots.yaml'
 
 # 강의실 판과 값이 달라도 되는 노드 매개변수(지도·자리에 묶인 값, 월드의 파레트 이름,
 # 창고 판 Nav2 도킹 — B 요청 BA-13, A 결정 2026-12-11)
+# 충전 반경(#807): 창고 판은 충전소까지 도킹(dock_mode nav2)해 0.3 m, 강의실 판은 접근점에서 충전(dock_mode none)해 0.8 m
 WH_DIFF = {('/**/vda_connector', 'map_id'), ('/**/battery', 'charger_x'), ('/**/battery', 'charger_y'),
-           ('/**/lift', 'pallets'), ('/**', 'dock_mode'), ('/**/lift', 'dock_check')}
+           ('/**/lift', 'pallets'), ('/**', 'dock_mode'), ('/**/lift', 'dock_check'), ('/**/battery', 'charger_radius')}
 # 창고 판에만 있는 노드 매개변수(#640 길 그래프 주행. 강의실 판은 적지 않아 기본 direct)
 WH_ONLY = {('/**/vda_connector', 'drive_mode'), ('/**/vda_connector', 'route_layout_file')}
 
@@ -54,6 +56,23 @@ def _wh_map_id() -> str:
 def _d_layout() -> dict:
     """D 후보 layout."""
     return _yaml(D_LAYOUT)
+
+
+# A가 D 후보 layout에 덧붙인 자리(#807, 연결부 설정 route_graph.extra_layout). D가 후보에 넣으면 여기서 뺀다
+A_ONLY_SLOTS = {'PARK_A', 'PARK_B'}
+# 도킹 없이 서기만 하는 대기 자리(dock_robot을 부르지 않음)
+PARK_NODES = {'PARK'} | A_ONLY_SLOTS
+
+
+def _extra_layout() -> dict:
+    """창고 판 연결부 설정의 A 추가 자리 표(route_graph.extra_layout)."""
+    return _yaml(WH_CONNECTOR)['route_graph'].get('extra_layout') or {}
+
+
+def _layout() -> dict:
+    """연결부가 쓰는 layout = D 후보 layout + A 추가 자리 표(#807, 코드 merge_layout과 같은 규칙)."""
+    from eyetoarm_amr.route_graph import merge_layout
+    return merge_layout(_d_layout(), _extra_layout())
 
 
 def _d_transport_slots() -> dict:
@@ -88,11 +107,17 @@ def test_warehouse_map_id_matches_d_candidate_and_map_file():
 
 
 def test_warehouse_nodes_equal_d_approach_points():
-    """node 표 = D 후보 접근점(PRE_*) 값이고, 이름은 D 운반 자리 vda_node_id(CELL_NUT·STORE 없음)와 같다."""
+    """node 표 = D 후보 접근점(PRE_*) 값 + A 추가 대기 자리(#807) 접근점 값이고, 이름은 운반 자리 vda_node_id(CELL_NUT·STORE 없음)와 같다."""
     table = load_settings(str(WH_CONNECTOR), _wh_map_id()).node_table
     approach = _d_approach()
+    extra = _extra_layout()
+    extra_slots = {r['slot_id']: r['vda_node_id'] for r in extra['slots']}
+    for a in extra['approach_points']:
+        approach[extra_slots[a['slot_id']]] = (a['pose']['x'], a['pose']['y'], a['pose']['theta'])
 
-    assert set(table) == set(_d_transport_slots()) == set(approach)
+    assert set(extra_slots.values()) == A_ONLY_SLOTS
+    assert not A_ONLY_SLOTS & set(_d_transport_slots())        # D가 넣었으면 A 표에서 뺄 것
+    assert set(table) == set(_d_transport_slots()) | A_ONLY_SLOTS == set(approach)
     assert 'CELL_NUT' not in table and not any(n.startswith('STORE') for n in table)
     for node_id, (x, y, theta) in approach.items():
         t = table[node_id]
@@ -109,10 +134,12 @@ def test_warehouse_graph_nodes_equal_d_approach_points():
 
 
 def test_warehouse_nodes_are_staging_poses():
-    """node마다 D 후보 자리 pose에서 0.65 m 떨어진 준비 자세이고 θ는 자리 θ와 같다."""
+    """node마다 자리 pose(D 후보 + A 추가 대기 자리)에서 0.65 m 떨어진 준비 자세이고 θ는 자리 θ와 같다."""
     table = load_settings(str(WH_CONNECTOR), _wh_map_id()).node_table
+    slots = {r['vda_node_id']: r for r in _layout()['slots'] if r.get('transport', True)}
 
-    for node_id, slot in _d_transport_slots().items():
+    assert set(slots) == set(table)
+    for node_id, slot in slots.items():
         t, p = table[node_id], slot['pose']
         assert math.isclose(math.hypot(t.x - p['x'], t.y - p['y']), 0.65, abs_tol=1e-9), node_id
         assert t.theta == p['theta'], node_id
@@ -141,15 +168,21 @@ def test_warehouse_zones_equal_d_slot_zones():
 
 
 def test_warehouse_charger_equals_d_charger_dock():
-    """배터리 충전소 xy는 D 후보 CHARGER_1 도킹 자세와 같고, PARK·CHARGER_1 준비 자세는 충전 반경 안이다."""
+    """배터리 충전소 xy는 D 후보 CHARGER_1 도킹 자세와 같고, PARK·CHARGER_1 준비 자세는 주행 허용만큼 다가와도 충전 반경 밖이다.
+
+    #807: 반경 0.8 m에서는 접근점(0.65 m)에 서기만 해도 충전소에 있는 것으로 셌다. 이제 도킹(dock_robot)해야만 충전된다.
+    """
     battery = _yaml(WH_NODES)['/**/battery']['ros__parameters']
     dock = _yaml(D_DOCKS)['docks']['CHARGER_1']['pose']
     table = load_settings(str(WH_CONNECTOR), _wh_map_id()).node_table
+    goal_xy = _yaml(B_NAV2)['controller_server']['ros__parameters']['general_goal_checker']['xy_goal_tolerance']
 
     assert [battery['charger_x'], battery['charger_y']] == dock[:2]
+
     for node_id in ('CHARGER_1', 'PARK'):
         t = table[node_id]
-        assert math.hypot(t.x - battery['charger_x'], t.y - battery['charger_y']) < battery['charger_radius']
+        away = math.hypot(t.x - battery['charger_x'], t.y - battery['charger_y'])
+        assert away - goal_xy > battery['charger_radius']
 
 
 def test_warehouse_lift_pallets_match_world_and_agent():
@@ -210,8 +243,8 @@ def test_warehouse_dock_ids_exist_in_both_dock_databases():
     s = load_settings(str(WH_CONNECTOR), _wh_map_id())
     b_docks, d_docks = _yaml(B_DOCKS)['docks'], _yaml(D_DOCKS)['docks']
 
-    # dock_robot을 부르는 자리: pick 자리(셀·출하장), 충전소. PARK는 도킹 없이 대기
-    dock_nodes = set(s.node_table) - {'PARK'}
+    # dock_robot을 부르는 자리: pick 자리(셀·출하장), 충전소. PARK·PARK_A·PARK_B는 도킹 없이 대기
+    dock_nodes = set(s.node_table) - PARK_NODES
     assert s.dock_ids == {}
     assert dock_nodes <= set(b_docks), sorted(dock_nodes - set(b_docks))
     assert b_docks == d_docks
@@ -358,18 +391,26 @@ def _cell_lanes() -> list[list[str]]:
     return lanes
 
 
+def _extra_node_names() -> set:
+    """A 추가 자리 표(#807)의 자리·접근점·통로 node 이름."""
+    extra = _extra_layout()
+    names = {r['vda_node_id'] for r in extra.get('slots', [])}
+    names |= {r['node_id'] for r in extra.get('approach_points', []) + extra.get('aisle_nodes', [])}
+    return names
+
+
 def _undirected(pairs) -> set:
     """(a, b) 쌍들 → 방향 없는 쌍 집합."""
     return {frozenset(p) for p in pairs}
 
 
 def test_route_graph_names_exist_in_d_graph():
-    """route_graph 표의 모든 이름(통로 edge·직선 줄·회전 허용)이 D 후보 graph node에 있다."""
-    route, nodes = _route(), _d_graph_nodes()
+    """route_graph 표의 모든 이름(통로 edge·직선 줄·회전 허용)이 D 후보 graph node 또는 A 추가 자리 표(#807)에 있다."""
+    route, nodes = _route(), set(_d_graph_nodes()) | _extra_node_names()
     names = {n for e in route['aisle_edges'] for n in e} | {n for lane in route['straight_lanes'] for n in lane}
     names |= set(route['turn_allowed_nodes'])
 
-    assert names <= set(nodes), sorted(names - set(nodes))
+    assert names <= nodes, sorted(names - nodes)
 
 
 def test_d_graph_node_coords_equal_layout():
@@ -383,7 +424,10 @@ def test_d_graph_node_coords_equal_layout():
 
 
 # A가 더한 통로 edge(D 후보 graph에 없음). #742: 셀 회전 지점끼리 이어 U자 통로를 고리로(D에 알림, D 파일은 고치지 않음)
-A_ONLY_EDGES = {frozenset(('TP_CELL_2', 'TP_CELL_1'))}
+# #807: 대기 자리 A·B 갈래(통로 끝 AISLE_L_F → 접근점)와, 코드가 만드는 자리-접근점 후진 edge(A 추가 자리라 D에 없음)
+A_ONLY_EDGES = {frozenset(('TP_CELL_2', 'TP_CELL_1')),
+                frozenset(('AISLE_L_F', 'PRE_PARK_A')), frozenset(('AISLE_L_F', 'PRE_PARK_B')),
+                frozenset(('PRE_PARK_A', 'PARK_A')), frozenset(('PRE_PARK_B', 'PARK_B'))}
 
 
 def test_route_graph_edges_equal_d_graph_edges():
@@ -395,8 +439,8 @@ def test_route_graph_edges_equal_d_graph_edges():
     ours = list(map(tuple, route['aisle_edges']))
     ours += [(lane[i], lane[i + 1]) for lane in lanes for i in range(len(lane) - 1)]
     in_lane = {n for lane in lanes for n in lane}
-    # 줄에 없는 자리(충전소·대기소)는 코드가 자리-접근점 후진 edge를 따로 만든다
-    ours += [(a['node_id'], a['slot_id']) for a in _d_layout()['approach_points'] if a['slot_id'] not in in_lane]
+    # 줄에 없는 자리(충전소·대기소, A 추가 대기 자리 포함)는 코드가 자리-접근점 후진 edge를 따로 만든다
+    ours += [(a['node_id'], a['slot_id']) for a in _layout()['approach_points'] if a['slot_id'] not in in_lane]
 
     assert set(d_edges) == {(b, a) for a, b in d_edges}
     assert not A_ONLY_EDGES & _undirected(d_edges)
@@ -405,10 +449,10 @@ def test_route_graph_edges_equal_d_graph_edges():
 
 
 def _wh_route_graph():
-    """창고 판 연결부 설정 + D 후보 layout으로 만든 길 그래프."""
+    """창고 판 연결부 설정 + D 후보 layout(+ A 추가 자리 표 #807)으로 만든 길 그래프."""
     from eyetoarm_amr.route_graph import load_layout_graph
     s = load_settings(str(WH_CONNECTOR), _wh_map_id())
-    return load_layout_graph(str(D_LAYOUT), s.aisle_edges, s.straight_lanes, s.turn_allowed_nodes)
+    return load_layout_graph(str(D_LAYOUT), s.aisle_edges, s.straight_lanes, s.turn_allowed_nodes, s.extra_layout)
 
 
 def _route_m(g, start, order_node):
@@ -479,17 +523,18 @@ def test_route_graph_lanes_start_at_turn_points_and_are_straight():
 
 
 def test_route_graph_turn_allowed_only_empty_robot_approaches():
-    """회전 허용 node는 충전소·대기소 접근점뿐이다(D 규칙: 제자리 회전은 TP_*·AISLE_*에서만, 빈 로봇 자리만 예외)."""
-    by_node = {a['node_id']: a['slot_id'] for a in _d_layout()['approach_points']}
+    """회전 허용 node는 충전소·대기소 접근점(A 추가 대기 자리 A·B #807 포함)뿐이다(D 규칙: 제자리 회전은 TP_*·AISLE_*에서만, 빈 로봇 자리만 예외)."""
+    by_node = {a['node_id']: a['slot_id'] for a in _layout()['approach_points']}
 
-    assert {by_node[n] for n in _route()['turn_allowed_nodes']} == {'CHARGER_1', 'PARK'}
+    assert {by_node[n] for n in _route()['turn_allowed_nodes']} == {'CHARGER_1'} | PARK_NODES
 
 
 def test_all_drive_targets_reachable_in_route_graph():
-    """연결부 node 표의 모든 주행 대상이 그래프의 자리이고, 그 접근점끼리 모두 서로 이어져 있다(D 후보 node·edge 기준)."""
+    """연결부 node 표의 모든 주행 대상이 그래프의 자리이고, 그 접근점끼리 모두 서로 이어져 있다(D 후보 + A 추가 자리 #807 기준)."""
     table = load_settings(str(WH_CONNECTOR), _wh_map_id()).node_table
-    approach = {a['slot_id']: a['node_id'] for a in _d_layout()['approach_points']}
+    approach = {a['slot_id']: a['node_id'] for a in _layout()['approach_points']}
     nodes = _d_graph_nodes()
+    nodes.update({r['vda_node_id']: {'slot': True} for r in _extra_layout()['slots']})
     route = _route()
     lanes = route['straight_lanes'] + _cell_lanes()
     adj: dict[str, set] = {}
@@ -515,7 +560,8 @@ def test_route_graph_loads_with_graph_drive_code():
     STORE_1·CELL_NUT처럼 그래프에 없는 node는 갈 곳이 없다(None). 코드가 없는 가지에서는 건너뜀."""
     route_graph = pytest.importorskip('eyetoarm_amr.route_graph')
     s = load_settings(str(WH_CONNECTOR), _wh_map_id())
-    graph = route_graph.load_layout_graph(str(D_LAYOUT), s.aisle_edges, s.straight_lanes, s.turn_allowed_nodes)
+    graph = route_graph.load_layout_graph(str(D_LAYOUT), s.aisle_edges, s.straight_lanes, s.turn_allowed_nodes,
+                                          s.extra_layout)
 
     goals = {n: graph.destination_of(n) for n in s.node_table}
     assert all(goals.values()), goals

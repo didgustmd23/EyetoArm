@@ -47,7 +47,8 @@
     charger_x: -6.225           # map 기준 D 창고 후보 CHARGER_1 자리(candidate_layout.yaml·candidate_docks.yaml)
     charger_y: 3.60
     charger_pose_source: amcl   # A 결정 2026-12-03(#562): 충전소 거리는 amcl_pose(map)로 잼. odom은 시작 자세가 원점이라 맞지 않음
-    charger_radius: 0.8         # 미정(참고값)
+    charger_radius: 0.3         # #807 제안(가안): 0.8 → 0.3 m. 도킹 오차(D 측정 0.019~0.027 m, 도킹 끝 0.03 m)보다 넉넉하고, 접근점(0.65 m)에서 주행 허용 0.25 m만큼 다가와도(0.40 m) 밖.
+                                # dock_mode none이면 연결부가 도킹하지 않고 0.65 m 접근점에서 충전을 불러 거부되므로 그때는 0.8 이상으로 둔다
     stopped_speed_mps: 0.03     # 미정(참고값)
 /**/lift:
   ros__parameters:

@@ -36,6 +36,8 @@ class ConnectorSettings:
     aisle_edges: list[tuple[str, str]] = field(default_factory=list)   # 길 그래프 통로 edge(#582, D graph.yaml 오면 지움)
     straight_lanes: list[list[str]] = field(default_factory=list)      # 직선 줄 [회전 지점, node...](#582 r1)
     turn_allowed_nodes: list[str] = field(default_factory=list)        # 회전해도 되는 접근점(#582 r1)
+    # A가 D layout에 더하는 자리·접근점·통로 node(#807, D 후보에 없는 것만. D가 넣으면 이 표에서 뺌)
+    extra_layout: dict[str, list] = field(default_factory=dict)
     drop_zone: DropZone | None = None   # 칸까지 들어가 내릴 때 파레트가 있어야 할 바닥 구역(없으면 검사 안 함)
 
 
@@ -122,6 +124,7 @@ def parse_settings(data: dict | None, default_map_id: str) -> ConnectorSettings:
     straight_lanes = _names_lists(route.get('straight_lanes', []), 'route_graph.straight_lanes', min_len=2)
     turn_allowed = _names_lists([route.get('turn_allowed_nodes', []) or []], 'route_graph.turn_allowed_nodes',
                                 min_len=0)[0]
+    extra_layout = parse_extra_layout(route.get('extra_layout'))
 
     # 8) 내려놓을 바닥 구역(칸까지 들어가 내릴 때 검사, 없으면 검사 안 함)
     drop_zone = parse_drop_zone(data.get('drop_zone'))
@@ -129,7 +132,7 @@ def parse_settings(data: dict | None, default_map_id: str) -> ConnectorSettings:
     return ConnectorSettings(table, action_map, dock_ids=dict(dock_ids), zone_of_node=zone_of_node,
                              place_docks=place_docks, place_dock_type=place_dock_type, precise_nodes=precise_nodes,
                              aisle_edges=aisle_edges, straight_lanes=straight_lanes, turn_allowed_nodes=turn_allowed,
-                             drop_zone=drop_zone)
+                             extra_layout=extra_layout, drop_zone=drop_zone)
 
 
 def parse_precise_nodes(section: dict, node_table: dict[str, NavTarget]) -> tuple[str, ...]:
@@ -182,6 +185,34 @@ def parse_aisle_edges(section: dict) -> list[tuple[str, str]]:
                 or not all(isinstance(v, str) and v and v == v.strip() for v in pair) or pair[0] == pair[1]):
             raise ValueError(f'route_graph.aisle_edges 항목이 잘못됨: {pair!r}')
         out.append((pair[0], pair[1]))
+    return out
+
+
+EXTRA_LAYOUT_KEYS = ('slots', 'approach_points', 'aisle_nodes')
+
+
+def parse_extra_layout(section) -> dict[str, list]:
+    """`route_graph.extra_layout: {slots: [...], approach_points: [...], aisle_nodes: [...]}` → 같은 모양의 사전(#807).
+
+    항목 모양은 D layout.yaml의 같은 이름 목록과 같고, 값 확인(좌표·이름 중복)은 그래프를 만들 때 한다.
+    없으면 빈 사전. 모르는 키나 목록이 아닌 값이면 ValueError.
+    """
+    if section is None:
+        return {}
+    if not isinstance(section, dict):
+        raise ValueError('route_graph.extra_layout은 사전')
+
+    unknown = set(section) - set(EXTRA_LAYOUT_KEYS)
+    if unknown:
+        raise ValueError(f'route_graph.extra_layout에 모르는 키 {sorted(unknown)} (쓸 수 있는 키 {list(EXTRA_LAYOUT_KEYS)})')
+
+    out: dict[str, list] = {}
+    for key in EXTRA_LAYOUT_KEYS:
+        rows = section.get(key) or []
+        if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+            raise ValueError(f'route_graph.extra_layout.{key}는 사전 목록')
+        if rows:
+            out[key] = [dict(r) for r in rows]
     return out
 
 
