@@ -849,6 +849,35 @@ class LiveSortPartSender:
 
         return None
 
+    def blocked_tracks(self) -> dict:
+        """지금 번호로 막힌 추적 번호 → 사유(#783). 단계 L이 B에 넘기는 목록에서 이 번호의 후보를 미리 뺀다.
+
+        막힌 번호가 B 목록에 남으면 B가 그 볼트를 계속 골라 같은 사진의 다음 볼트가 기다린다(#782).
+        대상은 재시도 제한(`max_failures_per_track`)과 결과 모름으로 막힌 번호다. 실패 위치 막힘은 번호가 아니라
+        작업 좌표로 판정하므로 넣지 않는다(송신 때 `_retry_block`이 그대로 막는다).
+        `retry` 블록이 없으면 빈 사전(지금 동작 그대로). 아무 스레드에서나 불러도 된다(기록 조건변수 안에서 읽음)."""
+        r = self.config.retry
+
+        if r is None:
+            return {}
+
+        with self._qcond:
+            blocked = {t: "track_retry_limit" for t, n in self._track_failures.items()
+                       if t is not None and n >= r.max_failures_per_track}
+            blocked.update({t: "result_unknown_track" for t in self._unknown_tracks if t is not None})
+
+        return blocked
+
+    def record_list_excluded(self, frame, excluded: list, *, kept_all: bool) -> None:
+        """목록에서 뺀 후보를 사진마다 한 줄로 남긴다(#783).
+
+        `excluded`는 `{"instance_index", "part_track_id", "reason"}` 목록. 모두 막혀 뺄 수 없어 목록을 그대로 둔
+        사진은 `kept_all`을 참으로 해 `list_blocked_kept` 사건으로 남긴다(목록은 비울 수 없다)."""
+        keys = {"run_id": self.run_id, "image_seq": getattr(frame, "image_seq", None),
+                "ros_stamp_ns": getattr(frame, "ros_stamp_ns", None)}
+
+        self._record("list_blocked_kept" if kept_all else "list_excluded", None, keys, excluded=excluded)
+
     def _default_gap_block(self, track, stamp) -> str | None:
         """기본 제한: 같은 번호의 마지막 실패 목표 촬영 뒤 `DEFAULT_FAILURE_GAP_S` 안에 찍힌 목표는 막는다."""
         if stamp is None:
