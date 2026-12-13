@@ -33,6 +33,12 @@ E 설정 폴더 사본(agent_config/)도 만든다. 에이전트 상태·사건 
 
 ROS_DOMAIN_ID·GZ_PARTITION은 셸에서 export해도 되고 ros_domain_id:=·gz_partition:=로 줘도 된다(비우면 셸 값 그대로).
 
+부하 줄이기 기본값(#808): /clock 솎기 clock_rate_hz:=100, C 시계 한 번 받기 c_single_clock:=true,
+이동 로봇 노드 시계 줄이기 amr_trim_sim_time:=true, E 편지함 메시지 때만 깨우기 agent_inbox_wakeup:=event.
+앞의 셋은 #752에서 쟀다(실시간 비율 0.44 → 0.48, 부하 평균 17.6 → 11.0, 분류 실패 늘지 않음).
+agent_inbox_wakeup event는 아직 재지 않았고, 밤 측정 기준 조건에서 확인한다. 예전 동작으로 되돌리려면
+clock_rate_hz:=0 c_single_clock:=false amr_trim_sim_time:=false agent_inbox_wakeup:=timer 를 준다. 물리 걸음 sim_step_ms는 1 그대로.
+
 Mesa 우회(#765): 기본으로 MESA_EXTENSION_OVERRIDE에 multi-draw-indirect 두 확장 숨김을 넣어 Gazebo 메모리 누수를 피한다.
 셸에 이미 값이 있으면 그대로 두고, mesa_mdi_workaround:=false면 건드리지 않는다.
 """
@@ -140,9 +146,13 @@ ARGUMENTS = [
     ("place_layout", "config/logistics/layout.yaml",
      "B 놓는 점 계산용 D 자리 표(agent:=true일 때 c_stack --place-table). CELL 상자 중심이 bin_layout과 맞아야 함"),
     ("zone_lock", "true", "교대 구역 잠금(C 목표마다·연결부). agent:=true일 때만 C에 적용"),
-    ("c_single_clock", "false", "#752b: true면 C 실행 관리자가 /clock을 한 번만 받음(c_stack single_clock, agent:=true일 때)"),
+    ("c_single_clock", "true",
+     "#752b: true면 C 실행 관리자가 /clock을 한 번만 받음(c_stack single_clock, agent:=true일 때). "
+     "기본 켬(#808), false = 예전처럼 매번 받음"),
     ("aux_camera_lazy", "false", "#747: true면 그리퍼 RGB·고정 관전 영상 다리를 lazy로(구독자 없으면 Gazebo 토픽 안 받음)"),
-    ("clock_rate_hz", "0", "#752a: 0보다 크면 /clock을 다리 대신 gz_clock_relay가 초당 이 횟수까지 솎아 냄. 기본 0 = 이전과 같은 다리"),
+    ("clock_rate_hz", "100",
+     "#752a: 0보다 크면 /clock을 다리 대신 gz_clock_relay가 초당 이 횟수까지 솎아 냄. 기본 100(#808), "
+     "0 = 예전처럼 다리가 그대로 냄"),
     ("relay_aux_cameras", "on-demand", "#747: 영상 중계 그리퍼·고정 카메라 구독. on-demand(D 접속 중에만) / always(이전 동작)"),
     ("sim_shadows", "true", "#752: false면 월드 사본의 모든 빛에서 그림자를 끔(카메라마다 그림자 그리기가 빠짐). 원본 월드는 그대로"),
     ("sim_step_ms", "1", "#752: 월드 사본의 물리 걸음(ms, 0.5~10). 2면 max_step_size 0.002. 잡기·놓기 접촉에 영향, 원본 월드는 그대로"),
@@ -157,8 +167,9 @@ ARGUMENTS = [
     ("amr2_x", "", "amr_count:=2일 때 amr2 생성·AMCL 초기 x. 비우면 PARK_B −1.05"),
     ("amr2_y", "", "amr_count:=2일 때 amr2 생성·AMCL 초기 y. 비우면 PARK_B 3.85"),
     ("amr2_yaw", "", "amr_count:=2일 때 amr2 생성·AMCL 초기 yaw(rad). 비우면 PARK_B 1.5708(벽 쪽)"),
-    ("amr_trim_sim_time", "false",
-     "#752b: true면 시뮬 시계가 필요 없는 이동 로봇 노드(다리·센서 고정 TF·들기 서비스 노드)의 /clock 구독을 끔"),
+    ("amr_trim_sim_time", "true",
+     "#752b: true면 시뮬 시계가 필요 없는 이동 로봇 노드(다리·센서 고정 TF·들기 서비스 노드)의 /clock 구독을 끔. "
+     "기본 켬(#808), false = 예전처럼 모두 구독"),
     ("pallets", "pallet_p1,pallet_p2", "붙이기 토픽을 만들 파레트 모델 이름(월드 이름과 같아야 함)"),
     ("map", str(D_WH.relative_to(ROOT) / "map" / "sort_warehouse_racks_v1.yaml"), "D 창고 지도"),
     ("keepout_mask", str(D_WH.relative_to(ROOT) / "keepout" / "sort_warehouse_racks_v1_keepout.yaml"),
@@ -175,8 +186,9 @@ ARGUMENTS = [
     ("agent_config_dir", str(AGENT_CFG.relative_to(ROOT)), "E 설정 폴더(agent.yaml·slots.yaml·thresholds.yaml). 기본 = 창고 판. "
                          "강의실 판은 robot_ws/src/central_agent/config와 그에 맞는 월드"),
     ("agent_restore", "false", "true면 지난 상태 파일에서 이어 감(기본: 새로 시작)"),
-    ("agent_inbox_wakeup", "timer",
-     "#752b: E MQTT 편지함 비우기. timer(전과 같음, 시뮬 0.05 s) / event(메시지가 올 때만 깨움)"),
+    ("agent_inbox_wakeup", "event",
+     "#752b: E MQTT 편지함 비우기. event(메시지가 올 때만 깨움, 기본 #808, 부하 효과는 아직 안 잼) / "
+     "timer(예전처럼 시뮬 0.05 s마다)"),
     ("agent_clock_topic", "/clock",
      "#752b: E가 시뮬 시각을 받을 토픽. /clock이 아니면 그 토픽으로 바꿔 받음(예: 줄인 빈도의 시계 중계)"),
 ]
@@ -407,7 +419,7 @@ def _amr_actions(context, run_dir, world, world_name, map_yaml, docks, nav2_src,
     first = ns == NS
     pallets = setup.parse_names(_value(context, "pallets"))
     dock_mode = _value(context, "dock_mode")
-    # #752b: amr_trim_sim_time:=true면 시뮬 시계를 쓰지 않는 노드의 use_sim_time을 끈다(기본은 전과 같이 모두 켬)
+    # #752b: amr_trim_sim_time:=true(기본, #808)면 시뮬 시계를 쓰지 않는 노드의 use_sim_time을 끈다. false면 모두 켬
     keep_sim = str(not _on(context, "amr_trim_sim_time")).lower()
 
     # 설정 사본: Nav2(keepout·스캔 토픽·AMCL), 이동 로봇 노드(MQTT 포트·도킹·파레트·구역 잠금·layout 절대 경로)

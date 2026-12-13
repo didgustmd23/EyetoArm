@@ -1476,3 +1476,25 @@ def test_gui_with_two_amrs_handler_registered_before_spawns(tmp_path):
 
     assert len(handlers) == 1 and len(spawns) == 2
     assert later.index(handlers[0]) < min(spawns)
+
+
+# --- #808 부하 줄이기 기본값 ---
+
+def test_load_saving_defaults_808():
+    """#808 기본값: 시계 줄이기 넷은 켜고, Gazebo 화면은 끄고, 물리 걸음은 1 ms 그대로. 설명에 되돌리는 값이 있다."""
+    mod = _launch_module()
+    defaults = {n: d for n, d, _t in mod.ARGUMENTS}
+    helps = {n: t for n, _d, t in mod.ARGUMENTS}
+
+    # 1) 줄이기 넷과 그대로 두는 값
+    assert defaults["clock_rate_hz"] == "100"
+    assert defaults["c_single_clock"] == "true"
+    assert defaults["amr_trim_sim_time"] == "true"
+    assert defaults["agent_inbox_wakeup"] == "event"
+    assert defaults["gui"] == "false"
+    assert defaults["sim_step_ms"] == "1"
+
+    # 2) 인자 설명마다 예전 동작으로 되돌리는 값을 적었다
+    for name, old in (("clock_rate_hz", "0 ="), ("c_single_clock", "false ="), ("amr_trim_sim_time", "false ="),
+                      ("agent_inbox_wakeup", "timer(")):
+        assert old in helps[name], name
