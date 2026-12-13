@@ -27,6 +27,14 @@ RETARGET_REASON = "표 바뀜 → 새 상자"       # 실행 기록에 남기는
 # 기다려도 안 풀리는 이유(goal_generation_unknown·no_bin_for_slot·unknown_zone_slot)는 넣지 않는다.
 WAITABLE_WHYS = frozenset({"no_table", "table_stale", "class_on_hold"})
 
+# #794: 쥔 채 교대 구역을 바꾸다 못 받은 이유 중 기다리면 풀리는 것(이동 로봇이 그 구역 일을 마치면 풀림). #791
+# 실행에서 이동 로봇이 새 구역을 쥐고 있어 2 s 만에 든 채 잠겼다. 이 이유도 HOME에서 같은 상한까지 기다린다.
+# - zone_lock_held_by_other: 다른 쪽(이동 로봇)이 그 구역을 쥠
+# - zone_lock_queued: 넘김 차례를 기다림
+# AGENT_OFF·UNKNOWN_ZONE·LEASE_MISMATCH·서비스 없음 등은 zone_lock_refused로, 기다리지 않는다.
+ZONE_WAIT_WHYS = frozenset({"zone_lock_held_by_other", "zone_lock_queued"})
+ZONE_REFUSED_WHY = "zone_lock_refused"
+
 
 class SlotBinError(ValueError):
     """D 자리 표의 상자 기준값을 읽을 수 없음."""
@@ -106,4 +114,4 @@ def load_slot_bins(path) -> dict[str, dict[str, tuple[float, float]]]:
 
 
 __all__ = ["PlaceRetarget", "PlaceWait", "RETARGET_CLASSES", "RETARGET_REASON", "SlotBinError", "WAITABLE_WHYS",
-           "load_slot_bins"]
+           "ZONE_REFUSED_WHY", "ZONE_WAIT_WHYS", "load_slot_bins"]

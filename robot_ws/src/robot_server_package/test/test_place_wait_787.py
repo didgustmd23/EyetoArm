@@ -119,7 +119,7 @@ def test_executor_stop_during_wait_ends_at_once(monkeypatch, how):
     ex, world, calls, log, spy, _ = waiting_executor(monkeypatch, retarget_after_s=None, wait_s=30.)
     original = ex._wait_for_place
 
-    def wait_for_place(goal, wait, spot):
+    def wait_for_place(goal, wait, *args):
         # 시작 0.5 s 뒤 멈춤이 온다. cancel_requested는 기다리기 시작한 뒤에만 바꾼다(그 전 확인은 그대로 통과)
         def late():
             return spy.start_ns is not None and world.ns - spy.start_ns >= SEC // 2
@@ -132,7 +132,7 @@ def test_executor_stop_during_wait_ends_at_once(monkeypatch, how):
                 real(seconds)
                 spy.stop = late()
             ex.arm.wait = arm_wait
-        return original(goal, wait, spot)
+        return original(goal, wait, *args)
     ex._wait_for_place = wait_for_place
 
     out, _ = base.run_pick(ex, world, base.goal(world))
