@@ -206,6 +206,11 @@ class TcpServer:
             self._e_stop_latched = c_latch
         job_id = source.sort_job_id or self._last_sort_job_id
         self._purge_required = bool(getattr(source, "purge_required", False))
+        # #776: C가 오류 잠금(HOME 확인 실패 등, recovery_required)으로 런을 멈췄으면 복구 필요로 보인다.
+        # 명세 A.6.4 「RECOVERY_REQUIRED = 확인 불가 또는 오류 잠금」, §14.8 G-12 「잠금 상태는 C 조회로 읽음」.
+        # 이 필드가 없는 C(bool이 아님)는 지금처럼 본다.
+        c_recovery = getattr(source, "recovery_required", None)
+        recovery_required = c_recovery if isinstance(c_recovery, bool) else False
         if source.sort_job_id:
             self._last_sort_job_id = source.sort_job_id
         state = "RUNNING" if source.active else ("STOPPED" if job_id else "IDLE")
@@ -214,6 +219,10 @@ class TcpServer:
         if self._e_stop_latched:
             state = "RECOVERY_REQUIRED"
         elif self._purge_required and state != "STOP_REQUESTED":
+            state = "RECOVERY_REQUIRED"
+        elif recovery_required and state not in {"STOP_REQUESTED", "RECOVERING"}:
+            # #776: 비상 정지 없는 오류 잠금. C ~/stop_run이 HOME으로 가면 풀리므로 allowed는 ["STOP"](아래).
+            # C ~/recover는 비상 정지 잠금이 없으면 E_STOP_REQUIRED로 거부하므로 RECOVER는 넣지 않는다.
             state = "RECOVERY_REQUIRED"
         epoch = max(0, int(source.run_epoch))
         active_job = source.sort_job_id or (job_id if state in {"STOPPED", "RECOVERY_REQUIRED", "STOP_REQUESTED"} else None)

@@ -235,9 +235,9 @@ class GazeboSortExecutor:
         self.stop_detector.add(stamp or self._now_ns(), dict(zip(message.name, message.position)))
 
     def _confirm_stopped(self):
-        """Wait until the arm joints stay still for the detector window. The SIM-time limit is measured on
-        the joint samples' own stamps, not the node clock (stale after an idle period, #394 H-ES); a wall
-        guard covers a stopped SIM clock."""
+        """팔 관절이 판정 창 동안 멈춰 있을 때까지 기다린다. SIM 상한은 노드 시계가 아니라 관절 표본의 도장으로
+        잰다(쉰 뒤 노드 시계는 낡음, #394 H-ES). SIM 시계가 멈춘 경우는 벽시계 상한이 막는다.
+        확인을 시작하기 전(목표 사이 쉬는 동안보다 앞)의 표본은 판정기가 끊김 규칙으로 버린다(#776)."""
         self.stop_detector.reset()
         wall_end = time.monotonic() + STOP_LIMIT_NS / 1e9 * STOP_REAL_FACTOR
         while not self.stop_detector.stopped() and time.monotonic() < wall_end:
@@ -306,9 +306,47 @@ class GazeboSortExecutor:
         return self.holding_object
 
     def at_home(self, tolerance=.01):
-        """True when every arm joint is within `tolerance` rad of the fixed home (connects the arm first)."""
+        """모든 팔 관절이 고정 HOME에서 `tolerance` rad 안이면 참(먼저 팔에 연결한다).
+
+        #776: 성공 뒤 기다리지 않고 보낸 HOME 궤적(#463 Q6)이 남아 있으면 먼저 그 결과를 받고 관절값을 새로 받은
+        뒤에 본다. 목표 사이에는 팔 노드를 아무도 spin하지 않아 관절값이 HOME 궤적을 보내던 때(놓기 자세)에 멈춰
+        있기 때문이다. 결과를 제한 시간 안에 받지 못하거나 정지를 확인하지 못하면 SortFailure(STOP_UNCONFIRMED)."""
         self._ensure_arm_home()
+        if self._deferred_arm is not None:
+            self._settle_deferred_home()
         return bool(np.max(np.abs(self.arm.joints() - self.home)) <= tolerance)
+
+    def _settle_deferred_home(self):
+        """#776: 미뤄 둔 HOME 궤적(과 함께 보낸 그리퍼 열기)이 끝나기를 기다리고, 정지 확인으로 관절값을 새로 받는다.
+
+        그리퍼 열기도 기다리는 까닭: HOME 확인 뒤 refresh_hold_from_joint가 그리퍼 관절을 보는데, 열리는 도중
+        값(놓기 각 0.40 rad 등)을 보면 빈손을 쥠으로 잘못 본다.
+        궤적이 성공으로 끝났는지와 상관없이 판단은 새로 받은 관절값으로 한다(at_home이 HOME과 비교).
+        성공이 아니면 기록만 남긴다. 그때는 관절값이 HOME이 아니어서 부르는 쪽이 move_home으로 간다."""
+        limit_s = STOP_LIMIT_NS / 1e9 * STOP_REAL_FACTOR
+        for kind in ("arm", "grip"):
+            handle = self._deferred_arm if kind == "arm" else self._deferred_grip
+            if handle is None:
+                continue
+            result = handle.get_result_async()
+
+            # 아직 도는 중이면 끝나기를 기다린다(HOME 궤적은 수 초, 상한은 정지 확인의 벽시계 상한과 같음)
+            if not result.done():
+                rclpy.spin_until_future_complete(self.node, result, timeout_sec=limit_s)
+            if not result.done():
+                raise SortFailure("STOP_UNCONFIRMED")
+
+            # 끝난 명령은 더 멈출 것이 없으므로 잊는다(halt_deferred가 취소하려 하지 않게)
+            if kind == "arm" and self._deferred_arm is handle:
+                self._deferred_arm = None
+            elif kind == "grip" and self._deferred_grip is handle:
+                self._deferred_grip = None
+            status = getattr(result.result(), "status", None)
+            if status != GoalStatus.STATUS_SUCCEEDED:
+                self.node.get_logger().warning(f"SortPart deferred {kind} ended status={status}; checking joints")
+
+        # 정지 확인이 spin하는 동안 관절값(Arm 구독)도 새로 받는다
+        self._confirm_stopped()
 
     def last_seen_at_home(self, tolerance=.01):
         """#514 B1(get_run의 in_handover_zone): 마지막으로 받은 팔 관절값이 고정 HOME에서 `tolerance` rad 안이면
