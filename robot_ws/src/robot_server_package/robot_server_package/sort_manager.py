@@ -34,7 +34,8 @@ from .sort_event_log import SortEventLog
 from .bin_count import DEFAULT_BIN_IDS, BinCounter
 from .bin_layout import BinLayoutError, load_layout
 from .place_table import PLACE_TABLE_TOPIC, PlaceTableError, PlaceTableView
-from .place_retarget import RETARGET_REASON, PlaceRetarget, SlotBinError, load_slot_bins
+from .place_retarget import (RETARGET_REASON, WAITABLE_WHYS, PlaceRetarget, PlaceWait, SlotBinError,
+                             load_slot_bins)
 from .sim_clock import SimClock
 from .arm_zone_lock import (ZONE_LOCK_STATE_TOPIC, ArmZoneLock, ArmZoneLockTiming, RosArmZoneLockCall,
                             ZoneTableError, load_zone_table)
@@ -56,6 +57,7 @@ ZONE_LOCK_LAYOUT = "config/logistics/layout.yaml"   # #578: 구역 표(D slots[]
 # 도착 뒤 정착·정지 확인 0.3 s를 더함. 측정 근거: 752 step2 0896df11의 「HOME start」→「HOME done」이 SIM 1.80 s.
 # 남은 유효 시간이 이보다 짧으면 HOME·반납·새 구역 잡기를 하기 전에 GOAL_EXPIRED로 바로 거절한다.
 ZONE_SWITCH_HOME_S = 1.8
+PLACE_RETARGET_WAIT_S = 30.   # #787: 쥔 부품의 놓을 곳이 사라졌을 때 HOME에서 새 놓을 곳을 기다리는 SIM 초(0 = 안 기다림)
 
 # #514 B1(EA-01, 로봇 실행 설계 §9.1): get_run이 알리는 잠금 원인(E가 정한 이름, A 결정 2026-12-01).
 LOCK_USER_E_STOP = "USER_E_STOP"            # 사용자 ~/e_stop
@@ -143,7 +145,8 @@ class SortGoalReceiver(Node):
                  require_place_table_generation: bool = False, logistics: bool = False,
                  zone_lock_enabled: bool = False, zone_of_slot=None, zone_lock_call=None,
                  zone_lock_timing=None, slot_bins=None, table_clock=None,
-                 zone_switch_home_s: float = ZONE_SWITCH_HOME_S) -> None:
+                 zone_switch_home_s: float = ZONE_SWITCH_HOME_S,
+                 place_retarget_wait_s: float = PLACE_RETARGET_WAIT_S) -> None:
         """zone_lock_enabled(#578): 교대 구역 잠금을 쓸지(기본 꺼짐, 이동 로봇 연결부와 같음). 물류 연동(logistics)을
         끈 실행에서는 켜도 무시한다(§5.6). zone_of_slot: slot_id → zone_id(D layout.yaml). zone_lock_call: 시험용
         서비스 대체(없으면 ROS 서비스). slot_bins(#739): {slot_id: {part_class: (x, y)}}(D layout.yaml 상자 기준값).
@@ -151,9 +154,13 @@ class SortGoalReceiver(Node):
         table_clock(#749): 표 오래됨·교대 구역 임대 갱신을 재는 SIM 시계 `() -> ns`(0 이하는 시각 모름). 목표 사이에도
         흘러야 한다(`sim_clock.SimClock.now_ns`). 없으면 예전처럼 실행기 시계, 그것도 없으면 이 노드 시계.
         zone_switch_home_s(#753c): 팔이 HOME이 아닐 때 구역 넘김에 드는 SIM 초 추정(0 이상 유한). 남은 유효 시간이
-        이보다 짧은 목표는 넘김을 하기 전에 GOAL_EXPIRED로 거절한다."""
+        이보다 짧은 목표는 넘김을 하기 전에 GOAL_EXPIRED로 거절한다.
+        place_retarget_wait_s(#787): 쥔 부품의 놓을 곳이 기다리면 풀릴 이유로 사라졌을 때 HOME에서 새 놓을 곳을 기다리는
+        SIM 초(0 이상 유한, 0이면 기다리지 않고 예전처럼 바로 실패)."""
         if not math.isfinite(zone_switch_home_s) or zone_switch_home_s < 0:
             raise ValueError(f"zone_switch_home_s must be finite and >= 0: {zone_switch_home_s!r}")
+        if not math.isfinite(place_retarget_wait_s) or place_retarget_wait_s < 0:
+            raise ValueError(f"place_retarget_wait_s must be finite and >= 0: {place_retarget_wait_s!r}")
 
         super().__init__("c_sort_goal_receiver")
         self._table_clock = table_clock
@@ -165,6 +172,10 @@ class SortGoalReceiver(Node):
         self._require_place_table_generation = require_place_table_generation
         # #739: 자리별 볼트 상자 기준값. 비면 놓기 직전 표가 바뀌었을 때 예전처럼 실패
         self._slot_bins = {slot: dict(bins) for slot, bins in (slot_bins or {}).items()}
+
+        # #787: 놓을 곳을 기다리는 SIM 초, 기다리는 중인지(그동안 부품 공급도 멈춤)
+        self._place_retarget_wait_s = float(place_retarget_wait_s)
+        self._place_waiting = False
         self._feeder = feeder
         self._bin_counter = bin_counter
         self._bin_count_pub = None
@@ -519,7 +530,8 @@ class SortGoalReceiver(Node):
         recorded; sorting goes on with the parts already on the belt."""
         if self._feeder is None:
             return
-        spawn_enabled = bool(self._job_id and not self._run_paused and not self._recovery_required)
+        spawn_enabled = bool(self._job_id and not self._run_paused and not self._recovery_required
+                             and not self._place_waiting)   # #787: 벨트를 멈추고 기다리는 동안은 내보내지 않음
         try:
             # Keep bin cleanup running while paused, but only spawn during an active run.
             report = self._feeder.tick(spawn_enabled=spawn_enabled)
@@ -1149,13 +1161,17 @@ class SortGoalReceiver(Node):
                 switch = lambda: self._switch_zone_holding(request, entry.slot_id)  # noqa: E731
 
         if why:
-            self.get_logger().error(f"SortPart goal={request.goal_id} part={part_class}: place table changed while "
-                                    f"holding, no new bin ({why})")
-            self._record("place_retarget_refused", goal_id=request.goal_id, part_class=part_class, why=why,
-                         goal_generation=int(request.place_table_generation),
-                         table=None if entry is None else vars(entry))
+            # #787: HOME에서 기다리며 다시 물을 때 같은 이유를 0.1 s마다 남기지 않도록 이유가 바뀔 때만 기록
+            if place_state.get("refused_why") != why:
+                self.get_logger().error(f"SortPart goal={request.goal_id} part={part_class}: place table changed "
+                                        f"while holding, no new bin ({why})")
+                self._record("place_retarget_refused", goal_id=request.goal_id, part_class=part_class, why=why,
+                             goal_generation=int(request.place_table_generation),
+                             table=None if entry is None else vars(entry))
+            place_state["refused_why"] = why
             return None
 
+        place_state.pop("refused_why", None)
         place_state["generation"] = entry.generation
         self._record("place_retarget", goal_id=request.goal_id, part_class=part_class, reason=RETARGET_REASON,
                      goal_generation=int(request.place_table_generation), table_bin_id=entry.bin_id,
@@ -1163,6 +1179,41 @@ class SortGoalReceiver(Node):
                      center_xy_m=list(center), zone_switch=switch is not None)
         return PlaceRetarget(part_class, entry.generation, entry.bin_id, entry.pallet_id, entry.slot_id,
                              center, switch)
+
+    def _place_wait(self, request, place_state):
+        """#787: 방금 새 놓을 곳을 못 정한 이유가 기다리면 풀릴 것(WAITABLE_WHYS)이고 기다리는 시간이 0보다 크면
+        PlaceWait, 아니면 None(실행기가 예전처럼 바로 PLACE_TABLE_STALE로 실패)."""
+        why = place_state.get("refused_why")
+        if why not in WAITABLE_WHYS or self._place_retarget_wait_s <= 0:
+            return None
+        return PlaceWait(why, self._place_retarget_wait_s, begin=self._place_wait_begin, end=self._place_wait_end,
+                         interrupted=lambda: self._estop_latched or self._shutdown.is_set())
+
+    def _place_wait_begin(self):
+        """#787: 쥔 채 놓을 곳을 기다리기 시작. 부품 공급과 피더 벨트를 멈춘다(벨트 끝 부품이 너트 슈트로 가지 않게).
+        벨트 멈춤이 실패해도 기다림은 계속한다(실패하면 잠금 경로가 다시 멈춤)."""
+        self._place_waiting = True
+        if self._feeder is None:
+            return
+
+        try:
+            self._feeder.set_running(False)
+        except Exception as exc:   # noqa: BLE001 - 기다림은 이어 가고 벨트 실패만 알림
+            self.get_logger().error(f"Belt stop for the place wait failed: {type(exc).__name__}: {exc}")
+
+    def _place_wait_end(self, result):
+        """#787: 기다림 끝. 새 놓을 곳을 받았고(retargeted) 분류 실행이 그대로 돌고 있으면 벨트를 다시 돌린다.
+        시간 초과·멈춤이면 벨트는 멈춘 채 둔다(곧 든 채 잠금 경로가 벨트를 멈춤)."""
+        self._place_waiting = False
+        running = (self._job_id and not self._run_paused and not self._estop_latched
+                   and not self._stop_run_requested.is_set() and not self._shutdown.is_set())
+        if result != "retargeted" or not running or self._feeder is None:
+            return
+
+        try:
+            self._feeder.set_running(True)
+        except Exception as exc:   # noqa: BLE001 - 놓기는 이어 가고 벨트 실패만 알림
+            self.get_logger().error(f"Belt restart after the place wait failed: {type(exc).__name__}: {exc}")
 
     def _switch_zone_holding(self, request, slot_id):
         """#739: 쥔 채 HOME에 온 실행기가 새 자리의 교대 구역으로 바꾼다. 옛 구역 반납 전 HOME 확인은 팔 관절로만
@@ -1427,7 +1478,8 @@ class SortGoalReceiver(Node):
                     lambda: (goal_handle.is_cancel_requested and not self._stop_run_requested.is_set()
                              and not self._estop_latched),
                     place_table_current=lambda: self._place_table_current(request, place_state["generation"]),
-                    place_retarget=lambda: self._place_retarget(request, place_state), **resume)
+                    place_retarget=lambda: self._place_retarget(request, place_state),
+                    place_wait=lambda: self._place_wait(request, place_state), **resume)
                 result.status = "SUCCEEDED"
                 self._counted_bin_id = None
                 if request.goal_kind == "PICK_PLACE" and request.part_class in BIN_COUNTED_CLASSES:
@@ -1524,6 +1576,9 @@ def main(args=None) -> int:
     parser.add_argument("--zone-switch-home-s", type=float, default=ZONE_SWITCH_HOME_S,
                         help="#753c: SIM 초 추정, 팔이 HOME이 아닐 때 구역 넘김(HOME·반납·잡기)에 드는 시간. 남은 유효 "
                              f"시간이 이보다 짧으면 넘김 전에 GOAL_EXPIRED로 거절(기본 {ZONE_SWITCH_HOME_S})")
+    parser.add_argument("--place-retarget-wait-s", type=float, default=PLACE_RETARGET_WAIT_S,
+                        help="#787: SIM 초, 쥔 부품의 놓을 곳이 사라졌을 때(그 종류 active=false·표 오래됨·표에 없음) "
+                             f"HOME에서 새 놓을 곳을 기다리는 시간. 0이면 바로 실패(기본 {PLACE_RETARGET_WAIT_S:g})")
     parser.add_argument("--moving-settle-max-s", type=float, default=MOVING_SETTLE_MAX_S,
                         help="#753c: 움직이는 부품을 따라 잡는 단계의 궤적마다 관절 정착을 기다리는 SIM 초 상한. 넘으면 "
                              f"경고를 남기고 다음 단계로 감(기본 {MOVING_SETTLE_MAX_S}, 다른 동작은 벽시계 30 s 그대로)")
@@ -1556,6 +1611,7 @@ def main(args=None) -> int:
     if parsed.bin_count_depth < 1:
         parser.error("--bin-count-depth must be at least 1")
     for option, value in (("--zone-switch-home-s", parsed.zone_switch_home_s),
+                          ("--place-retarget-wait-s", parsed.place_retarget_wait_s),
                           ("--moving-settle-max-s", parsed.moving_settle_max_s)):
         if not math.isfinite(value) or value < 0:
             parser.error(f"{option} must be finite and >= 0")
@@ -1638,7 +1694,8 @@ def main(args=None) -> int:
                                 logistics=parsed.logistics, zone_lock_enabled=parsed.zone_lock_enabled,
                                 zone_of_slot=zone_of_slot, slot_bins=slot_bins,
                                 table_clock=sim_clock.now_ns if sim_clock is not None else None,
-                                zone_switch_home_s=parsed.zone_switch_home_s)
+                                zone_switch_home_s=parsed.zone_switch_home_s,
+                                place_retarget_wait_s=parsed.place_retarget_wait_s)
         node.get_logger().info(f"SortPart runtime log: {event_log.path}")
         executor.add_node(node)
 
