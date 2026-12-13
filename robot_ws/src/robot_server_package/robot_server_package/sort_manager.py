@@ -659,43 +659,41 @@ class SortGoalReceiver(Node):
 
     def _start_run(self, request, response):
         with self._control_lock:
-            if not self._execution_lock.acquire(blocking=False):
-                response.message = "BUSY"
-                return response
-            try:
-                if self._recovery_required:
-                    response.message = "RECOVERY_REQUIRED"
-                    return response
-                if self._purge_required:
-                    response.message = "A_B_DISCARD_REQUIRED"
-                    return response
-                if (self._estop_latched and self._paused_goal is None
-                        and getattr(self._backend, "holding_object", False)):
-                    response.message = "HOLDING_OBJECT_USE_RECOVER"
-                    return response
-                if self._job_id and not self._run_paused:
-                    response.success = True
-                    response.message = "ALREADY_RUNNING"
-                    return response
-                resuming = bool(self._job_id)
-                if self._feeder is not None:
-                    self._feeder.set_running(True)
-                self._stop_run_requested.clear()
-                if not self._job_id:
-                    if self._has_started or self._seen:
-                        self._epoch = next_epoch(self._epoch_file)
-                    self._job_id = str(uuid.uuid4())
-                    with self._seen_lock:
-                        self._seen.clear()
-                    self._has_started = True
-                self._run_paused = False
-                self._estop_latched = False
-                self._release_lock_if_clear()
-                response.success = True
-                response.message = "RUN_RESUMED" if resuming else "RUN_STARTED"
-                return response
-            finally:
-                self._execution_lock.release()
+            response.success, response.message = self._start_locked()
+            return response
+
+    def _start_locked(self):
+        """실행 시작·재개 본체. 부르는 쪽이 _control_lock을 잡고 있어야 한다. (성공 여부, 메시지)를 돌려준다.
+        #784: ~/start_run과 중앙 에이전트 복구 뒤 다시 시작이 함께 쓴다(두 잠금은 재진입이 안 됨)."""
+        if not self._execution_lock.acquire(blocking=False):
+            return False, "BUSY"
+        try:
+            if self._recovery_required:
+                return False, "RECOVERY_REQUIRED"
+            if self._purge_required:
+                return False, "A_B_DISCARD_REQUIRED"
+            if (self._estop_latched and self._paused_goal is None
+                    and getattr(self._backend, "holding_object", False)):
+                return False, "HOLDING_OBJECT_USE_RECOVER"
+            if self._job_id and not self._run_paused:
+                return True, "ALREADY_RUNNING"
+            resuming = bool(self._job_id)
+            if self._feeder is not None:
+                self._feeder.set_running(True)
+            self._stop_run_requested.clear()
+            if not self._job_id:
+                if self._has_started or self._seen:
+                    self._epoch = next_epoch(self._epoch_file)
+                self._job_id = str(uuid.uuid4())
+                with self._seen_lock:
+                    self._seen.clear()
+                self._has_started = True
+            self._run_paused = False
+            self._estop_latched = False
+            self._release_lock_if_clear()
+            return True, "RUN_RESUMED" if resuming else "RUN_STARTED"
+        finally:
+            self._execution_lock.release()
 
     def _recover_run(self, _request, response):
         """비상 정지 복구(Trigger, TCP 서버가 씀): 시작한 쪽 USER로 ~/recover_run과 같은 경로
@@ -730,10 +728,49 @@ class SortGoalReceiver(Node):
                                            reason=response.reason)
                 return response
 
+            # 복구 전 실행 상태를 봐 둔다(복구가 _job_id를 비우고 _stop_run_requested를 스스로 켜므로)
+            was_running = bool(self._job_id)
+            stop_requested = self._stop_run_requested.is_set()
+
             # ~/recover 경로
             response.accepted, response.reason = self._recover_locked(request.initiator,
                                                                       request.auto_recovery_switch)
+
+            # #784(A 결정 「가」): 중앙 에이전트 복구가 성공하면 실행을 바로 다시 시작한다. 응답은 복구 결과 그대로
+            if response.accepted and request.initiator == RecoverRun.Request.INITIATOR_AGENT:
+                self._restart_after_agent_recovery(lock_id, was_running, stop_requested)
             return response
+
+    def _restart_after_agent_recovery(self, lock_id, was_running, stop_requested):
+        """#784: 중앙 에이전트 복구 성공 뒤 새 실행으로 다시 시작한다. 부르는 쪽이 _control_lock을 잡고 있어야
+        한다. 복구 전에 실행 중이었고 사용자 정지 요청이 없었을 때만 시작한다. 시작하지 않거나 실패하면
+        STOPPED 그대로 두고, 결과는 실행 기록과 노드 로그에 남긴다."""
+
+        # 다시 시작할지 판단
+        if not was_running:
+            started, result = False, "NOT_RUNNING_BEFORE_RECOVERY"
+        elif stop_requested:
+            started, result = False, "STOP_REQUESTED_BEFORE_RECOVERY"
+        else:
+            try:
+                started, result = self._start_locked()
+            except Exception as exc:   # noqa: BLE001 - 복구는 이미 성공함. 실패를 로그·기록으로 알린다
+                started, result = False, f"START_FAILED: {type(exc).__name__}: {exc}"
+            started = started and result == "RUN_STARTED"
+
+        # 결과 남기기
+        if started:
+            self.get_logger().info(f"SortPart auto restart after agent recovery lock_id={lock_id}: "
+                                   f"{result} sort_job_id={self._job_id} run_epoch={self._epoch}")
+        elif was_running and not stop_requested:
+            self.get_logger().warning(f"SortPart auto restart after agent recovery lock_id={lock_id} "
+                                      f"failed: {result}; run stays stopped")
+        else:
+            self.get_logger().info(f"SortPart no auto restart after agent recovery lock_id={lock_id}: {result}")
+        if self._event_log:
+            self._event_log.record("auto_restart", started=started, result=result, lock_id=lock_id,
+                                   sort_job_id=self._job_id if started else "",
+                                   run_epoch=self._epoch if started else None)
 
     def _recover_locked(self, initiator, switch):
         """비상 정지 복구: 지금 자세에서 쥔 물체를 놓고 HOME으로 간 뒤 A/B 자료를 비운다. 부르는 쪽이
