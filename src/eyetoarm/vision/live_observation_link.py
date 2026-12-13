@@ -539,7 +539,48 @@ class LiveObservationLink:
         if self.tracking:
             observations = self._with_candidate_tracks(frame, item, observations)
 
+            if self.sort_part is not None:
+                observations = self._without_blocked_tracks(frame, observations)
+
         return make_list_envelope(observations, world_frame=self.config.world_frame)
+
+    def _without_blocked_tracks(self, frame, observations):
+        """worker: 송신기가 막은 번호의 후보를 B에 넘기는 목록에서 뺀다(#783).
+
+        B는 집을 수 있는 볼트 중 y 최대 하나를 고르고 송신기는 그 뒤에 막기만 하므로, 막힌 볼트가 목록에 남으면
+        그 볼트가 집는 구간을 벗어날 때까지 다음 볼트가 나가지 못한다(#782). 빼면 B가 같은 사진의 다음 볼트를 고른다.
+        막힌 번호가 없거나 `retry` 설정이 없으면 목록 그대로. 모든 후보가 막혔으면 목록을 비울 수 없으므로 그대로 두고
+        송신기가 지금처럼 막는다. 뺀 번호와 사유는 송신 기록(`sort_part.jsonl`)에 사진마다 한 줄로 남긴다."""
+        blocked = self.sort_part.blocked_tracks()
+
+        if not blocked:
+            return observations
+
+        kept, excluded = [], []
+
+        for c in observations.candidates:
+            track = getattr(c, "part_track_id", None)
+
+            if track is not None and track in blocked:
+                excluded.append({"instance_index": c.instance_index, "part_track_id": track, "reason": blocked[track]})
+            else:
+                kept.append(c)
+
+        if not excluded:
+            return observations
+
+        # 목록은 비울 수 없다(FrameObservations 계약). 이때는 지금처럼 송신기가 막는다
+        if not kept:
+            self.sort_part.record_list_excluded(frame, excluded, kept_all=True)
+            self._count_tracking("list_blocked_kept")
+            return observations
+
+        self.sort_part.record_list_excluded(frame, excluded, kept_all=False)
+
+        for _ in excluded:
+            self._count_tracking("list_candidates_excluded_blocked")
+
+        return dataclasses.replace(observations, candidates=tuple(kept))
 
     def _with_candidate_tracks(self, frame, item: LiveListInput, observations):
         """worker: 같은 작업 추적 결과 하나로 후보마다 확정 번호를 싣는다(프레임당 한 번).

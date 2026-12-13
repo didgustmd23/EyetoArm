@@ -22,6 +22,7 @@ class FakeRunControl:
         self.active = False
         self.epoch = 1
         self.purge_required = False
+        self.recovery_required = False   # #776: C 오류 잠금(HOME 확인 실패 등) 대역
         self.timeouts = set()        # 이 action 호출은 TimeoutError(C 무응답 대역)
 
     def available(self, action):
@@ -39,8 +40,10 @@ class FakeRunControl:
 
         if action == "GET_RUN":
             with self.lock:
-                return SimpleNamespace(sort_job_id=self.job_id, run_epoch=self.epoch, active=self.active,
-                                       purge_required=self.purge_required)
+                return SimpleNamespace(sort_job_id=self.job_id, run_epoch=self.epoch,
+                                       active=self.active and not self.recovery_required,
+                                       purge_required=self.purge_required,
+                                       recovery_required=self.recovery_required)
 
         success, message = self.replies.get(action, (True, {"START": "RUN_STARTED", "STOP": "STOPPED",
                                                             "E_STOP": "E_STOPPED_IN_PLACE",
@@ -51,6 +54,8 @@ class FakeRunControl:
                 self.active = True
             elif action in {"STOP", "E_STOP"} and success:
                 self.active = False
+                if action == "STOP":
+                    self.recovery_required = False   # C ~/stop_run은 HOME에 가면 오류 잠금을 푼다
             elif action == "RECOVER" and success:
                 self.active, self.job_id = False, ""
         return SimpleNamespace(success=success, message=message)
@@ -702,3 +707,77 @@ def test_last_request_on_recover(tmp_path, two_stage):
             assert found == []
 
     asyncio.run(with_server(body, tmp_path, two_stage=two_stage))
+
+
+# ── #776: 비상 정지 없는 C 오류 잠금 ────────────────────────────────────────────────
+
+def s2c_schema_check(line):
+    """서버가 낸 1.2 줄을 s2c 스키마로 확인한다."""
+    jsonschema = pytest.importorskip("jsonschema")
+    from pathlib import Path
+    root = next(p for p in Path(__file__).resolve().parents if (p / "docs/protocol/s2c.schema.json").is_file())
+    jsonschema.validate(line, json.loads((root / "docs/protocol/s2c.schema.json").read_text(encoding="utf-8")))
+
+
+async def status_until(client, predicate):
+    """1.2 무ID 준비 조회를 조건에 맞을 때까지 되풀이한다(스냅샷은 백그라운드 get_run으로 0.5 s마다 바뀜)."""
+    for _ in range(60):
+        await client.send({"version": "1.2", "type": "GET_STATUS"})
+        status, _ = await client.recv_until(lambda m: m["type"] == "STATUS")   # 사이에 온 알림은 건너뜀
+        if predicate(status):
+            return status
+        await asyncio.sleep(0.05)
+    raise AssertionError("status never matched")
+
+
+def test_c_recovery_lock_is_recovery_required_and_stop_releases_it(tmp_path):
+    """#776: C가 HOME 확인 실패로 잠그면(recovery_required, 비상 정지 없음) STOPPED·["START"]가 아니라
+    RECOVERY_REQUIRED·["STOP"]·LOCKED·RUN_LOCKED로 보이고, START는 거부, STOP은 C를 불러 잠금을 푼다."""
+    async def body(server, run, connect):
+        a = await connect()
+        await started(a)
+        with run.lock:
+            run.recovery_required = True
+        status = await status_until(a, lambda st: st["run"] and st["run"]["run_state"] != "RUNNING")
+        s2c_schema_check(status)
+        snapshot = status["run"]
+        assert (snapshot["run_state"], snapshot["allowed"], snapshot["slot_owner"]) == (
+            "RECOVERY_REQUIRED", ["STOP"], {"kind": "LOCKED", "id": None})
+        assert snapshot["stop_cause"] is None and snapshot["hold_state"] == "DETACHED"
+        assert "RUN_LOCKED" in status["not_ready_reasons"]
+
+        # 시작: C가 RECOVERY_REQUIRED로 거부(지금 C 동작, 대응표 그대로)
+        run.replies["START"] = (False, "RECOVERY_REQUIRED")
+        await a.send(start_request(snapshot))
+        reply = await a.recv_until(lambda m: m.get("type") == "RUN_STATUS" and m["outcome"] != "PENDING")
+        assert (reply[0]["outcome"], reply[0]["code"]) == ("REJECTED", "RECOVERY_REQUIRED")
+
+        # 정지: NO_ACTIVE_RUN으로 막지 않고 C를 부르며, C가 HOME에 가서 잠금을 풀면 STOPPED·["START"]
+        await a.send(stop_request())
+        first = await a.recv()
+        assert (first["outcome"], first["code"]) == ("ACCEPTED", "STOP_REQUESTED")
+        after = (await status_until(a, lambda st: st["run"]["run_state"] == "STOPPED"))["run"]
+        assert run.count("STOP") == 1
+        assert after["allowed"] == ["START"]
+
+    asyncio.run(with_server(body, tmp_path))
+
+
+def test_get_run_without_recovery_field_keeps_old_view(tmp_path):
+    """#776: recovery_required가 bool이 아닌(필드 없는) get_run은 지금처럼 본다(멈춘 런은 STOPPED·["START"])."""
+    class OldRunControl(FakeRunControl):
+        def call(self, action, timeout_s=8.0):
+            reply = super().call(action, timeout_s)
+            if action == "GET_RUN":
+                del reply.recovery_required
+            return reply
+
+    run = OldRunControl()
+    run.job_id, run.active = str(uuid.uuid4()), False
+
+    async def body(server, run, connect):
+        a = await connect()
+        snapshot = await snapshot_of(a)
+        assert (snapshot["run_state"], snapshot["allowed"]) == ("STOPPED", ["START"])
+
+    asyncio.run(with_server(body, tmp_path, run))
