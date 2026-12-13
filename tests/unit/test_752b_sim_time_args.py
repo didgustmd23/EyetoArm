@@ -1,7 +1,8 @@
 """#752b 시뮬 시계 비용 줄이기 인자 시험(launch 쪽).
 
-- 기본값은 전과 같다: C 실행 관리자 /clock 둘(SIM 시계 노드·팔 노드), 이동 로봇 다리·고정 TF·들기 서비스 노드 use_sim_time 켬,
-  E는 0.05 s 타이머로 편지함을 비우고 /clock을 그대로 받는다.
+- 기본값은 #808부터 줄이기를 켠다: C 한 번 받기, 이동 로봇 다리·고정 TF·들기 서비스 노드 use_sim_time 끔, E는 메시지 때만 깨움.
+- 예전 값(c_single_clock:=false amr_trim_sim_time:=false agent_inbox_wakeup:=timer)을 주면 전과 같다: C 실행 관리자 /clock 둘,
+  이동 로봇 세 노드 use_sim_time 켬, E는 0.05 s 타이머로 편지함을 비우고 /clock을 그대로 받는다.
 - 인자를 켜면 그 값이 하위 launch·노드 인자로 그대로 간다.
 ROS launch 패키지가 없으면 건너뛴다(건너뜀은 미검증으로 보고).
 """
@@ -41,9 +42,25 @@ def _plan(tmp_path, **overrides):
     return base._includes(actions), base._includes(later), agent[0]
 
 
-def test_defaults_keep_every_clock_subscription(tmp_path):
-    """기본 인자: C 한 번 받기 끔, 다리·고정 TF·들기 서비스 노드 시뮬 시각 켬, E는 타이머·/clock 그대로(전과 같음)."""
+def test_defaults_trim_clock_808(tmp_path):
+    """기본 인자(#808): C 한 번 받기 켬, 다리·고정 TF·들기 서비스 노드 시뮬 시각 끔, E는 메시지 때만 깨움·/clock 그대로."""
     inc, later_inc, agent = _plan(tmp_path)
+
+    assert inc["c_stack.launch.py"]["single_clock"] == "true"
+    spawn, amr = later_inc["amr_spawn.launch.py"], later_inc["eyetoarm_amr.launch.py"]
+    assert spawn["bridge_sim_time"] == "false" and spawn["static_tf_sim_time"] == "false"
+    assert amr["lift_service_sim_time"] == "false"
+    assert amr["use_sim_time"] == "true"           # 배터리·연결부·들기 입력 노드는 시뮬 시각 그대로
+
+    params = _flat_params(agent)
+    assert params["use_sim_time"] is True and params["inbox_wakeup"] == "event"
+    assert _flat_remaps(agent) == []                # 시계 토픽은 기본 /clock 그대로
+
+
+def test_old_values_keep_every_clock_subscription(tmp_path):
+    """예전 값을 주면: C 한 번 받기 끔, 다리·고정 TF·들기 서비스 노드 시뮬 시각 켬, E는 타이머·/clock 그대로(#808 전과 같음)."""
+    inc, later_inc, agent = _plan(tmp_path, c_single_clock="false", amr_trim_sim_time="false",
+                                  agent_inbox_wakeup="timer")
 
     assert inc["c_stack.launch.py"]["single_clock"] == "false"
     spawn, amr = later_inc["amr_spawn.launch.py"], later_inc["eyetoarm_amr.launch.py"]

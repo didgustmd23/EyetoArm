@@ -20,14 +20,24 @@
   설정 폴더 기본값은 창고 판 robot_ws/src/central_agent/config_warehouse(D 창고 후보 배치, 파레트 P1·P2).
   강의실 판으로 띄우려면 agent_config_dir:=robot_ws/src/central_agent/config와 그에 맞는 월드를 준다.
 - broker(false): true면 이 PC 안(127.0.0.1)에서만 받는 mosquitto를 mqtt_port로 띄운다.
+- amr_count(1): 이동 로봇 대수(1 또는 2). 2면 둘째 로봇 amr2(VDA 일련번호 amr_2)를 같은 방식(생성·Nav2·keepout 서버·
+  연결부, 모두 이름공간 amr2)으로 더 띄우고, 에이전트를 함께 띄우면 E 설정 폴더 사본(amr.serials [amr_1, amr_2])을 쓴다.
+  시작 자세 기본은 1대면 D mapping_start_pose, 2대면 amr1 = 대기 자리 PARK_A, amr2 = PARK_B(START_POSES). 1이면 예전과 똑같다.
 - gui(false): Gazebo 화면. amr:=true면 월드 launch에서는 화면을 끄고 이동 로봇 생성(create)이 끝난 뒤 띄운다(#741,
   먼저 뜬 화면이 생성 정보를 놓쳐 amr1이 화면에 안 보이던 문제). amr:=false면 전처럼 월드 launch가 띄운다.
 
 시작 전에 실행 폴더 logs/integration_<시각>/에 사본을 만든다(원본은 고치지 않음, scripts/integration_setup.py):
 월드 사본(amr1 include를 빼고, 시작 부품이 없으면 C 분류 셀 월드의 시작 부품을 넣음), 이동 로봇 노드 설정 사본(MQTT 포트·도킹·파레트·구역 잠금), Nav2 설정 사본
-(keepout·장애물 스캔 토픽·AMCL 프로필), keepout 서버 설정, 브로커 설정. 에이전트 상태·사건 기록·C 실행 상태도 이 폴더에 쓴다.
+(keepout·장애물 스캔 토픽·AMCL 프로필), keepout 서버 설정, 브로커 설정. amr_count:=2면 둘째 로봇 사본(amr2_*)과
+E 설정 폴더 사본(agent_config/)도 만든다. 에이전트 상태·사건 기록·C 실행 상태도 이 폴더에 쓴다.
 
 ROS_DOMAIN_ID·GZ_PARTITION은 셸에서 export해도 되고 ros_domain_id:=·gz_partition:=로 줘도 된다(비우면 셸 값 그대로).
+
+부하 줄이기 기본값(#808): /clock 솎기 clock_rate_hz:=100, C 시계 한 번 받기 c_single_clock:=true,
+이동 로봇 노드 시계 줄이기 amr_trim_sim_time:=true, E 편지함 메시지 때만 깨우기 agent_inbox_wakeup:=event.
+앞의 셋은 #752에서 쟀다(실시간 비율 0.44 → 0.48, 부하 평균 17.6 → 11.0, 분류 실패 늘지 않음).
+agent_inbox_wakeup event는 아직 재지 않았고, 밤 측정 기준 조건에서 확인한다. 예전 동작으로 되돌리려면
+clock_rate_hz:=0 c_single_clock:=false amr_trim_sim_time:=false agent_inbox_wakeup:=timer 를 준다. 물리 걸음 sim_step_ms는 1 그대로.
 
 Mesa 우회(#765): 기본으로 MESA_EXTENSION_OVERRIDE에 multi-draw-indirect 두 확장 숨김을 넣어 Gazebo 메모리 누수를 피한다.
 셸에 이미 값이 있으면 그대로 두고, mesa_mdi_workaround:=false면 건드리지 않는다.
@@ -74,6 +84,17 @@ GUI_CMD = ("gz", "sim", "-g", "--force-version", "8")   # sim_sort_cell.launch.p
 # #758 이동 로봇 생성 뒤 서버 장면에 들어오기를 기다리는 벽시계 상한(초). 넘기면 오류 줄을 남기고 화면은 띄움
 GUI_WAIT_S = 60
 NS = "amr1"            # 이동 로봇 이름공간 = Gazebo 모델 이름 = 월드에서 뺄 include 이름
+# 이동 로봇 대수별 (이름공간, VDA 일련번호). 첫째는 월드 include·E 원본 설정·연결부 원본 설정과 같은 이름
+ROBOTS = ((NS, "amr_1"), ("amr2", "amr_2"))
+# 대수별 시작 자세 기본값 (x, y, yaw), 시작 자세 인자를 비웠을 때 쓴다(map = world).
+# - 1대: D mapping_start_pose(예전 기본값 그대로).
+# - 2대: 대기 자리 PARK_A (−0.30, 3.85)·PARK_B (−1.05, 3.85), 앞이 벽 쪽(+π/2). 2026-12-13 확정 자리(#797 안 2).
+#   지도 빈 칸까지 0.65 m·keepout까지 1.08 m(PARK_A)·1.57 m(PARK_B)로 로봇 꼭짓점 반경 0.25 m보다 넉넉함(#804 잼).
+#   아직 D 배치·길 그래프에 없는 자리라 연결부는 처음에 가까운 통로 node로 들어간다(route_graph.aisle_entry).
+START_POSES = {
+    1: (("-2.975", "1.0", "0.0"),),
+    2: (("-0.30", "3.85", "1.5708"), ("-1.05", "3.85", "1.5708")),
+}
 
 _spec = importlib.util.spec_from_file_location("eyetoarm_integration_setup", SCRIPTS / "integration_setup.py")
 setup = importlib.util.module_from_spec(_spec)
@@ -125,9 +146,13 @@ ARGUMENTS = [
     ("place_layout", "config/logistics/layout.yaml",
      "B 놓는 점 계산용 D 자리 표(agent:=true일 때 c_stack --place-table). CELL 상자 중심이 bin_layout과 맞아야 함"),
     ("zone_lock", "true", "교대 구역 잠금(C 목표마다·연결부). agent:=true일 때만 C에 적용"),
-    ("c_single_clock", "false", "#752b: true면 C 실행 관리자가 /clock을 한 번만 받음(c_stack single_clock, agent:=true일 때)"),
+    ("c_single_clock", "true",
+     "#752b: true면 C 실행 관리자가 /clock을 한 번만 받음(c_stack single_clock, agent:=true일 때). "
+     "기본 켬(#808), false = 예전처럼 매번 받음"),
     ("aux_camera_lazy", "false", "#747: true면 그리퍼 RGB·고정 관전 영상 다리를 lazy로(구독자 없으면 Gazebo 토픽 안 받음)"),
-    ("clock_rate_hz", "0", "#752a: 0보다 크면 /clock을 다리 대신 gz_clock_relay가 초당 이 횟수까지 솎아 냄. 기본 0 = 이전과 같은 다리"),
+    ("clock_rate_hz", "100",
+     "#752a: 0보다 크면 /clock을 다리 대신 gz_clock_relay가 초당 이 횟수까지 솎아 냄. 기본 100(#808), "
+     "0 = 예전처럼 다리가 그대로 냄"),
     ("relay_aux_cameras", "on-demand", "#747: 영상 중계 그리퍼·고정 카메라 구독. on-demand(D 접속 중에만) / always(이전 동작)"),
     ("sim_shadows", "true", "#752: false면 월드 사본의 모든 빛에서 그림자를 끔(카메라마다 그림자 그리기가 빠짐). 원본 월드는 그대로"),
     ("sim_step_ms", "1", "#752: 월드 사본의 물리 걸음(ms, 0.5~10). 2면 max_step_size 0.002. 잡기·놓기 접촉에 영향, 원본 월드는 그대로"),
@@ -135,11 +160,16 @@ ARGUMENTS = [
      "#754: 0이 아니면 월드 사본 <physics>에 <max_contacts>N</max_contacts>(1~100)를 넣음. 0 = 넣지 않음(지금 그대로). "
      "4로 서버 단독 벨트 측정 실시간 비율 0.712→0.784, 2는 너트가 벨트를 뚫음. 원본 월드는 그대로"),
     # 이동 로봇
-    ("amr_x", "-2.975", "로봇 생성·AMCL 초기 x(map = world). 기본 = D mapping_start_pose"),
-    ("amr_y", "1.0", "로봇 생성·AMCL 초기 y"),
-    ("amr_yaw", "0.0", "로봇 생성·AMCL 초기 yaw(rad)"),
-    ("amr_trim_sim_time", "false",
-     "#752b: true면 시뮬 시계가 필요 없는 이동 로봇 노드(다리·센서 고정 TF·들기 서비스 노드)의 /clock 구독을 끔"),
+    ("amr_count", "1", "이동 로봇 대수(1 또는 2). 2면 amr2(VDA amr_2)를 더 띄우고 E 설정 사본 amr.serials를 [amr_1, amr_2]로"),
+    ("amr_x", "", "amr1 생성·AMCL 초기 x(map = world). 비우면 1대 = D mapping_start_pose −2.975, 2대 = PARK_A −0.30"),
+    ("amr_y", "", "amr1 생성·AMCL 초기 y. 비우면 1대 = 1.0, 2대 = PARK_A 3.85"),
+    ("amr_yaw", "", "amr1 생성·AMCL 초기 yaw(rad). 비우면 1대 = 0.0, 2대 = PARK_A 1.5708(벽 쪽)"),
+    ("amr2_x", "", "amr_count:=2일 때 amr2 생성·AMCL 초기 x. 비우면 PARK_B −1.05"),
+    ("amr2_y", "", "amr_count:=2일 때 amr2 생성·AMCL 초기 y. 비우면 PARK_B 3.85"),
+    ("amr2_yaw", "", "amr_count:=2일 때 amr2 생성·AMCL 초기 yaw(rad). 비우면 PARK_B 1.5708(벽 쪽)"),
+    ("amr_trim_sim_time", "true",
+     "#752b: true면 시뮬 시계가 필요 없는 이동 로봇 노드(다리·센서 고정 TF·들기 서비스 노드)의 /clock 구독을 끔. "
+     "기본 켬(#808), false = 예전처럼 모두 구독"),
     ("pallets", "pallet_p1,pallet_p2", "붙이기 토픽을 만들 파레트 모델 이름(월드 이름과 같아야 함)"),
     ("map", str(D_WH.relative_to(ROOT) / "map" / "sort_warehouse_racks_v1.yaml"), "D 창고 지도"),
     ("keepout_mask", str(D_WH.relative_to(ROOT) / "keepout" / "sort_warehouse_racks_v1_keepout.yaml"),
@@ -156,8 +186,9 @@ ARGUMENTS = [
     ("agent_config_dir", str(AGENT_CFG.relative_to(ROOT)), "E 설정 폴더(agent.yaml·slots.yaml·thresholds.yaml). 기본 = 창고 판. "
                          "강의실 판은 robot_ws/src/central_agent/config와 그에 맞는 월드"),
     ("agent_restore", "false", "true면 지난 상태 파일에서 이어 감(기본: 새로 시작)"),
-    ("agent_inbox_wakeup", "timer",
-     "#752b: E MQTT 편지함 비우기. timer(전과 같음, 시뮬 0.05 s) / event(메시지가 올 때만 깨움)"),
+    ("agent_inbox_wakeup", "event",
+     "#752b: E MQTT 편지함 비우기. event(메시지가 올 때만 깨움, 기본 #808, 부하 효과는 아직 안 잼) / "
+     "timer(예전처럼 시뮬 0.05 s마다)"),
     ("agent_clock_topic", "/clock",
      "#752b: E가 시뮬 시각을 받을 토픽. /clock이 아니면 그 토픽으로 바꿔 받음(예: 줄인 빈도의 시계 중계)"),
 ]
@@ -171,6 +202,30 @@ def _value(context, name):
 def _on(context, name):
     """참·거짓 launch 인자(IfCondition과 같게 true·false·1·0만 받고, 오타는 오류로 멈춤)."""
     return evaluate_condition_expression(context, [LaunchConfiguration(name)])
+
+
+def _amr_count(context):
+    """amr_count 인자(1 또는 2). 그 밖의 값은 ValueError로 아무것도 띄우지 않고 멈춘다."""
+    text = _value(context, "amr_count")
+    if text not in ("1", "2"):
+        raise ValueError(f"amr_count는 1 또는 2여야 합니다: 받은 값 {text!r}")
+    return int(text)
+
+
+def _robots(context):
+    """띄울 이동 로봇 목록: [(이름공간, VDA 일련번호, x, y, yaw, 사본 파일 앞글자)].
+
+    첫째 로봇은 인자 amr_x·amr_y·amr_yaw와 예전 사본 이름(amr_nav2_params.yaml 등)을 쓴다.
+    둘째부터는 인자 <이름공간>_x… 와 사본 앞글자 <이름공간>_ 를 쓴다. 비운 자세 인자는 START_POSES의 대수별 값.
+    """
+    count = _amr_count(context)
+    out = []
+    for i, (ns, serial) in enumerate(ROBOTS[:count]):
+        arg = "amr" if i == 0 else ns
+        pose = [_value(context, f"{arg}_{key}") or default
+                for key, default in zip(("x", "y", "yaw"), START_POSES[count][i])]
+        out.append((ns, serial, *pose, "" if i == 0 else f"{ns}_"))
+    return out
 
 
 def _relay_aux_cameras(context):
@@ -240,6 +295,10 @@ def plan(context, run_dir):
                     if cell and agent else "")
 
     # 1) 저장소 파일 확인·에이전트 포트 확인: 하나라도 틀리면 아무것도 띄우지 않고 멈춘다
+    # 이동 로봇 대수는 amr:=false여도 검사한다(오타를 조용히 넘기지 않게). 띄우는 건 amr:=true일 때만
+    robots = _robots(context)
+    if not amr:
+        robots = []
     if amr:
         map_yaml = setup.require_file(_value(context, "map"), ROOT, "지도")
         docks = setup.require_file(_value(context, "docks"), ROOT, "도킹 목록")
@@ -325,10 +384,14 @@ def plan(context, run_dir):
     if amr:
         # 화면 처리기는 로봇 생성보다 먼저 등록해야 생성 종료를 놓치지 않는다
         if gui_after_amr:
-            later.append(_gui_after_amr_create(world_name))
-        later += _amr_actions(context, run_dir, world, world_name, map_yaml, docks, nav2_src, amr_src, connector, mask,
-                              profile, port)
+            later.append(_gui_after_amr_create(world_name, tuple(r[0] for r in robots)))
+        for robot in robots:
+            later += _amr_actions(context, run_dir, world, world_name, map_yaml, docks, nav2_src, amr_src, connector,
+                                  mask, profile, port, robot)
     if agent:
+        # 이동 로봇이 둘 이상이면 E 설정 폴더 사본에 일련번호 목록을 넣는다(E 원본은 그대로, 포트 검사는 원본으로 함)
+        if len(robots) > 1:
+            agent_dir = setup.agent_config_copy(agent_dir, run_dir / "agent_config", serials=[r[1] for r in robots])
         # #752b: 시계 토픽을 바꾸면 rclpy 시간 원본의 /clock 구독도 이름 바꾸기 규칙을 따른다(SIM 시각 뜻은 같음)
         clock_topic = _value(context, "agent_clock_topic")
         agent_params = {"use_sim_time": True, "config_dir": str(agent_dir),
@@ -346,56 +409,73 @@ def plan(context, run_dir):
 
 
 def _amr_actions(context, run_dir, world, world_name, map_yaml, docks, nav2_src, amr_src, connector, mask, profile,
-                 port):
-    """이동 로봇 생성·Nav2·keepout 서버·연결부 묶음."""
-    x, y, yaw = _value(context, "amr_x"), _value(context, "amr_y"), _value(context, "amr_yaw")
+                 port, robot):
+    """이동 로봇 하나의 생성·Nav2·keepout 서버·연결부 묶음.
+
+    robot: _robots()의 한 줄(이름공간, 일련번호, x, y, yaw, 사본 앞글자).
+    첫째 로봇은 일련번호를 덮어쓰지 않는다(연결부 원본 amr_1 그대로). 둘째부터 사본에 그 일련번호를 넣는다.
+    """
+    ns, serial, x, y, yaw, prefix = robot
+    first = ns == NS
     pallets = setup.parse_names(_value(context, "pallets"))
     dock_mode = _value(context, "dock_mode")
-    # #752b: amr_trim_sim_time:=true면 시뮬 시계를 쓰지 않는 노드의 use_sim_time을 끈다(기본은 전과 같이 모두 켬)
+    # #752b: amr_trim_sim_time:=true(기본, #808)면 시뮬 시계를 쓰지 않는 노드의 use_sim_time을 끈다. false면 모두 켬
     keep_sim = str(not _on(context, "amr_trim_sim_time")).lower()
 
     # 설정 사본: Nav2(keepout·스캔 토픽·AMCL), 이동 로봇 노드(MQTT 포트·도킹·파레트·구역 잠금·layout 절대 경로)
-    nav2 = setup.nav2_params_copy(nav2_src, run_dir / "amr_nav2_params.yaml", namespace=NS,
+    nav2 = setup.nav2_params_copy(nav2_src, run_dir / f"{prefix}amr_nav2_params.yaml", namespace=ns,
                                   scan_topic=_value(context, "nav2_scan"), keepout=mask is not None,
                                   amcl_profile=profile)
-    nodes = setup.amr_params_copy(amr_src, run_dir / "amr_nodes.yaml", root=ROOT, mqtt_port=port, pallets=pallets,
-                                  dock_mode=dock_mode, dock_check="topic" if dock_mode == "nav2" else "distance",
+    nodes = setup.amr_params_copy(amr_src, run_dir / f"{prefix}amr_nodes.yaml", root=ROOT, mqtt_port=port,
+                                  pallets=pallets, dock_mode=dock_mode,
+                                  dock_check="topic" if dock_mode == "nav2" else "distance",
                                   zone_lock=_on(context, "agent") and _on(context, "zone_lock"),
-                                  route_layout=_value(context, "route_layout"))
+                                  route_layout=_value(context, "route_layout"),
+                                  serial="" if first else serial)
 
     # world·clock_rate_hz는 start_world:=false라 쓰이지 않지만, 바깥 인자가 흘러들지 않게 같은 값을 명시한다
     actions = [
-        _include(AMR_SPAWN, {"namespace": NS, "start_world": "false", "world": world, "world_name": world_name,
+        _include(AMR_SPAWN, {"namespace": ns, "start_world": "false", "world": world, "world_name": world_name,
                              "x": x, "y": y, "yaw": yaw, "pallets": ",".join(pallets),
                              "clock_rate_hz": str(gz_clock_relay.parse_rate_arg(_value(context, "clock_rate_hz"))),
                              "bridge_sim_time": keep_sim, "static_tf_sim_time": keep_sim}),
         # Nav2는 타이머로 늦게 켜지므로 별도 프로세스(_launch_process 설명 참고).
         # pallets는 spawn:=false라 쓰이지 않지만, 바깥 값과 같게 명시한다(B가 같은 이름 인자를 선언하므로)
-        _launch_process(AMR_NAV2, {"namespace": NS, "spawn": "false", "start_world": "false", "world": world,
+        _launch_process(AMR_NAV2, {"namespace": ns, "spawn": "false", "start_world": "false", "world": world,
                                    "world_name": world_name, "map": map_yaml, "params_file": nav2, "docks": docks,
-                                   "x": x, "y": y, "yaw": yaw, "pallets": ",".join(pallets)}, name="amr_nav2"),
-        _include(AMR_LAUNCH, {"namespace": NS, "params_file": nodes, "connector_config": connector,
+                                   "x": x, "y": y, "yaw": yaw, "pallets": ",".join(pallets)},
+                        name="amr_nav2" if first else f"{ns}_nav2"),
+        _include(AMR_LAUNCH, {"namespace": ns, "params_file": nodes, "connector_config": connector,
                               "use_sim_time": "true", "scan_filter": "true", "lift_service_sim_time": keep_sim}),
     ]
 
-    # 전역 keepout: 마스크 서버·필터 정보 서버·수명 관리자(D 마스크, 토픽은 /amr1/… 절대 이름)
+    # 전역 keepout: 마스크 서버·필터 정보 서버·수명 관리자(D 마스크, 토픽은 /<이름공간>/… 절대 이름). 로봇마다 따로 둔다
     if mask is not None:
-        servers = setup.keepout_server_params(run_dir / "keepout_filter_servers.yaml", namespace=NS, mask_yaml=mask)
+        servers = setup.keepout_server_params(run_dir / f"{prefix}keepout_filter_servers.yaml", namespace=ns,
+                                              mask_yaml=mask)
         for package, executable, name in (("nav2_map_server", "map_server", "filter_mask_server"),
                                           ("nav2_map_server", "costmap_filter_info_server", "costmap_filter_info_server"),
                                           ("nav2_lifecycle_manager", "lifecycle_manager", "lifecycle_manager_filters")):
-            actions.append(Node(package=package, executable=executable, name=name, namespace=NS, output="screen",
+            actions.append(Node(package=package, executable=executable, name=name, namespace=ns, output="screen",
                                 parameters=[str(servers)]))
     return actions
 
 
-def _is_amr_create(cmd):
-    """끝난 프로세스 명령이 이동 로봇 생성(ros_gz_sim create … -name amr1)인지. 팔 생성(-name ur5e_2f85)은 아니다."""
+def _amr_create_name(cmd, names=(NS,)):
+    """끝난 프로세스 명령이 이동 로봇 생성(ros_gz_sim create … -name <names 중 하나>)이면 그 이름, 아니면 None.
+
+    팔 생성(-name ur5e_2f85)은 아니다.
+    """
     words = [str(word) for word in (cmd or [])]
     if not words or Path(words[0]).name != "create":
-        return False
+        return None
 
-    return any(flag == "-name" and name == NS for flag, name in zip(words, words[1:]))
+    return next((name for flag, name in zip(words, words[1:]) if flag == "-name" and name in names), None)
+
+
+def _is_amr_create(cmd, names=(NS,)):
+    """끝난 프로세스 명령이 이동 로봇 생성(기본 -name amr1)인지."""
+    return _amr_create_name(cmd, names) is not None
 
 
 def _gazebo_gui():
@@ -413,48 +493,85 @@ def _gazebo_gui():
                        scoped=True, forwarding=True)
 
 
-def _gui_after_amr_create(world_name):
-    """이동 로봇 생성 프로세스가 끝나면 서버 장면에 그 로봇이 들어오기를 기다렸다가 Gazebo 화면을 한 번 띄우는 처리기.
+def _gui_after_amr_create(world_name, names=(NS,)):
+    """이동 로봇 생성 프로세스가 모두(names) 끝나면 서버 장면에 로봇들이 들어오기를 기다렸다가 Gazebo 화면을 한 번 띄우는 처리기.
 
     #758: 생성 프로세스는 서버 대기열에 넣고 곧 끝나서, 서버가 밀리면 실제 생성이 화면 첫 장면보다 늦어 화면에 로봇이
     안 나왔다. 그래서 장면 정보 서비스로 로봇을 확인한 뒤 띄운다(scripts/gz_scene_wait.py, 벽시계 GUI_WAIT_S 상한).
+    로봇이 여럿이면 마지막 생성이 끝날 때까지 기다린다(먼저 띄우면 뒤에 생긴 로봇을 화면이 놓칠 수 있음).
     생성이 실패하거나 기다림이 상한을 넘겨도 화면은 띄운다: 운영자가 장면을 보고 판단할 수 있게 하고, 실패는 기록으로 남긴다.
     """
     started = []
+    seen = {}   # 이름 → 생성 종료 코드
 
     def on_exit(event, _context):
-        """이동 로봇 생성 종료에만 반응하고, 두 번째부터는 무시한다."""
-        if started or not _is_amr_create(event.cmd):
+        """이동 로봇 생성 종료에만 반응하고, 이름마다 처음 것만 세며, 화면 단계로 넘어간 뒤에는 무시한다."""
+        name = _amr_create_name(event.cmd, names)
+        if started or name is None or name in seen:
             return None
-        started.append(event.returncode)
+        seen[name] = event.returncode
 
-        if event.returncode != 0:
-            note = f"이동 로봇 {NS} 생성 실패(종료 코드 {event.returncode}), 장면 확인용으로 Gazebo 화면은 띄움"
+        # 1) 아직 안 끝난 로봇이 있으면 기록만 남기고 기다린다
+        rest = [n for n in names if n not in seen]
+        if rest:
+            return [LogInfo(msg=f"이동 로봇 {name} 생성 요청 끝남(종료 코드 {event.returncode}), "
+                                f"{', '.join(rest)} 생성을 기다린 뒤 Gazebo 화면 시작")]
+        started.append(True)
+
+        # 2) 하나라도 실패했으면 장면 기다림 없이 화면을 바로 띄운다(실패한 로봇과 종료 코드를 남김)
+        failed = [f"{n}(종료 코드 {code})" for n, code in seen.items() if code != 0]
+        if failed:
+            note = f"이동 로봇 {', '.join(failed)} 생성 실패, 장면 확인용으로 Gazebo 화면은 띄움"
             return [LogInfo(msg=note), _gazebo_gui()]
-        return [LogInfo(msg=f"이동 로봇 {NS} 생성 요청 끝남, 서버 장면에 들어오기를 기다린 뒤 Gazebo 화면 시작"),
-                *_gui_after_scene_has_amr(world_name)]
+
+        # 3) 모두 성공: 서버 장면에 모두 들어오기를 기다린 뒤 화면
+        return [LogInfo(msg=f"이동 로봇 {', '.join(names)} 생성 요청 끝남, 서버 장면에 들어오기를 기다린 뒤 Gazebo 화면 시작"),
+                *_gui_after_scene_has_amr(world_name, names)]
 
     return RegisterEventHandler(OnProcessExit(on_exit=on_exit))
 
 
-def _gui_after_scene_has_amr(world_name, timeout_s=None):
-    """장면 기다림 프로세스와, 그것이 끝나면(찾았든 못 찾았든) 화면을 띄우는 처리기."""
+def _scene_wait_name(name):
+    """장면 기다림 프로세스 이름. 첫째 로봇은 예전 이름(wait_amr_scene) 그대로."""
+    return "wait_amr_scene" if name == NS else f"wait_{name}_scene"
+
+
+def _gui_after_scene_has_amr(world_name, names=(NS,), timeout_s=None):
+    """로봇마다 장면 기다림 프로세스 하나와, 그것들이 모두 끝나면(찾았든 못 찾았든) 화면을 띄우는 처리기.
+
+    기다림은 로봇마다 동시에 돌린다(상한이 더해지지 않게). 못 찾은 로봇은 오류 줄로 하나씩 남긴다.
+    """
     timeout_s = GUI_WAIT_S if timeout_s is None else timeout_s
-    wait = ExecuteProcess(
-        cmd=[sys.executable, str(SCRIPTS / "gz_scene_wait.py"), "--world", world_name, "--model", NS,
-             "--timeout-s", str(timeout_s)],
-        name="wait_amr_scene", output="screen")
+    done = {}   # 이름 → 기다림 종료 코드
+    out = []
 
-    def on_exit(event, _context):
-        """찾았으면 그대로, 못 찾았으면 오류 줄을 남기고 화면을 띄운다."""
-        if event.returncode == 0:
-            note = f"서버 장면에 {NS} 확인, Gazebo 화면 시작"
-        else:
-            note = (f"오류: {timeout_s} s 안에 서버 장면에서 {NS}를 못 봄(종료 코드 {event.returncode}), "
-                    "화면에 로봇이 안 보일 수 있음. Gazebo 화면은 띄움")
-        return [LogInfo(msg=note), _gazebo_gui()]
+    for name in names:
+        wait = ExecuteProcess(
+            cmd=[sys.executable, str(SCRIPTS / "gz_scene_wait.py"), "--world", world_name, "--model", name,
+                 "--timeout-s", str(timeout_s)],
+            name=_scene_wait_name(name), output="screen")
 
-    return [wait, RegisterEventHandler(OnProcessExit(target_action=wait, on_exit=on_exit))]
+        def on_exit(event, _context, name=name):
+            """이 로봇의 기다림 결과를 적고, 모두 끝났으면 기록 줄과 화면을 돌려준다."""
+            if name in done:
+                return None
+            done[name] = event.returncode
+            if len(done) < len(names):
+                return None
+
+            # 모두 끝남: 찾은 로봇은 한 줄로, 못 찾은 로봇은 하나씩 오류 줄로
+            notes = []
+            found = [n for n in names if done[n] == 0]
+            if found:
+                notes.append(LogInfo(msg=f"서버 장면에 {', '.join(found)} 확인, Gazebo 화면 시작"))
+            for n in names:
+                if done[n] != 0:
+                    notes.append(LogInfo(msg=f"오류: {timeout_s} s 안에 서버 장면에서 {n}를 못 봄(종료 코드 {done[n]}), "
+                                             "화면에 로봇이 안 보일 수 있음. Gazebo 화면은 띄움"))
+            return [*notes, _gazebo_gui()]
+
+        out += [wait, RegisterEventHandler(OnProcessExit(target_action=wait, on_exit=on_exit))]
+    return out
 
 
 def _after_world(world_name, actions, timeout_s=180):

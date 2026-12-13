@@ -1113,3 +1113,388 @@ def test_mesa_workaround_typo_stops(tmp_path):
     with pytest.raises(Exception, match="ture"):
         mod.plan(_context(mod, mesa_mdi_workaround="ture"), tmp_path / "run")
     assert not (tmp_path / "run").exists()
+
+
+# ── 이동 로봇 두 대(amr_count, #746을 #804에서 지금 구조에 다시 맞춤) ─────────
+
+_PARK_A = ("-0.30", "3.85", "1.5708")   # 대기 자리 PARK_A, 앞이 벽 쪽(#797 안 2, 12-13 확정)
+_PARK_B = ("-1.05", "3.85", "1.5708")
+_AMR2_CREATE = [*_AMR_CREATE[:-2], "amr2", "--ros-args"]
+
+
+def _all_includes(actions):
+    """plan 결과 안의 하위 launch 목록: [(파일 이름, 넘긴 인자 사전)]. 같은 파일이 여러 번 나와도 모두 담는다."""
+    found = []
+    for action in actions:
+        found += list(_includes([action]).items())
+    return found
+
+
+def _by_namespace(actions):
+    """하위 launch를 이름공간별로 묶는다: {이름공간: {파일 이름: 인자 사전}}."""
+    by_ns = {}
+    for name, args in _all_includes(actions):
+        by_ns.setdefault(args["namespace"], {})[name] = args
+    return by_ns
+
+
+def _nodes(actions):
+    """동작 목록 안의 ROS 노드: [(이름공간, 실행 파일)]."""
+    mod = _launch_module()
+    return sorted((_text(a._Node__node_namespace or ""), a.node_executable) for a in actions if isinstance(a, mod.Node))
+
+
+def _agent_config_dir(actions):
+    """동작 목록 안의 에이전트 노드 하나가 받은 config_dir 매개변수.
+
+    launch_ros는 매개변수 값을 치환 묶음(YAML 글)으로 바꿔 두므로 글자로 이은 뒤 YAML로 읽는다.
+    """
+    mod = _launch_module()
+    agents = [a for a in actions if isinstance(a, mod.Node) and a.node_executable == "agent_node"]
+    assert len(agents) == 1
+    params = {_text(k): v for k, v in agents[0]._Node__parameters[0].items()}
+    return yaml.safe_load(_text(params["config_dir"]))
+
+
+def _scene_waits(started):
+    """생성 종료 처리기가 돌려준 동작에서 {장면 기다림 프로세스 이름: (프로세스, 그 종료 처리기)}."""
+    _, acts = _ros()
+    waits = [a for a in started if isinstance(a, acts.ExecuteProcess) and _text(a.name).startswith("wait_")]
+    handlers = _gui_handlers(started)
+    assert len(waits) == len(handlers)
+    return {_text(w.name): (w, h) for w, h in zip(waits, handlers)}
+
+
+def test_amr_params_copy_serial_only_when_given(tmp_path):
+    """serial을 주면 연결부 VDA 일련번호만 바뀌고, 안 주면 원본 amr_1 그대로다."""
+    common = dict(root=_ROOT, mqtt_port=1883, pallets=["pallet_p1"], dock_mode="nav2", dock_check="topic",
+                  zone_lock=True)
+
+    one = setup.amr_params_copy(_AMR_NODES, tmp_path / "one.yaml", **common)
+    two = setup.amr_params_copy(_AMR_NODES, tmp_path / "two.yaml", serial="amr_2", **common)
+
+    conn_one = yaml.safe_load(one.read_text(encoding="utf-8"))["/**/vda_connector"]["ros__parameters"]
+    conn_two = yaml.safe_load(two.read_text(encoding="utf-8"))["/**/vda_connector"]["ros__parameters"]
+    assert conn_one["serial_number"] == "amr_1"
+    assert conn_two["serial_number"] == "amr_2"
+    conn_two["serial_number"] = "amr_1"
+    assert conn_one == conn_two   # 일련번호 말고는 같다
+
+
+def test_agent_config_copy_changes_only_serials_and_layout_path(tmp_path):
+    """E 설정 사본: amr.serials만 바뀌고, slots.yaml layout_file은 같은 파일을 가리키는 절대 경로, 나머지는 원본과 같다."""
+    out = setup.agent_config_copy(_AGENT_WH, tmp_path / "agent_config", serials=["amr_1", "amr_2"])
+
+    agent_src, agent = _yaml_file(_AGENT_WH / "agent.yaml"), _yaml_file(out / "agent.yaml")
+    assert agent["amr"]["serials"] == ["amr_1", "amr_2"]
+    agent["amr"]["serials"] = agent_src["amr"]["serials"]
+    assert agent == agent_src
+
+    slots_src, slots = _yaml_file(_AGENT_WH / "slots.yaml"), _yaml_file(out / "slots.yaml")
+    assert Path(slots["layout_file"]).is_absolute()
+    assert Path(slots["layout_file"]) == (_ROOT / slots_src["layout_file"]).resolve()
+    slots["layout_file"] = slots_src["layout_file"]
+    assert slots == slots_src
+
+    assert (out / "thresholds.yaml").read_text(encoding="utf-8") == \
+        (_AGENT_WH / "thresholds.yaml").read_text(encoding="utf-8")
+    assert setup.agent_mqtt_port(out) == setup.agent_mqtt_port(_AGENT_WH)
+
+
+@pytest.mark.parametrize("serials", [[], ["amr_1", "amr_1"], ["amr_1", " "]])
+def test_agent_config_copy_rejects_bad_serials(tmp_path, serials):
+    """일련번호 목록이 비었거나 겹치거나 빈 이름이면 사본을 만들지 않고 멈춘다."""
+    with pytest.raises(ValueError):
+        setup.agent_config_copy(_AGENT_WH, tmp_path / "agent_config", serials=serials)
+    assert not (tmp_path / "agent_config" / "agent.yaml").exists()
+
+
+def test_agent_config_copy_reports_missing_layout(tmp_path):
+    """slots.yaml layout_file을 원본 폴더에서 위로 찾지 못하면 FileNotFoundError."""
+    src = tmp_path / "src"
+    src.mkdir()
+    for name in ("agent.yaml", "thresholds.yaml"):
+        (src / name).write_text((_AGENT_WH / name).read_text(encoding="utf-8"), encoding="utf-8")
+    (src / "slots.yaml").write_text("layout_file: no/such/layout.yaml\n", encoding="utf-8")
+
+    with pytest.raises(FileNotFoundError, match="no/such/layout.yaml"):
+        setup.agent_config_copy(src, tmp_path / "out", serials=["amr_1", "amr_2"])
+
+
+def test_amr_count_arguments_declared():
+    """amr_count 기본값은 1이고, 자세 인자는 비워 두며(대수별 기본값), 로봇 표와 시작 자세 표가 맞다."""
+    mod = _launch_module()
+    defaults = {n: d for n, d, _t in mod.ARGUMENTS}
+
+    assert defaults["amr_count"] == "1"
+    for name in ("amr_x", "amr_y", "amr_yaw", "amr2_x", "amr2_y", "amr2_yaw"):
+        assert defaults[name] == "", name
+    assert mod.ROBOTS == (("amr1", "amr_1"), ("amr2", "amr_2"))
+    assert mod.START_POSES == {1: (("-2.975", "1.0", "0.0"),), 2: (_PARK_A, _PARK_B)}
+
+
+def test_amr_count_one_makes_no_second_robot(tmp_path):
+    """amr_count:=1(기본): 하위 launch·노드는 amr1 하나뿐, 예전 자리, amr2 사본·E 설정 사본은 없고 에이전트는 E 원본 폴더."""
+    mod = _launch_module()
+
+    later = _after_world_actions(mod.plan(_context(mod), tmp_path))
+
+    by_ns = _by_namespace(later)
+    assert sorted(by_ns) == ["amr1"]
+    for name in ("amr_spawn.launch.py", "amr_nav2.launch.py"):
+        args = by_ns["amr1"][name]
+        assert (args["x"], args["y"], args["yaw"]) == ("-2.975", "1.0", "0.0")
+    assert {ns for ns, _exe in _nodes(later) if ns} == {"amr1"}
+    assert sorted(p.name for p in tmp_path.glob("*.yaml")) == ["amr_nav2_params.yaml", "amr_nodes.yaml",
+                                                              "keepout_filter_servers.yaml"]
+    assert not (tmp_path / "agent_config").exists()
+    assert _agent_config_dir(later) == str(_AGENT_WH)
+
+
+def test_amr_count_one_ignores_amr2_pose(tmp_path):
+    """amr_count:=1이면 amr2 자세 인자를 줘도 둘째 로봇을 띄우지 않는다."""
+    mod = _launch_module()
+
+    later = _after_world_actions(mod.plan(_context(mod, amr2_x="1.0", amr2_y="2.0"), tmp_path))
+
+    assert sorted(_by_namespace(later)) == ["amr1"]
+
+
+def test_amr_count_two_starts_amr2_with_own_copies(tmp_path):
+    """amr_count:=2: 로봇마다 생성·Nav2·연결부·keepout 서버를 자기 이름공간·자기 사본으로, 자리는 PARK_A·PARK_B로 띄운다."""
+    mod = _launch_module()
+    _, acts = _ros()
+
+    later = _after_world_actions(mod.plan(_context(mod, amr_count="2"), tmp_path))
+    by_ns = _by_namespace(later)
+
+    # 1) 하위 launch: 로봇마다 생성·Nav2·연결부 하나씩
+    assert sorted(by_ns) == ["amr1", "amr2"]
+    for ns in by_ns:
+        assert sorted(by_ns[ns]) == ["amr_nav2.launch.py", "amr_spawn.launch.py", "eyetoarm_amr.launch.py"]
+
+    # 2) 자리: 생성과 AMCL 초기 자세가 같고, amr1 = PARK_A, amr2 = PARK_B
+    for ns, pose in (("amr1", _PARK_A), ("amr2", _PARK_B)):
+        for name in ("amr_spawn.launch.py", "amr_nav2.launch.py"):
+            assert (by_ns[ns][name]["x"], by_ns[ns][name]["y"], by_ns[ns][name]["yaw"]) == pose, (ns, name)
+
+    # 3) 사본: amr1은 예전 이름, amr2는 앞글자 amr2_. 월드·연결부 표·시계 인자는 같다
+    a1, a2 = by_ns["amr1"], by_ns["amr2"]
+    assert a1["amr_nav2.launch.py"]["params_file"] == str(tmp_path / "amr_nav2_params.yaml")
+    assert a1["eyetoarm_amr.launch.py"]["params_file"] == str(tmp_path / "amr_nodes.yaml")
+    assert a2["amr_nav2.launch.py"]["params_file"] == str(tmp_path / "amr2_amr_nav2_params.yaml")
+    assert a2["eyetoarm_amr.launch.py"]["params_file"] == str(tmp_path / "amr2_amr_nodes.yaml")
+    assert a2["eyetoarm_amr.launch.py"]["connector_config"] == a1["eyetoarm_amr.launch.py"]["connector_config"]
+    for key in ("world", "start_world", "clock_rate_hz", "bridge_sim_time", "static_tf_sim_time"):
+        assert a2["amr_spawn.launch.py"][key] == a1["amr_spawn.launch.py"][key], key
+    assert a2["amr_spawn.launch.py"]["start_world"] == "false"   # 둘째도 월드·/clock 다리를 새로 띄우지 않음
+
+    # 4) Nav2 프로세스는 로봇마다 따로(이름도 다름)
+    nav2_names = sorted(_text(a.name) for a in later if isinstance(a, acts.ExecuteProcess)
+                        and not isinstance(a, mod.Node) and "amr_nav2.launch.py" in _text(a.cmd))
+    assert nav2_names == ["amr2_nav2", "amr_nav2"]
+
+    # 5) keepout 서버 셋이 로봇마다 자기 이름공간에, 에이전트는 이름공간 없이 하나
+    nodes = _nodes(later)
+    for ns in ("amr1", "amr2"):
+        assert sorted(exe for n, exe in nodes if n == ns) == ["costmap_filter_info_server", "lifecycle_manager",
+                                                               "map_server"]
+    assert [exe for n, exe in nodes if not n] == ["agent_node"]
+
+    # 6) 월드 사본은 amr1 include만 뺀다(amr2는 월드에 없음)
+    world_copy = Path(a1["amr_spawn.launch.py"]["world"]).read_text(encoding="utf-8")
+    assert "<name>amr1</name>" not in world_copy and "<name>amr2</name>" not in world_copy
+
+
+def test_amr_count_two_pose_arguments_override_park(tmp_path):
+    """amr_count:=2에서 자세 인자를 주면 그 값이 PARK 기본값보다 앞서고, 비운 축만 PARK 값을 쓴다."""
+    mod = _launch_module()
+
+    later = _after_world_actions(mod.plan(_context(mod, amr_count="2", amr_x="-2.975", amr_y="1.0",
+                                                   amr2_yaw="-1.5708"), tmp_path))
+    by_ns = _by_namespace(later)
+
+    spawn1, spawn2 = by_ns["amr1"]["amr_spawn.launch.py"], by_ns["amr2"]["amr_spawn.launch.py"]
+    assert (spawn1["x"], spawn1["y"], spawn1["yaw"]) == ("-2.975", "1.0", _PARK_A[2])
+    assert (spawn2["x"], spawn2["y"], spawn2["yaw"]) == (_PARK_B[0], _PARK_B[1], "-1.5708")
+
+
+def test_amr_count_two_copies_use_own_namespace_and_serial(tmp_path):
+    """amr_count:=2 사본: amr2 연결부 일련번호 amr_2, Nav2 keepout 토픽·keepout 서버 이름이 /amr2/…, amr1 사본은 amr_1·/amr1/…."""
+    mod = _launch_module()
+
+    mod.plan(_context(mod, amr_count="2"), tmp_path)
+
+    for prefix, ns, serial in (("", "amr1", "amr_1"), ("amr2_", "amr2", "amr_2")):
+        conn = _yaml_file(tmp_path / f"{prefix}amr_nodes.yaml")["/**/vda_connector"]["ros__parameters"]
+        assert conn["serial_number"] == serial and conn["mqtt_port"] == 1883
+        glob = _yaml_file(tmp_path / f"{prefix}amr_nav2_params.yaml")["global_costmap"]["global_costmap"]
+        assert glob["ros__parameters"]["keepout_filter"]["filter_info_topic"] == f"/{ns}/costmap_filter_info"
+        servers = _yaml_file(tmp_path / f"{prefix}keepout_filter_servers.yaml")
+        assert sorted(servers) == sorted(f"/{ns}/{n}" for n in ("filter_mask_server", "costmap_filter_info_server",
+                                                                  "lifecycle_manager_filters"))
+
+    # 두 사본은 일련번호 말고는 같다(Nav2 사본은 keepout 토픽 이름공간 말고 같다)
+    one = _yaml_file(tmp_path / "amr_nodes.yaml")
+    two = _yaml_file(tmp_path / "amr2_amr_nodes.yaml")
+    two["/**/vda_connector"]["ros__parameters"]["serial_number"] = "amr_1"
+    assert one == two
+    nav_one = (tmp_path / "amr_nav2_params.yaml").read_text(encoding="utf-8")
+    nav_two = (tmp_path / "amr2_amr_nav2_params.yaml").read_text(encoding="utf-8")
+    assert nav_two.replace("/amr2/", "/amr1/") == nav_one
+
+
+def test_amr_count_two_agent_uses_config_copy(tmp_path):
+    """amr_count:=2·agent:=true면 에이전트는 실행 폴더 E 설정 사본(serials [amr_1, amr_2])을 쓰고, E 원본은 그대로다."""
+    mod = _launch_module()
+    before = (_AGENT_WH / "agent.yaml").read_text(encoding="utf-8")
+
+    later = _after_world_actions(mod.plan(_context(mod, amr_count="2"), tmp_path))
+
+    config_dir = Path(_agent_config_dir(later))
+    assert config_dir == tmp_path / "agent_config"
+    assert _yaml_file(config_dir / "agent.yaml")["amr"]["serials"] == ["amr_1", "amr_2"]
+    assert (_AGENT_WH / "agent.yaml").read_text(encoding="utf-8") == before
+
+
+def test_amr_count_two_without_amr_changes_nothing(tmp_path):
+    """amr:=false면 amr_count:=2여도 이동 로봇·E 설정 사본을 만들지 않는다(에이전트는 E 원본 폴더)."""
+    mod = _launch_module()
+
+    later = _after_world_actions(mod.plan(_context(mod, amr="false", amr_count="2"), tmp_path))
+
+    assert not _all_includes(later)
+    assert not (tmp_path / "agent_config").exists()
+    assert _agent_config_dir(later) == str(_AGENT_WH)
+
+
+def test_amr_count_two_without_agent_makes_no_config_copy(tmp_path):
+    """agent:=false면 amr_count:=2여도 E 설정 사본을 만들지 않는다(로봇 두 대는 띄움)."""
+    mod = _launch_module()
+
+    later = _after_world_actions(mod.plan(_context(mod, agent="false", amr_count="2"), tmp_path))
+
+    assert sorted(_by_namespace(later)) == ["amr1", "amr2"]
+    assert not (tmp_path / "agent_config").exists()
+
+
+@pytest.mark.parametrize("count", ["0", "3", "two", "", "1.0"])
+def test_amr_count_bad_value_stops_before_anything(tmp_path, count):
+    """amr_count가 1·2가 아니면(amr:=false여도) 실행 폴더도 만들지 않고 멈춘다."""
+    mod = _launch_module()
+
+    for amr in ("true", "false"):
+        with pytest.raises(ValueError, match="amr_count"):
+            mod.plan(_context(mod, amr=amr, amr_count=count), tmp_path / amr)
+        assert not (tmp_path / amr).exists()
+
+
+def test_amr_create_name_matches_given_names():
+    """생성 명령에서 이동 로봇 이름을 찾는다: 기본은 amr1만, names를 주면 그 이름들만."""
+    mod = _launch_module()
+
+    assert mod._amr_create_name(_AMR_CREATE) == "amr1"
+    assert mod._amr_create_name(_AMR2_CREATE) is None
+    assert mod._amr_create_name(_AMR2_CREATE, ("amr1", "amr2")) == "amr2"
+    assert mod._amr_create_name(_ARM_CREATE, ("amr1", "amr2")) is None
+    assert mod._is_amr_create(_AMR2_CREATE, ("amr1", "amr2"))
+
+
+def test_gui_with_two_amrs_waits_for_both_creates_then_both_scenes(tmp_path):
+    """amr_count:=2·gui:=true: 두 생성이 모두 끝나야 장면 기다림 둘을 띄우고, 둘 다 끝나야 화면을 한 번 띄운다."""
+    mod = _launch_module()
+
+    handlers = _gui_handlers(_after_world_actions(mod.plan(_context(mod, gui="true", amr_count="2",
+                                                                    world_name="w804"), tmp_path)))
+    assert len(handlers) == 1
+
+    # 1) 생성: 하나만 끝나면 기록만, 같은 로봇 다시·팔 생성은 무시
+    first = _call(handlers[0], _exit_event(_AMR2_CREATE))
+    assert first and not _gui_processes(first) and not _gui_handlers(first)
+    assert _call(handlers[0], _exit_event(_AMR2_CREATE)) is None
+    assert _call(handlers[0], _exit_event(_ARM_CREATE)) is None
+
+    # 2) 둘 다 끝남: 화면이 아니라 로봇마다 장면 기다림
+    started = _call(handlers[0], _exit_event(_AMR_CREATE))
+    assert not _gui_processes(started)
+    waits = _scene_waits(started)
+    assert sorted(waits) == ["wait_amr2_scene", "wait_amr_scene"]
+    for name, model in (("wait_amr_scene", "amr1"), ("wait_amr2_scene", "amr2")):
+        cmd = [_text(c) for c in waits[name][0].cmd]
+        assert cmd[2:] == ["--world", "w804", "--model", model, "--timeout-s", str(mod.GUI_WAIT_S)]
+    assert _call(handlers[0], _exit_event(_AMR_CREATE)) is None   # 화면 단계로 넘어간 뒤 생성 종료는 무시
+
+    # 3) 기다림: 하나만 끝나면 아직 화면 없음, 둘 다 끝나면 한 번
+    assert _call(waits["wait_amr_scene"][1], _exit_event(["python3"])) is None
+    gui = _gui_processes(_call(waits["wait_amr2_scene"][1], _exit_event(["python3"])))
+    assert len(gui) == 1 and [_text(p) for p in gui[0].cmd] == list(mod.GUI_CMD)
+
+
+def test_gui_with_two_amrs_reports_scene_wait_timeout_per_robot(tmp_path):
+    """두 로봇 장면 기다림 가운데 하나가 상한을 넘기면 그 로봇만 오류 줄로 남기고 화면은 띄운다."""
+    mod = _launch_module()
+    _, acts = _ros()
+
+    handler = _gui_handlers(_after_world_actions(mod.plan(_context(mod, gui="true", amr_count="2"), tmp_path)))[0]
+    _call(handler, _exit_event(_AMR_CREATE))
+    waits = _scene_waits(_call(handler, _exit_event(_AMR2_CREATE)))
+
+    _call(waits["wait_amr2_scene"][1], _exit_event(["python3"], returncode=1))
+    started = _call(waits["wait_amr_scene"][1], _exit_event(["python3"], returncode=0))
+
+    assert len(_gui_processes(started)) == 1
+    notes = [_text(a.msg) for a in started if isinstance(a, acts.LogInfo)]
+    assert [n for n in notes if n.startswith("오류:")] == [
+        f"오류: {mod.GUI_WAIT_S} s 안에 서버 장면에서 amr2를 못 봄(종료 코드 1), 화면에 로봇이 안 보일 수 있음. "
+        "Gazebo 화면은 띄움"]
+    assert any("amr1 확인" in n for n in notes)
+
+
+def test_gui_with_two_amrs_reports_failed_create(tmp_path):
+    """두 로봇 가운데 하나가 생성에 실패하면 둘 다 끝났을 때 장면 기다림 없이 화면을 띄우고, 실패한 로봇과 종료 코드를 남긴다."""
+    mod = _launch_module()
+    _, acts = _ros()
+
+    handler = _gui_handlers(_after_world_actions(mod.plan(_context(mod, gui="true", amr_count="2"), tmp_path)))[0]
+    _call(handler, _exit_event(_AMR_CREATE))
+    started = _call(handler, _exit_event(_AMR2_CREATE, returncode=2))
+
+    assert len(_gui_processes(started)) == 1
+    assert not _gui_handlers(started)
+    notes = [_text(a.msg) for a in started if isinstance(a, acts.LogInfo)]
+    assert any("amr2(종료 코드 2)" in n for n in notes)
+    assert not any("amr1(종료 코드" in n for n in notes)
+
+
+def test_gui_with_two_amrs_handler_registered_before_spawns(tmp_path):
+    """amr_count:=2에서도 화면 처리기는 두 로봇 생성 묶음보다 앞에 하나만 있다(생성 종료를 놓치지 않게)."""
+    mod = _launch_module()
+
+    later = _after_world_actions(mod.plan(_context(mod, gui="true", amr_count="2"), tmp_path))
+    handlers = _gui_handlers(later)
+    spawns = [i for i, a in enumerate(later) if "amr_spawn.launch.py" in _includes([a])]
+
+    assert len(handlers) == 1 and len(spawns) == 2
+    assert later.index(handlers[0]) < min(spawns)
+
+
+# --- #808 부하 줄이기 기본값 ---
+
+def test_load_saving_defaults_808():
+    """#808 기본값: 시계 줄이기 넷은 켜고, Gazebo 화면은 끄고, 물리 걸음은 1 ms 그대로. 설명에 되돌리는 값이 있다."""
+    mod = _launch_module()
+    defaults = {n: d for n, d, _t in mod.ARGUMENTS}
+    helps = {n: t for n, _d, t in mod.ARGUMENTS}
+
+    # 1) 줄이기 넷과 그대로 두는 값
+    assert defaults["clock_rate_hz"] == "100"
+    assert defaults["c_single_clock"] == "true"
+    assert defaults["amr_trim_sim_time"] == "true"
+    assert defaults["agent_inbox_wakeup"] == "event"
+    assert defaults["gui"] == "false"
+    assert defaults["sim_step_ms"] == "1"
+
+    # 2) 인자 설명마다 예전 동작으로 되돌리는 값을 적었다
+    for name, old in (("clock_rate_hz", "0 ="), ("c_single_clock", "false ="), ("amr_trim_sim_time", "false ="),
+                      ("agent_inbox_wakeup", "timer(")):
+        assert old in helps[name], name
