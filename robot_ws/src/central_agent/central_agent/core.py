@@ -319,7 +319,7 @@ class AgentCore:
         else:
             r = zonelock.acquire(self.world, zone, who, serial, lease, now_ns,
                                  self.params.lease_ns)
-        renew = action != 'RELEASE' and bool(lease) and r.granted
+        renew = action != 'RELEASE' and bool(lease) and r.granted and r.lease_id == lease  # E-24
         if not renew:                                # 임대 갱신은 너무 잦아 남기지 않음
             self.log.write('zone_lock', now_ns, zone_id=zone, requester=who, serial=serial,
                            action=action, granted=r.granted, reason=r.reason, holder=r.holder,

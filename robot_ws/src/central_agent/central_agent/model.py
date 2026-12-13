@@ -186,6 +186,7 @@ class ZoneLock:
     handover_requested: bool = False
     handover_to: str = ''
     waiting: list[str] = field(default_factory=list)
+    released_lease_id: str = ''     # E가 만료·일 끝으로 푼 마지막 임대(E-24: 그 번호로 온 갱신은 거절)
 
 
 @dataclass
