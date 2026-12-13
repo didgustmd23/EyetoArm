@@ -71,6 +71,8 @@ AGENT_CFG = ROOT / "robot_ws" / "src" / "central_agent" / "config_warehouse"   #
 D_WH = ROOT / "evaluation" / "logistics" / "map_coords" / "warehouse_slam_v1"   # D 창고 후보(지도·keepout·배치·도킹)
 DDS_PROFILE = ROOT / "config" / "dds" / "fastdds_large_image.xml"
 GUI_CMD = ("gz", "sim", "-g", "--force-version", "8")   # sim_sort_cell.launch.py gazebo_gui와 같은 명령
+# #758 이동 로봇 생성 뒤 서버 장면에 들어오기를 기다리는 벽시계 상한(초). 넘기면 오류 줄을 남기고 화면은 띄움
+GUI_WAIT_S = 60
 NS = "amr1"            # 이동 로봇 이름공간 = Gazebo 모델 이름 = 월드에서 뺄 include 이름
 
 _spec = importlib.util.spec_from_file_location("eyetoarm_integration_setup", SCRIPTS / "integration_setup.py")
@@ -323,7 +325,7 @@ def plan(context, run_dir):
     if amr:
         # 화면 처리기는 로봇 생성보다 먼저 등록해야 생성 종료를 놓치지 않는다
         if gui_after_amr:
-            later.append(_gui_after_amr_create())
+            later.append(_gui_after_amr_create(world_name))
         later += _amr_actions(context, run_dir, world, world_name, map_yaml, docks, nav2_src, amr_src, connector, mask,
                               profile, port)
     if agent:
@@ -411,10 +413,12 @@ def _gazebo_gui():
                        scoped=True, forwarding=True)
 
 
-def _gui_after_amr_create():
-    """이동 로봇 생성 프로세스가 끝나면 Gazebo 화면을 한 번 띄우는 처리기.
+def _gui_after_amr_create(world_name):
+    """이동 로봇 생성 프로세스가 끝나면 서버 장면에 그 로봇이 들어오기를 기다렸다가 Gazebo 화면을 한 번 띄우는 처리기.
 
-    생성이 실패해도(종료 코드 ≠ 0) 화면은 띄운다: 운영자가 장면을 보고 판단할 수 있게 하고, 실패는 기록으로 남긴다.
+    #758: 생성 프로세스는 서버 대기열에 넣고 곧 끝나서, 서버가 밀리면 실제 생성이 화면 첫 장면보다 늦어 화면에 로봇이
+    안 나왔다. 그래서 장면 정보 서비스로 로봇을 확인한 뒤 띄운다(scripts/gz_scene_wait.py, 벽시계 GUI_WAIT_S 상한).
+    생성이 실패하거나 기다림이 상한을 넘겨도 화면은 띄운다: 운영자가 장면을 보고 판단할 수 있게 하고, 실패는 기록으로 남긴다.
     """
     started = []
 
@@ -424,13 +428,33 @@ def _gui_after_amr_create():
             return None
         started.append(event.returncode)
 
-        if event.returncode == 0:
-            note = f"이동 로봇 {NS} 생성 끝남, Gazebo 화면 시작"
-        else:
+        if event.returncode != 0:
             note = f"이동 로봇 {NS} 생성 실패(종료 코드 {event.returncode}), 장면 확인용으로 Gazebo 화면은 띄움"
-        return [LogInfo(msg=note), _gazebo_gui()]
+            return [LogInfo(msg=note), _gazebo_gui()]
+        return [LogInfo(msg=f"이동 로봇 {NS} 생성 요청 끝남, 서버 장면에 들어오기를 기다린 뒤 Gazebo 화면 시작"),
+                *_gui_after_scene_has_amr(world_name)]
 
     return RegisterEventHandler(OnProcessExit(on_exit=on_exit))
+
+
+def _gui_after_scene_has_amr(world_name, timeout_s=None):
+    """장면 기다림 프로세스와, 그것이 끝나면(찾았든 못 찾았든) 화면을 띄우는 처리기."""
+    timeout_s = GUI_WAIT_S if timeout_s is None else timeout_s
+    wait = ExecuteProcess(
+        cmd=[sys.executable, str(SCRIPTS / "gz_scene_wait.py"), "--world", world_name, "--model", NS,
+             "--timeout-s", str(timeout_s)],
+        name="wait_amr_scene", output="screen")
+
+    def on_exit(event, _context):
+        """찾았으면 그대로, 못 찾았으면 오류 줄을 남기고 화면을 띄운다."""
+        if event.returncode == 0:
+            note = f"서버 장면에 {NS} 확인, Gazebo 화면 시작"
+        else:
+            note = (f"오류: {timeout_s} s 안에 서버 장면에서 {NS}를 못 봄(종료 코드 {event.returncode}), "
+                    "화면에 로봇이 안 보일 수 있음. Gazebo 화면은 띄움")
+        return [LogInfo(msg=note), _gazebo_gui()]
+
+    return [wait, RegisterEventHandler(OnProcessExit(target_action=wait, on_exit=on_exit))]
 
 
 def _after_world(world_name, actions, timeout_s=180):
