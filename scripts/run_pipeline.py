@@ -1545,19 +1545,39 @@ def _default_place_input():
     return PlaceTargetRosInput()
 
 
+PLACE_SKIP_REPEAT_S = 30.0   # 같은 SKIP 사유가 이어질 때 다시 적는 간격(BA-19, 아래 _PlaceTableProvider 참고)
+
+
 class _PlaceTableProvider:
     """D 공급자를 감싸 결정 사유를 세고, 사유별 첫 SKIP·수신 멈춤을 한 번씩 알린다(#608).
 
     결정 내용은 바꾸지 않는다(B `_apply_place`가 그대로 받음). 공급자 예외도 그대로 다시 던져 B가
     `PLACE_PROVIDER_ERROR`로 SKIP하게 둔다. B 계산 시간 상한 초과(`B_TIMEOUT`)는 B가 공급자 뒤에 판정하므로 여기서 세지 않는다.
     호출은 디스패처 작업 스레드, 요약은 정리 스레드에서 읽으므로 계수는 잠금 안에서만 바꾼다.
+
+    SKIP이 이어지는 동안(BA-19, 12-13 E 실행에서 `PLACE_OBS_MISSING` 985건이 화면에 안 보임) 볼트 종류
+    (`part_class`)마다 「이어진 시간, SKIP 사유별 건수, 그 사이 TABLE 수」를 `repeat_s`마다 한 줄 적고,
+    놓을 점이 다시 정해지면(`TABLE`) 풀림을 한 줄 적는다. 풀린 뒤 다시 SKIP이 시작되면 시작 줄을 한 번 적는다
+    (「first bolt SKIP」 줄은 사유마다 실행 전체에서 한 번 그대로, 간격과 상관없이 적음).
+    종류별로 세는 이유: D는 종류마다 결정하므로(한 종류만 `PLACE_CLASS_HOLD`, 다른 종류는 정상인 경우가 있음)
+    종류를 섞어 세면 엇갈리는 결정마다 풀림·다시 시작 줄이 생긴다(r1 결함 1).
+    한 종류 안에서도 TABLE·SKIP이 번갈아 오면 같은 일이 생기므로, 시작 줄 뒤의 줄(이어짐·풀림)은 그 종류의
+    마지막 줄에서 `repeat_s`가 지난 뒤에만 적는다. 그 전에 온 TABLE은 세기만 하고, 간격이 지난 뒤 처음 온 결정이
+    TABLE이면 풀림, SKIP이면 이어짐 줄을 적는다. 그래서 종류마다 줄은 `repeat_s`에 많아야 하나(첫 줄 제외)이고,
+    풀림 줄은 최대 `repeat_s`만큼 늦게 나올 수 있다.
+    간격 30 s 근거: 사람이 화면을 보며 멈춤을 알아챌 만큼 짧고, 볼트마다 적으면 985건이 그대로 화면에
+    쌓이므로 1분에 많아야 두 줄로 묶는다. 줄은 결정이 올 때만 적는다(볼트가 안 오면 타이머로 적지 않음). 시계는 이 파일의 `_StopSignals`처럼 `time.monotonic`(벽시계 기준
+    경과)이다. 화면을 보는 사람 기준 간격이라 시뮬 시각으로 재면 RTF가 낮을 때 간격이 몇 분으로 늘어난다.
     """
 
-    def __init__(self, provider, state, err) -> None:
-        """`provider`: D `make_provider` 결과, `state`: 입력 상태(`dead` 읽기), `err`: 알림 줄을 쓸 곳."""
+    def __init__(self, provider, state, err, *, repeat_s: float = PLACE_SKIP_REPEAT_S, clock=time.monotonic) -> None:
+        """`provider`: D `make_provider` 결과, `state`: 입력 상태(`dead` 읽기), `err`: 알림 줄을 쓸 곳,
+        `repeat_s`: 이어진 SKIP을 다시 적는 간격(초), `clock`: 경과 시계(시험에서 가짜 시계 주입)."""
         self._provider = provider
         self._state = state
         self._err = err
+        self._repeat_s = float(repeat_s)
+        self._clock = clock
         self._lock = threading.Lock()
         self.calls = 0
         self.decisions: dict[str, int] = {}     # "TABLE"(결정 있음) 또는 D 사유 → 수
@@ -1565,6 +1585,7 @@ class _PlaceTableProvider:
         self.first_error: str | None = None
         self._noted: set[str] = set()
         self.dead_noted: str | None = None
+        self._streaks: dict[str, dict] = {}     # 종류 → 이어지는 SKIP: since·last_skip·skips(사유별 수)·tables·noted_at
 
     def __call__(self, part_class):
         """D 결정을 그대로 돌려주며 사유를 센다. 예외는 세고 다시 던진다."""
@@ -1583,14 +1604,12 @@ class _PlaceTableProvider:
 
         key = "TABLE" if getattr(decision, "target", None) is not None else str(getattr(decision, "reason", "") or "?")
 
-        with self._lock:
+        with self._lock:   # 줄 쓰기도 잠금 안: 작업 스레드가 여럿이어도 줄 순서·이어진 수가 어긋나지 않음
             self.calls += 1
             self.decisions[key] = self.decisions.get(key, 0) + 1
-            new = key != "TABLE" and key not in self._noted
-            self._noted.add(key)
 
-        if new:   # 사유마다 처음 한 번(시작 직후 표·관측을 받기 전 SKIP도 여기서 보임)
-            self._note(f"place table: first bolt SKIP reason={key} (no fixed-bin fallback)")
+            for line in self._streak_lines(str(part_class), key, self._clock()):
+                self._note(line)
 
         dead = self._state.dead
 
@@ -1604,6 +1623,50 @@ class _PlaceTableProvider:
             self._note(f"place table input stopped ({dead}); every bolt is SKIP from now on")
 
         return decision
+
+    def _streak_lines(self, part: str, key: str, now: float) -> list[str]:
+        """종류 `part`의 결정 하나를 이어지는 SKIP 상태에 반영하고 적을 줄을 돌려준다(잠금 안에서 부름)."""
+        lines = []
+        streak = self._streaks.get(part)
+
+        if key != "TABLE" and key not in self._noted:   # 사유마다 처음 한 번(시작 직후 표·관측을 받기 전 SKIP도 여기서 보임)
+            self._noted.add(key)
+            lines.append(f"place table: first bolt SKIP reason={key} (no fixed-bin fallback)")
+
+        if streak is None:
+            if key == "TABLE":   # 이어지는 SKIP 없음: 적을 것 없음
+                return lines
+
+            self._streaks[part] = {"since": now, "last_skip": now, "skips": {key: 1}, "tables": 0, "noted_at": now}
+
+            if not lines:   # 첫 줄을 이미 적었으면 그 줄이 시작 줄을 겸함
+                lines.append(f"place table: class={part} bolt SKIP again reason={key} (no fixed-bin fallback)")
+
+            return lines
+
+        if key == "TABLE":
+            streak["tables"] += 1
+        else:
+            streak["skips"][key] = streak["skips"].get(key, 0) + 1
+            streak["last_skip"] = now
+
+        if now - streak["noted_at"] < self._repeat_s:   # 이 종류의 마지막 줄에서 간격 안: 세기만 함
+            return lines
+
+        counts = ", ".join(f"{r}={n}" for r, n in sorted(streak["skips"].items()))
+        total = sum(streak["skips"].values())
+
+        if key == "TABLE":   # 풀림: SKIP이 이어진 시간은 시작부터 마지막 SKIP까지
+            del self._streaks[part]
+            lines.append(f"place table: class={part} target decided again after SKIP for "
+                         f"{streak['last_skip'] - streak['since']:.1f} s: {total} bolts SKIP ({counts}), "
+                         f"{streak['tables']} TABLE")
+        else:
+            streak["noted_at"] = now
+            lines.append(f"place table: class={part} bolt SKIP continuing for {now - streak['since']:.1f} s: "
+                         f"{total} bolts SKIP ({counts}), {streak['tables']} TABLE")
+
+        return lines
 
     def _note(self, text: str) -> None:
         """알림 한 줄(stderr)."""
