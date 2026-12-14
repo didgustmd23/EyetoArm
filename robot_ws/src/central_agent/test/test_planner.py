@@ -184,7 +184,8 @@ def test_next_swap_goes_back_to_cell_1():
     sim.tick()
     assert w.place_table['BOLT_A'].pallet_id == 'P3' and w.pallets['P2'].state == P.FULL_WAITING
     sim.tick(30)
-    assert sim.moves()[3:5] == [('P2', 'CELL_2', 'SHIP_2'), ('P1', 'STORE_1', 'CELL_2')]
+    # EA-14: P1은 처음 셀(CELL_1)로만 가므로 셀 2는 처음 셀이 없는 P4가 채움
+    assert sim.moves()[3:5] == [('P2', 'CELL_2', 'SHIP_2'), ('P4', 'STORE_2', 'CELL_2')]
 
 
 def test_no_standby_holds_both_bolt_classes_and_nut_keeps_sorting():
@@ -913,3 +914,25 @@ def test_standby_not_activated_while_amr_holds_its_zone_e27():
     zonelock.force_release(sim.zone(Z2))                        # 로봇이 구역을 놓음
     sim.tick()
     assert w.pallets['P2'].state == P.ACTIVE and w.place_table['BOLT_A'].active
+
+
+# ---- EA-14: 파레트는 처음 셀로만 되돌림 (2026-12-13) ----
+
+def test_empty_pallet_returns_only_to_its_home_cell_ea14():
+    w = build_world(load_config(CONFIG_DIR.parent / 'config_warehouse'))
+    w.agent.mode = AgentMode.RUNNING
+    w.arm.last_seen_ns = 10 * SEC
+    assert (w.pallets['P1'].home_cell, w.pallets['P2'].home_cell) == ('CELL_1', 'CELL_2')
+    for pid in ('P1', 'P2'):
+        w.pallets[pid].state = P.EMPTY_READY
+    tasks_mod_move(w, 'P1', 'CELL_1', 'SHIP_2')        # 12/13 실행: 안쪽에 P1, 바깥에 P2
+    tasks_mod_move(w, 'P2', 'CELL_2', 'SHIP_1')
+    fills = [(d.task.pallet_id, d.task.to_slot) for d in decide(w, 10 * SEC, PRM)
+             if d.kind == D.CREATE_TASK and d.task.plan_id.startswith('FILL/')]
+    assert fills == [('P2', 'CELL_2')]                  # 셀 1로 보내지 않음(뒤집혀 놓임)
+
+
+def test_pallet_without_home_cell_fills_any_cell_ea14():
+    sim = Sim()                                         # 기본 설정: P3·P4는 보관 자리에서 시작
+    assert sim.world.pallets['P3'].home_cell == ''
+    assert sim.world.pallets['P1'].home_cell == 'CELL_1'
