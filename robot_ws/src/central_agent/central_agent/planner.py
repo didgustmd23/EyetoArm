@@ -271,6 +271,7 @@ def _swap_decisions(world: World, now_ns: int) -> list[Decision]:
        쓰는 파레트가 없는데 대기 파레트가 있으면(빈 파레트가 막 도착) 올림.
     2. 꽉 찬 파레트를 출하장(DRAIN)으로. 안쪽 자리(passes_through)부터 채움.
     3. 빈 셀에 빈 파레트를 대기로: 출하장에서 비운 것 먼저, 없으면 보관 자리(STORE).
+       처음 셀이 있는 파레트는 그 셀로만(EA-14).
        쓰는 파레트가 없으면 P1, 있으면 P3(미리 가져다 두기).
     4. 출하장의 파레트: 비우고(시뮬) 남는 빈 파레트는 보관 자리로(P5).
     5. 옮기지 않는 자리(너트 셀, N3)의 상자가 꽉 참 → 표에서 내리고 화면 알림. 사람이 비운 뒤
@@ -354,9 +355,10 @@ def _swap_decisions(world: World, now_ns: int) -> list[Decision]:
     for cell in cells:
         if not free(cell):
             continue
-        src = next((p for p in spare if idle(p)), None)
+        # EA-14: 두 셀은 거울 배치인데 이동 로봇은 파레트를 돌리지 않아, 다른 셀로 옮기면 180° 뒤집혀 놓인다
+        src = next((p for p in spare if idle(p) and p.home_cell in ('', cell)), None)
         if src is None:
-            break
+            continue
         move(Priority.STAGE_EMPTY if has_active else Priority.SWAP, src, cell, P.STAGED,
              f'FILL/{cell}')
         has_active = True                     # 두 번째 빈 셀은 미리 가져다 두기

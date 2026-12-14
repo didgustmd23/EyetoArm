@@ -59,7 +59,8 @@ def build_world(cfg: AgentConfig) -> World:
     for pc in cfg.initial_pallets:
         bins = {b.part_class: Bin(pc.bin_id(b.part_class), b.part_class, b.color)
                 for b in pc.bins}
-        pallet = Pallet(pc.pallet_id, S.EMPTY_READY, bins, load_id=pc.load_id)
+        home = pc.slot_id if slots[pc.slot_id].kind == SlotKind.CELL and slots[pc.slot_id].transport else ''
+        pallet = Pallet(pc.pallet_id, S.EMPTY_READY, bins, load_id=pc.load_id, home_cell=home)
         world.pallets[pallet.pallet_id] = pallet
         put_on_slot(world, pallet.pallet_id, pc.slot_id)
     for pc in cfg.initial_pallets:
