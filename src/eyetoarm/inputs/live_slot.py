@@ -128,9 +128,14 @@ class LiveSlotConfig:
     `frame_timeout_s` 중단 판정, `startup_timeout_s` 첫 영상 제한, `future_tolerance_ns` 되감기 필터 허용 폭,
     `stale_after_rewind_limit` 필터 해제 수, `max_pending_inputs` 대기열 상한, `graph_absorb_s` R9 흡수 창,
     `expected_frame_id` 영상 헤더 기대값(다르면 `calibration_id`를 싣지 않음, None이면 검사 안 함).
+
+    BA-21 ①: `/clock`을 한 번이라도 받았으면(시뮬) `frame_timeout_s`를 시뮬 시각(영상 stamp·`/clock`)으로 재고,
+    벽시계로는 `frame_timeout_wall_max_s` 상한만 둔다(느린 시뮬에서 정상 영상을 끊김으로 보지 않고, 시뮬이 멈춰도
+    끝내 알아챈다). `/clock`이 없는 실기는 예전처럼 벽시계 `frame_timeout_s`로만 잰다.
     """
 
     frame_timeout_s: float = 1.0
+    frame_timeout_wall_max_s: float = 30.0
     startup_timeout_s: float = 10.0
     future_tolerance_ns: int = 500_000_000
     stale_after_rewind_limit: int = 30
@@ -140,7 +145,7 @@ class LiveSlotConfig:
 
     def __post_init__(self) -> None:
         """값 범위를 검사한다. 어긋나면 ValueError."""
-        for name in ("frame_timeout_s", "startup_timeout_s", "graph_absorb_s"):
+        for name in ("frame_timeout_s", "frame_timeout_wall_max_s", "startup_timeout_s", "graph_absorb_s"):
             if not _positive_finite(getattr(self, name)):
                 raise ValueError(f"{name} must be a finite number > 0: {getattr(self, name)!r}")
 
@@ -226,6 +231,8 @@ class LiveFrameSlot:
         self._state = "waiting_first"
         self._start_ns = clock_ns()
         self._last_rx_ns: int | None = None
+        self._last_rx_stamp_ns: int | None = None   # BA-21 ①: 마지막으로 받은 영상 stamp(되감기로 지우지 않음)
+        self._clock_at_rx_ns: int | None = None     # BA-21 ①: 그 영상을 받을 때의 마지막 /clock(없으면 None)
         self._startup_reported = False
         self._qos_reported: set[str] = set()
         self._receiver_failed = False
@@ -269,11 +276,12 @@ class LiveFrameSlot:
                 return "duplicate"
 
             # R8: 중단 뒤 첫 새 영상은 발행자 확인 없이 RECONNECT 경계
-            if self._in_gap(now):
+            gap = self._gap(now, stamp_ns, self._last_rx_stamp_ns)
+
+            if gap is not None:
                 if self._state == "streaming":
                     self._state = "timed_out"
-                    self._boundary(BoundaryKind.FRAME_TIMEOUT,
-                                   f"no frame for {(now - self._last_rx_ns) / 1e9:.3f} s (detected at image)", now)
+                    self._boundary(BoundaryKind.FRAME_TIMEOUT, f"{gap} (detected at image)", now)
 
                 # R8a: 재개 첫 영상 stamp가 중단 전보다 작으면 중단 중 리셋이다. /clock 되감기(R5)와 같게
                 # SIM_TIME_REWIND 경계 + 되감기 필터(기준 = 중단 전 마지막 stamp)를 만든다. 늦은 낮은 /clock은
@@ -314,6 +322,8 @@ class LiveFrameSlot:
             # 수신 상태(재개 경계는 위 R8에서 이미 만들었다)
             self._state = "streaming"
             self._last_rx_ns = now
+            self._last_rx_stamp_ns = stamp_ns
+            self._clock_at_rx_ns = self._last_clock_ns
 
             record = RxRecord(message=message, rx_epoch=self._rx_epoch, gen_at_rx=self._generation.get(),
                               received_monotonic_ns=now, stamp_ns=stamp_ns, frame_id=frame_id, width=width,
@@ -407,7 +417,7 @@ class LiveFrameSlot:
             now = self._clock_ns()
 
             # 끊긴 동안(또는 아직 첫 영상 전)의 변화는 경계가 아니다. 첫 새 영상이 R8 경계를 만든다
-            if self._state != "streaming" or self._in_gap(now):
+            if self._state != "streaming" or self._gap(now, self._last_clock_ns, self._clock_ref_ns()) is not None:
                 self._stats["graph_change_during_gap"] += 1
                 return
 
@@ -448,12 +458,11 @@ class LiveFrameSlot:
             if self._overflow:
                 raise LiveInputOverflow(f"live input queue exceeded {self._config.max_pending_inputs}")
 
-            timeout_ns = int(self._config.frame_timeout_s * 1e9)
+            gap = self._gap(now, self._last_clock_ns, self._clock_ref_ns()) if self._state == "streaming" else None
 
-            if self._state == "streaming" and self._last_rx_ns is not None and now - self._last_rx_ns >= timeout_ns:
+            if gap is not None:
                 self._state = "timed_out"
-                self._boundary(BoundaryKind.FRAME_TIMEOUT,
-                               f"no frame for {(now - self._last_rx_ns) / 1e9:.3f} s", now)
+                self._boundary(BoundaryKind.FRAME_TIMEOUT, gap, now)
 
             if (self._state == "waiting_first" and not self._startup_reported
                     and now - self._start_ns >= int(self._config.startup_timeout_s * 1e9)):
@@ -557,13 +566,48 @@ class LiveFrameSlot:
 
     # ------------------------------------------------------------------ 내부(잠금 안에서만)
 
-    def _in_gap(self, now: int) -> bool:
-        """영상이 끊긴 상태인가(중단 판정됐거나, 마지막 수신 뒤 `frame_timeout_s` 이상 지남)."""
-        if self._state == "timed_out":
-            return True
+    def _clock_ref_ns(self) -> int | None:
+        """`/clock`으로 끊김을 잴 때의 기준: 마지막 영상을 받을 때의 `/clock`, 그때 없었으면 그 영상 stamp.
 
-        return (self._state == "streaming" and self._last_rx_ns is not None
-                and now - self._last_rx_ns >= int(self._config.frame_timeout_s * 1e9))
+        영상 stamp와 `/clock` 사이의 일정한 차이(렌더·전달 지연)가 끊김으로 잡히지 않게 같은 시계끼리 뺀다.
+        """
+        return self._clock_at_rx_ns if self._clock_at_rx_ns is not None else self._last_rx_stamp_ns
+
+    def _gap(self, now: int, sim_now_ns: int | None, sim_ref_ns: int | None) -> str | None:
+        """영상이 끊긴 상태면 그 사유 문구, 아니면 None.
+
+        중단 판정이 이미 났으면 끊김이다. 수신 중이면 마지막 수신 뒤 경과로 판정한다.
+        - 시뮬 시각으로 잴 수 있을 때(BA-21 ①): `/clock`을 받은 적이 있고, `sim_now_ns`가 `sim_ref_ns` 이상이다
+          (영상 도착 때는 새 stamp와 마지막 영상 stamp, 제어 흐름에서는 지금 `/clock`과 마지막 영상을 받을 때의 `/clock`).
+          시뮬 시각으로 `frame_timeout_s` 이상 앞섰거나(시뮬은 흐르는데 영상이
+          없음), 벽시계로 `frame_timeout_wall_max_s` 이상 지났으면(시뮬 자체가 멈춤) 끊김이다.
+        - 그 밖(실기라 `/clock`이 없음, 시뮬 시각을 아직 모름, 되감겨 시뮬 시각이 줄었음): 예전처럼 벽시계
+          `frame_timeout_s` 이상이면 끊김이다. 되감기는 시뮬 시각으로 비교할 수 없으므로 예전 판정(#193 리셋 경계)을 따른다.
+        """
+        if self._state == "timed_out":
+            return "already timed out"
+
+        if self._state != "streaming" or self._last_rx_ns is None:
+            return None
+
+        wall_ns = now - self._last_rx_ns
+        timeout_ns = int(self._config.frame_timeout_s * 1e9)
+        sim_comparable = (self._clock_seen and sim_now_ns is not None and sim_ref_ns is not None
+                          and sim_now_ns >= sim_ref_ns)
+
+        if not sim_comparable:
+            return f"no frame for {wall_ns / 1e9:.3f} s" if wall_ns >= timeout_ns else None
+
+        if wall_ns >= int(self._config.frame_timeout_wall_max_s * 1e9):
+            return (f"no frame for {wall_ns / 1e9:.3f} s "
+                    f"(sim clock, wall limit {self._config.frame_timeout_wall_max_s:g} s)")
+
+        sim_ns = sim_now_ns - sim_ref_ns
+
+        if sim_ns >= timeout_ns:
+            return f"no frame for {sim_ns / 1e9:.3f} s sim time ({wall_ns / 1e9:.3f} s wall)"
+
+        return None
 
     def _push(self, item: LiveInput) -> None:
         """대기열에 넣는다. 상한이면 넣지 않고 넘침을 표시한다."""
