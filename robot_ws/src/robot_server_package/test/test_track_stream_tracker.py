@@ -1037,3 +1037,83 @@ def test_static_track_lost_while_waiting(monkeypatch):
     assert result == ("SortFailure", "TRACK_LOST")
     assert logged(ex, "STILL_WAIT start") and not logged(ex, "STILL_WAIT done")
     assert log[-1] == home_entry(ex)
+
+
+# ---------------------------------------------------------------- BA-21 ②: capture 전 메시지의 키는 임시 기준
+
+def capture_tracker(clock, capture_ns):
+    """목표 capture 시각을 준 추적기(executor와 같은 judge_from_ns)."""
+    return TrackStreamTracker("7", "BOLT_B", clock, judge_from_ns=capture_ns)
+
+
+def test_old_epoch_before_capture_then_new_epoch_tracks_normally():
+    """capture 전 옛 epoch 메시지 뒤 capture 뒤 새 epoch 메시지가 와도 TRACK_LOST가 아니고 새 표본으로 추적한다."""
+    clock = Clock()
+    t = capture_tracker(clock, clock.ns)
+
+    t.on_message(frame(clock.ns - 2 * SEC, [track(pos=(400., 0., 100.))], epoch=1))   # 앞 목표 때 받아 둔 것
+    t.on_message(frame(clock.ns, [track(pos=(550., 100., 100.))], epoch=2))
+
+    xyz, _, _ = t.pose()
+    assert not t.failed
+    assert xyz == pytest.approx([.55, .1, .1])
+
+
+def test_epoch_change_after_capture_still_loses_track():
+    """capture 뒤 메시지로 기준이 정해진 다음 epoch가 바뀌면 지금처럼 TRACK_LOST."""
+    clock = Clock()
+    t = capture_tracker(clock, clock.ns)
+
+    t.on_message(frame(clock.ns - 2 * SEC, [track()], epoch=1))
+    t.on_message(frame(clock.ns, [track()], epoch=2))
+    t.on_message(frame(clock.ns + 1, [track()], epoch=3))
+
+    assert reason(t.pose) == "TRACK_LOST"
+
+
+def test_same_epoch_before_and_after_capture_then_change_loses_track():
+    """capture 전·뒤 같은 epoch로 이어지면 capture 뒤 메시지에서 기준이 굳고, 그 뒤 바뀌면 TRACK_LOST."""
+    clock = Clock()
+    t = capture_tracker(clock, clock.ns)
+
+    t.on_message(frame(clock.ns - SEC, [track()], epoch=1))
+    t.on_message(frame(clock.ns, [track()], epoch=1))
+    assert not t.failed
+    t.on_message(frame(clock.ns + 1, [track()], epoch=2))
+
+    assert reason(t.pose) == "TRACK_LOST"
+
+
+def test_rebase_drops_old_epoch_sample():
+    """기준을 옮기면 옛 epoch 표본은 버린다: 새 epoch에 그 번호가 없으면 옛 위치 대신 TRACK_NOT_FOUND."""
+    clock = Clock()
+    t = capture_tracker(clock, clock.ns)
+
+    t.on_message(frame(clock.ns - SEC, [track()], epoch=1))
+    t.on_message(frame(clock.ns, [track(tid="9")], epoch=2))
+
+    assert reason(t.pose) == "TRACK_NOT_FOUND"
+
+
+def test_epochs_change_twice_before_capture():
+    """capture 전에 epoch가 두 번 바뀌어도 마지막 키로 옮겨 가고, capture 뒤 그 키로 정상 추적한다."""
+    clock = Clock()
+    t = capture_tracker(clock, clock.ns)
+
+    t.on_message(frame(clock.ns - 3 * SEC, [track()], epoch=1))
+    t.on_message(frame(clock.ns - SEC, [track()], epoch=2))
+    t.on_message(frame(clock.ns, [track()], epoch=2))
+
+    assert not t.failed
+    assert t.pose()[0] == pytest.approx([.55, .1, .1])
+
+
+def test_without_capture_time_first_key_is_fixed():
+    """judge_from_ns가 없으면 예전처럼 첫 메시지 키가 바로 기준이다(epoch 바뀌면 TRACK_LOST)."""
+    clock = Clock()
+    t = tracker(clock)
+
+    t.on_message(frame(clock.ns - 2 * SEC, [track()], epoch=1))
+    t.on_message(frame(clock.ns, [track()], epoch=2))
+
+    assert reason(t.pose) == "TRACK_LOST"
