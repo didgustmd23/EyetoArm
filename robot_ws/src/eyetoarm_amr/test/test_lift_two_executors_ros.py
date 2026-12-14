@@ -73,7 +73,7 @@ def lift_env(monkeypatch):
     """들기 노드(서비스 실행기는 make_service_executor)와 가짜 로봇을 띄우고 (노드, 가짜 로봇, 도우미 노드)를 준다."""
     attach_seen = threading.Event()
 
-    def fake_first_attach(*_a):
+    def fake_first_attach(*_a, **_k):
         """Gazebo 대신: 불렸다는 표시만 남긴다."""
         attach_seen.set()
         return True, '가짜 붙이기'

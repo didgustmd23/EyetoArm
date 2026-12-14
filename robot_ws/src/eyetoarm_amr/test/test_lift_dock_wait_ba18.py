@@ -130,7 +130,7 @@ def lift_other_signal(monkeypatch):
     """두 실행기로 들기 노드와 가짜 로봇을 띄우고, 도킹 신호를 다른 파레트로 바꿔 둔 뒤 (노드, 도우미, 도킹 발행기)를 준다."""
     attach_seen = threading.Event()
 
-    def fake_first_attach(*_a):
+    def fake_first_attach(*_a, **_k):
         """Gazebo 대신: 불렸다는 표시만 남긴다."""
         attach_seen.set()
         return True, '가짜 붙이기'
