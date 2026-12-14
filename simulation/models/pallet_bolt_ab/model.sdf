@@ -4,7 +4,9 @@
   윗판 0.48 x 0.48 x 0.015 m, 밑면 0.085 m, 다리 0.03 x 0.03 m 네 귀퉁이,
   다리 안쪽 0.42 x 0.42 m. 원점 = 다리 바닥면 가운데. 링크 이름 link(DetachableJoint child_link).
   질량 2.481 kg은 가안: 나무 밀도 500 kg/m³로 셈, 상자 0.3 kg(근거 없음).
-  관성은 상자 조각들의 평행축 정리 합(스크립트가 셈). 충돌 모양은 상자(box)만, 메시 없음.
+  관성은 상자 조각들의 평행축 정리 합(스크립트가 셈). 충돌 모양은 상자(box)와 다리 발 구(sphere) 4개, 메시 없음.
+  다리 충돌(#818): 상자를 바닥에서 0.002 m 띄우고(윗면 0.085 m 그대로) 다리마다 반지름 0.003 m 구(leg_xx_foot)를 밑에 붙임.
+  바닥 접촉이 다리 하나당 4 → 1점, 측정 RTF +10.8%(운반·내린 자세 같음). visual·질량·관성은 다리 전체 높이 그대로.
   지금 배치(A 결정 2026-12-02, 12/2 팀 회의 확정, 로봇 실행 상세설계 §4.2.1): 상자 2개를 팔 쪽 변(+y)을 따라 나란히 얹음.
   bin_b: sort_bin_bolt_b와 같은 크기·색, 가운데 (-0.075, 0.15) m, 긴 변이 y축(yaw π/2).
   bin_a: sort_bin_bolt_a와 같은 크기·색, 가운데 (0.075, 0.15) m, 긴 변이 y축(yaw π/2).
@@ -21,16 +23,20 @@
       <collision name="top"><pose>0 0 0.0925 0 0 0</pose><geometry><box><size>0.48 0.48 0.015</size></box></geometry></collision>
       <visual name="top_visual"><pose>0 0 0.0925 0 0 0</pose><geometry><box><size>0.48 0.48 0.015</size></box></geometry>
         <material><ambient>0.45 0.33 0.2 1</ambient><diffuse>0.62 0.47 0.3 1</diffuse></material></visual>
-      <collision name="leg_pp"><pose>0.225 0.225 0.0425 0 0 0</pose><geometry><box><size>0.03 0.03 0.085</size></box></geometry></collision>
+      <collision name="leg_pp"><pose>0.225 0.225 0.0435 0 0 0</pose><geometry><box><size>0.03 0.03 0.083</size></box></geometry></collision>
+      <collision name="leg_pp_foot"><pose>0.225 0.225 0.003 0 0 0</pose><geometry><sphere><radius>0.003</radius></sphere></geometry></collision>
       <visual name="leg_pp_visual"><pose>0.225 0.225 0.0425 0 0 0</pose><geometry><box><size>0.03 0.03 0.085</size></box></geometry>
         <material><ambient>0.45 0.33 0.2 1</ambient><diffuse>0.62 0.47 0.3 1</diffuse></material></visual>
-      <collision name="leg_pn"><pose>0.225 -0.225 0.0425 0 0 0</pose><geometry><box><size>0.03 0.03 0.085</size></box></geometry></collision>
+      <collision name="leg_pn"><pose>0.225 -0.225 0.0435 0 0 0</pose><geometry><box><size>0.03 0.03 0.083</size></box></geometry></collision>
+      <collision name="leg_pn_foot"><pose>0.225 -0.225 0.003 0 0 0</pose><geometry><sphere><radius>0.003</radius></sphere></geometry></collision>
       <visual name="leg_pn_visual"><pose>0.225 -0.225 0.0425 0 0 0</pose><geometry><box><size>0.03 0.03 0.085</size></box></geometry>
         <material><ambient>0.45 0.33 0.2 1</ambient><diffuse>0.62 0.47 0.3 1</diffuse></material></visual>
-      <collision name="leg_np"><pose>-0.225 0.225 0.0425 0 0 0</pose><geometry><box><size>0.03 0.03 0.085</size></box></geometry></collision>
+      <collision name="leg_np"><pose>-0.225 0.225 0.0435 0 0 0</pose><geometry><box><size>0.03 0.03 0.083</size></box></geometry></collision>
+      <collision name="leg_np_foot"><pose>-0.225 0.225 0.003 0 0 0</pose><geometry><sphere><radius>0.003</radius></sphere></geometry></collision>
       <visual name="leg_np_visual"><pose>-0.225 0.225 0.0425 0 0 0</pose><geometry><box><size>0.03 0.03 0.085</size></box></geometry>
         <material><ambient>0.45 0.33 0.2 1</ambient><diffuse>0.62 0.47 0.3 1</diffuse></material></visual>
-      <collision name="leg_nn"><pose>-0.225 -0.225 0.0425 0 0 0</pose><geometry><box><size>0.03 0.03 0.085</size></box></geometry></collision>
+      <collision name="leg_nn"><pose>-0.225 -0.225 0.0435 0 0 0</pose><geometry><box><size>0.03 0.03 0.083</size></box></geometry></collision>
+      <collision name="leg_nn_foot"><pose>-0.225 -0.225 0.003 0 0 0</pose><geometry><sphere><radius>0.003</radius></sphere></geometry></collision>
       <visual name="leg_nn_visual"><pose>-0.225 -0.225 0.0425 0 0 0</pose><geometry><box><size>0.03 0.03 0.085</size></box></geometry>
         <material><ambient>0.45 0.33 0.2 1</ambient><diffuse>0.62 0.47 0.3 1</diffuse></material></visual>
       <collision name="bin_b_floor"><pose>-0.075 0.15 0.102 0 0 0</pose><geometry><box><size>0.12 0.16 0.004</size></box></geometry></collision>
