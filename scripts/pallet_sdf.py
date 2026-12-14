@@ -21,6 +21,9 @@
   - 상자 안 부품은 시뮬 정리가 지우므로 상자만 따라오면 된다.
 
 충돌 모양: 윗판 1 + 다리 4 = 5개(파레트), 상자 하나마다 + 바닥 1 + 벽 4(상자 하나 10개, 둘 15개). 메시 충돌 없음.
+`FOOT_MODELS`의 모델(`pallet_bolt_ab`)은 다리 충돌 상자를 바닥에서 `FOOT_LIFT` 띄우고 다리마다 반지름 `FOOT_R` 구(`leg_xx_foot`)를
+밑에 붙인다(#818, 충돌 19개). 바닥과 닿는 점이 다리 하나당 4 → 1점으로 줄어 측정 RTF가 10.8% 올랐다(운반·내린 자세 같음).
+겉모양(visual)·질량·관성은 다리 전체 높이 그대로 둔다. 옛 배치 모델은 측정하지 않아 바꾸지 않는다.
 DetachableJoint의 child_link 이름은 `link`다(scripts/amr_sdf.py가 이 이름으로 붙인다).
 
 사용: python3 scripts/pallet_sdf.py        # simulation/models/pallet*/ 다섯 모델을 다시 쓴다
@@ -37,6 +40,11 @@ TOP_Y = 0.48          # 윗판 세로(m)
 TOP_T = 0.015         # 윗판 두께(m)
 UNDERSIDE_Z = 0.085   # 윗판 밑면 높이(m). 윗면 = 0.100 m(벨트 윗면, sort_cell.sdf). 이동 로봇 들기 판 내림 윗면 0.074 m보다 1.1 cm 위(amr_lowdeck)
 LEG = 0.03            # 다리 단면 한 변(m), 네 귀퉁이
+
+# ---- 다리 발(구) 충돌(#818): 바닥 접촉점을 줄여 물리 계산을 덜어 냄 ----
+FOOT_MODELS = ("pallet_bolt_ab",)   # 발을 붙이는 모델. 측정(RTF +10.8%)은 이 모델에서만 함
+FOOT_R = 0.003        # 발 구 반지름(m). 다리 반폭 0.015 m 안
+FOOT_LIFT = 0.002     # 다리 충돌 상자 밑면을 바닥에서 띄우는 높이(m). 구 윗점 2·FOOT_R = 0.006 m와 겹쳐 틈 없음
 
 # ---- 질량(가안, 근거 아래) ----
 WOOD_DENSITY = 500.0  # kg/m³. 가안: 연목 합판 밀도 범위(약 400~600)의 가운데로 잡은 값
@@ -70,6 +78,21 @@ def leg_inner_gap():
 def top_z():
     """윗판 윗면 높이(m). 상자 바닥이 놓이는 높이."""
     return UNDERSIDE_Z + TOP_T
+
+
+def leg_collisions(name, pname, center, size):
+    """다리 하나의 충돌 [(이름, 중심, 모양, 크기)]. 모양은 "box"(크기 xyz) 또는 "sphere"(크기 = (반지름,)).
+
+    FOOT_MODELS가 아니면 다리 전체 상자 하나. FOOT_MODELS면 바닥에서 FOOT_LIFT 띄운 상자(윗면 높이 그대로)와
+    바닥에 닿는 발 구 하나."""
+    x, y, _ = center
+    sx, sy, sz = size
+    if name not in FOOT_MODELS:
+        return [(pname, center, "box", size)]
+
+    box_h = sz - FOOT_LIFT
+    return [(pname, (x, y, FOOT_LIFT + box_h / 2), "box", (sx, sy, box_h)),
+            (f"{pname}_foot", (x, y, FOOT_R), "sphere", (FOOT_R,))]
 
 
 def _fmt(v):
@@ -163,7 +186,13 @@ def model_sdf(name):
            f'  윗판 {_fmt(TOP_X)} x {_fmt(TOP_Y)} x {_fmt(TOP_T)} m, 밑면 {_fmt(UNDERSIDE_Z)} m, 다리 {_fmt(LEG)} x {_fmt(LEG)} m 네 귀퉁이,',
            f'  다리 안쪽 {_fmt(ix)} x {_fmt(iy)} m. 원점 = 다리 바닥면 가운데. 링크 이름 link(DetachableJoint child_link).',
            f'  질량 {m:.3f} kg은 가안: 나무 밀도 {_fmt(WOOD_DENSITY)} kg/m³로 셈' + (f', 상자 {_fmt(BIN_MASS)} kg(근거 없음).' if with_bin else '.'),
-           '  관성은 상자 조각들의 평행축 정리 합(스크립트가 셈). 충돌 모양은 상자(box)만, 메시 없음.']
+           '  관성은 상자 조각들의 평행축 정리 합(스크립트가 셈). '
+           + ('충돌 모양은 상자(box)와 다리 발 구(sphere) 4개, 메시 없음.' if name in FOOT_MODELS
+              else '충돌 모양은 상자(box)만, 메시 없음.')]
+    if name in FOOT_MODELS:
+        out.append(f'  다리 충돌(#818): 상자를 바닥에서 {_fmt(FOOT_LIFT)} m 띄우고(윗면 {_fmt(UNDERSIDE_Z)} m 그대로) 다리마다 반지름 '
+                   f'{_fmt(FOOT_R)} m 구(leg_xx_foot)를 밑에 붙임.')
+        out.append('  바닥 접촉이 다리 하나당 4 → 1점, 측정 RTF +10.8%(운반·내린 자세 같음). visual·질량·관성은 다리 전체 높이 그대로.')
     if name in MULTI_BINS:
         out.append(f'  지금 배치(A 결정 2026-12-02, 12/2 팀 회의 확정, 로봇 실행 상세설계 §4.2.1): 상자 {len(bins)}개를 팔 쪽 변(+y)을 따라 나란히 얹음.')
         for prefix, kind, dx, dy, _ in bins:
@@ -180,7 +209,18 @@ def model_sdf(name):
             '      </inertial>']
     for pname, (x, y, z), (sx, sy, sz), _ in _parts(name):
         geo = f'<geometry><box><size>{_fmt(sx)} {_fmt(sy)} {_fmt(sz)}</size></box></geometry>'
-        out.append(f'      <collision name="{pname}"><pose>{_fmt(x)} {_fmt(y)} {_fmt(z)} 0 0 0</pose>{geo}</collision>')
+
+        # 충돌: 다리는 모델에 따라 띄운 상자 + 발 구, 나머지는 겉모양과 같은 상자
+        cols = (leg_collisions(name, pname, (x, y, z), (sx, sy, sz)) if pname.startswith("leg_")
+                else [(pname, (x, y, z), "box", (sx, sy, sz))])
+        for cname, (cx_, cy_, cz_), shape, csize in cols:
+            if shape == "sphere":
+                cgeo = f'<geometry><sphere><radius>{_fmt(csize[0])}</radius></sphere></geometry>'
+            else:
+                cgeo = f'<geometry><box><size>{" ".join(map(_fmt, csize))}</size></box></geometry>'
+            out.append(f'      <collision name="{cname}"><pose>{_fmt(cx_)} {_fmt(cy_)} {_fmt(cz_)} 0 0 0</pose>{cgeo}</collision>')
+
+        # 겉모양: 다리도 전체 높이 상자 그대로
         if not pname.startswith("bin_"):
             out.append(f'      <visual name="{pname}_visual"><pose>{_fmt(x)} {_fmt(y)} {_fmt(z)} 0 0 0</pose>{geo}')
             out.append(f'        <material><ambient>{" ".join(map(_fmt, WOOD[0]))} 1</ambient>'

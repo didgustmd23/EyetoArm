@@ -1,4 +1,7 @@
-"""확정 트랙 종류 고정 시험(#368, D-5 ⓑ): 팔 근처·급감 사진은 종류를 바꾸지 않고, 떨어진 사진 N장 연속이면 바꾼다."""
+"""확정 트랙 종류 고정 시험(#368, D-5 ⓑ): 팔 근처·급감 사진은 종류를 바꾸지 않고, 떨어진 사진 N장 연속이면 바꾼다.
+
+BA-21: 범위 밖 사진은 정하지도 세지도 않고, 처음 센 종류는 임시라 다음 센 사진이 다르면 한 장으로 바뀐다.
+"""
 from __future__ import annotations
 
 import json
@@ -7,16 +10,23 @@ import unittest
 from pathlib import Path
 
 from eyetoarm.vision.live_world_tracking import LiveWorldTracking
+from eyetoarm.vision.bolt_spec import bolt_specs_from
 from eyetoarm.vision.track_class_lock import ClassLockConfig, ClassLockConfigError, TrackClassLock, parse_class_lock
 from eyetoarm.vision.track_stream import TrackStream, TrackStreamConfigError, parse_track_stream
 from eyetoarm.vision.tracking import PartTrackIdIssuer
-from eyetoarm.vision.world_tracking import WorldTracker
+from eyetoarm.vision.world_tracking import BoltPlanes, WorldTracker
 from test_live_world_tracking_gripper import DualLookup, LINK_T, link_ctx
 from test_track_stream import CONFIG, Sink, _Cam, cfg
 from test_world_tracking import SPLIT, live_cfg, result_of, tcfg
 from test_world_tracking_gripper import vis
 
 LOCK = ClassLockConfig(switch_frames=3, near_arm_mm=30.0, drop_mm=5.0)
+PART_SPECS = Path(__file__).resolve().parents[2] / "config" / "calibration" / "part_specs.json"
+
+
+def b_specs():
+    """B 규격 파일(part_specs.json)의 볼트 종류 판정값(길이 범위는 파일 값 그대로)."""
+    return bolt_specs_from(json.loads(PART_SPECS.read_text(encoding="utf-8")))
 
 
 def feed(lock, frames, pid=1):
@@ -48,37 +58,37 @@ class LockLogicTest(unittest.TestCase):
         """팔 근처가 아니어도 직전 팔 밖 사진보다 5 mm 넘게 짧은 한 장은 바꾸지 않는다(#354 F-AUTO 트랙 39: 39.99 → 32.32)."""
         lock = TrackClassLock(LOCK)
         d = feed(lock, [("BOLT_B", 40.0, False), ("BOLT_B", 39.99, False), ("BOLT_A", 32.32, False), ("BOLT_B", 41.36, False)])
-        self.assertEqual([x["decision"] for x in d], ["first", "same", "kept_drop", "same"])
+        self.assertEqual([x["decision"] for x in d], ["first", "confirmed", "kept_drop", "same"])
         self.assertEqual(lock.classes[1][0], "BOLT_B")
 
     def test_switch_after_n_clean_frames(self):
-        """떨어진 사진에서 새 종류가 이어지면 첫 장은 급감으로 빠지고, 다음 3장째에 바뀐다(높이도 함께)."""
+        """확정 뒤 떨어진 사진에서 새 종류가 이어지면 첫 장은 급감으로 빠지고, 다음 3장째에 바뀐다(높이도 함께)."""
         lock = TrackClassLock(LOCK)
-        d = feed(lock, [("BOLT_B", 40.0, False)] + [("BOLT_A", 22.0, False)] * 4)
-        self.assertEqual([x["decision"] for x in d], ["first", "kept_drop", "pending", "pending", "switched"])
-        self.assertEqual([x["streak"] for x in d[2:4]], [1, 2])
+        d = feed(lock, [("BOLT_B", 40.0, False)] * 2 + [("BOLT_A", 22.0, False)] * 4)
+        self.assertEqual([x["decision"] for x in d], ["first", "confirmed", "kept_drop", "pending", "pending", "switched"])
+        self.assertEqual([x["streak"] for x in d[3:5]], [1, 2])
         self.assertEqual(lock.classes[1], ("BOLT_A", 0.102))
 
     def test_switch_without_drop(self):
         """길이가 급감하지 않은 새 종류 사진(경계 근처)은 첫 장부터 세어 3장째에 바뀐다."""
         lock = TrackClassLock(LOCK)
-        d = feed(lock, [("BOLT_B", 37.0, False)] + [("BOLT_A", 35.0, False)] * 3)
-        self.assertEqual([x["decision"] for x in d], ["first", "pending", "pending", "switched"])
+        d = feed(lock, [("BOLT_B", 37.0, False)] * 2 + [("BOLT_A", 35.0, False)] * 3)
+        self.assertEqual([x["decision"] for x in d], ["first", "confirmed", "pending", "pending", "switched"])
 
     def test_current_class_breaks_streak(self):
         """새 종류 연속 중 지금 종류의 센 사진이 오면 연속이 끊겨 처음부터 다시 센다."""
         lock = TrackClassLock(LOCK)
-        d = feed(lock, [("BOLT_B", 37.0, False), ("BOLT_A", 35.0, False), ("BOLT_A", 35.0, False), ("BOLT_B", 37.0, False),
-                        ("BOLT_A", 35.0, False), ("BOLT_A", 35.0, False)])
-        self.assertEqual([x["decision"] for x in d[1:]], ["pending", "pending", "same", "pending", "pending"])
+        d = feed(lock, [("BOLT_B", 37.0, False), ("BOLT_B", 37.0, False), ("BOLT_A", 35.0, False), ("BOLT_A", 35.0, False),
+                        ("BOLT_B", 37.0, False), ("BOLT_A", 35.0, False), ("BOLT_A", 35.0, False)])
+        self.assertEqual([x["decision"] for x in d[2:]], ["pending", "pending", "same", "pending", "pending"])
         self.assertEqual(lock.classes[1][0], "BOLT_B")
 
     def test_near_and_drop_frames_neither_count_nor_break(self):
         """팔 근처·급감 사진은 연속을 늘리지도 끊지도 않는다."""
         lock = TrackClassLock(LOCK)
-        d = feed(lock, [("BOLT_B", 37.0, False), ("BOLT_A", 35.0, False), ("BOLT_B", 37.0, True), ("BOLT_A", 35.0, True),
-                        ("BOLT_A", 35.0, False), ("BOLT_B", 20.0, False), ("BOLT_A", 34.0, False)])
-        self.assertEqual([x["decision"] for x in d[1:]], ["pending", "same", "kept_near_arm", "pending", "same", "switched"])
+        d = feed(lock, [("BOLT_B", 37.0, False), ("BOLT_B", 37.0, False), ("BOLT_A", 35.0, False), ("BOLT_B", 37.0, True),
+                        ("BOLT_A", 35.0, True), ("BOLT_A", 35.0, False), ("BOLT_B", 20.0, False), ("BOLT_A", 34.0, False)])
+        self.assertEqual([x["decision"] for x in d[2:]], ["pending", "same", "kept_near_arm", "pending", "same", "switched"])
 
     def test_drop_reference_not_updated_by_near_frames(self):
         """팔 근처 사진의 짧은 길이는 급감 기준이 되지 않는다(F-STOP 끝: 팔 근처 22 mm 뒤 팔 밖 17.9 mm도 급감)."""
@@ -89,8 +99,9 @@ class LockLogicTest(unittest.TestCase):
     def test_two_frame_transient_does_not_switch(self):
         """팔 밖 짧은 사진 2장(급감 1 + 셈 1) 뒤 원래 길이로 돌아오면 바뀌지 않는다."""
         lock = TrackClassLock(LOCK)
-        d = feed(lock, [("BOLT_B", 40.0, False), ("BOLT_A", 32.0, False), ("BOLT_A", 32.0, False), ("BOLT_B", 40.0, False)])
-        self.assertEqual([x["decision"] for x in d], ["first", "kept_drop", "pending", "same"])
+        d = feed(lock, [("BOLT_B", 40.0, False), ("BOLT_B", 40.0, False), ("BOLT_A", 32.0, False), ("BOLT_A", 32.0, False),
+                        ("BOLT_B", 40.0, False)])
+        self.assertEqual([x["decision"] for x in d], ["first", "confirmed", "kept_drop", "pending", "same"])
         self.assertEqual(lock.classes[1][0], "BOLT_B")
 
     def test_tracks_independent_and_clear(self):
@@ -98,7 +109,7 @@ class LockLogicTest(unittest.TestCase):
         lock = TrackClassLock(LOCK)
         lock.observe(1, "BOLT_B", 0.105, 40.0, False)
         lock.observe(2, "BOLT_A", 0.102, 21.0, False)
-        self.assertEqual(lock.observe(2, "BOLT_A", 0.102, 21.0, False)["decision"], "same")
+        self.assertEqual(lock.observe(2, "BOLT_A", 0.102, 21.0, False)["decision"], "confirmed")
         lock.clear()
         self.assertEqual(lock.classes, {})
         self.assertEqual(lock.observe(1, "BOLT_A", 0.102, 21.0, False)["decision"], "first")
@@ -115,6 +126,105 @@ class LockLogicTest(unittest.TestCase):
         lock = TrackClassLock(LOCK)
         feed(lock, [("BOLT_B", 40.0, False), ("BOLT_A", 30.0, True), ("BOLT_A", 30.0, False)])
         self.assertEqual((lock.counts["first"], lock.counts["kept_near_arm"], lock.counts["kept_drop"]), (1, 1, 1))
+
+
+class RangeProvisionalTest(unittest.TestCase):
+    """BA-21: 범위 밖 사진과 임시 종류(길이 범위는 part_specs.json 값)."""
+
+    def test_track35_short_first_frame(self):
+        """12-14 트랙 35 순서(32.94 → 없음 → 40.22 → 없음 → 없음 → 42.21 → 41.44)에서 7057은 BOLT_B, 첫 사진은 ""."""
+        lock = TrackClassLock(LOCK, specs=b_specs())
+        frames = {7052: ("BOLT_A", 32.94), 7054: ("BOLT_B", 40.22), 7057: ("BOLT_B", 42.21), 7058: ("BOLT_B", 41.44)}
+        published = {}
+
+        for seq in range(7052, 7059):   # 없는 사진(7053·7055·7056)은 넣지 않고 직전 발행 종류가 그대로 나간다
+            if seq in frames:
+                spec, length = frames[seq]
+                lock.observe(35, spec, 0.1, length, False)
+
+            published[seq] = lock.classes.get(35, ("",))[0]
+
+        self.assertEqual(published[7052], "")
+        self.assertEqual(published[7057], "BOLT_B")
+        self.assertEqual(set(published.values()) - {""}, {"BOLT_B"})   # BOLT_A는 한 번도 발행하지 않는다
+
+    def test_track35_decisions(self):
+        """트랙 35 순서의 판정: 범위 밖 → 처음 센 사진(임시) → 확정 → 같음."""
+        lock = TrackClassLock(LOCK, specs=b_specs())
+        d = feed(lock, [("BOLT_A", 32.94, False), ("BOLT_B", 40.22, False), ("BOLT_B", 42.21, False), ("BOLT_B", 41.44, False)])
+        self.assertEqual([x["decision"] for x in d], ["out_of_range", "first", "confirmed", "same"])
+        self.assertEqual([x["class"] for x in d], ["", "BOLT_B", "BOLT_B", "BOLT_B"])
+
+    def test_wrong_in_range_first_frame_switches_in_one(self):
+        """범위 안이지만 틀린 첫 사진(BOLT_A 25 mm)은 임시라, 다음 센 사진(BOLT_B)이 다르면 그 한 장으로 바뀐다."""
+        lock = TrackClassLock(LOCK, specs=b_specs())
+        d = feed(lock, [("BOLT_A", 25.0, False), ("BOLT_B", 40.0, False), ("BOLT_B", 41.0, False)])
+        self.assertEqual([x["decision"] for x in d], ["first", "switched", "confirmed"])
+        self.assertEqual([x["class"] for x in d], ["BOLT_A", "BOLT_B", "BOLT_B"])
+        self.assertEqual(lock.classes[1], ("BOLT_B", 0.105))
+
+    def test_switched_provisional_needs_confirm(self):
+        """한 장으로 바꾼 종류도 임시라, 다음 센 사진이 또 다르면 다시 한 장으로 바뀐다."""
+        lock = TrackClassLock(LOCK)
+        d = feed(lock, [("BOLT_A", 25.0, False), ("BOLT_B", 40.0, False), ("BOLT_A", 38.0, False), ("BOLT_A", 38.0, False)])
+        self.assertEqual([x["decision"] for x in d], ["first", "switched", "switched", "confirmed"])
+
+    def test_confirmed_needs_switch_frames(self):
+        """확정 뒤에는 지금처럼 다른 종류 센 사진 3장 연속이어야 바뀐다(범위 안 BOLT_A 26 mm, 급감 아닌 경우)."""
+        lock = TrackClassLock(ClassLockConfig(switch_frames=3, near_arm_mm=30.0, drop_mm=50.0), specs=b_specs())
+        d = feed(lock, [("BOLT_B", 40.0, False)] * 2 + [("BOLT_A", 26.0, False)] * 3)
+        self.assertEqual([x["decision"] for x in d], ["first", "confirmed", "pending", "pending", "switched"])
+
+    def test_out_of_range_never_counts_after_confirm(self):
+        """확정 뒤 범위 밖 다른 종류 사진(33 mm)은 몇 장이 와도 세지 않아 바뀌지 않고, 연속도 끊지 않는다."""
+        lock = TrackClassLock(LOCK, specs=b_specs())
+        d = feed(lock, [("BOLT_B", 37.0, False)] * 2 + [("BOLT_A", 33.0, False)] * 5)
+        self.assertEqual([x["decision"] for x in d[2:]], ["out_of_range"] * 5)
+        self.assertEqual(lock.classes[1][0], "BOLT_B")
+
+    def test_out_of_range_neither_confirms_nor_breaks(self):
+        """범위 밖 사진은 임시 종류를 확정하지도(같은 종류여도) 바꾸지도 않는다."""
+        lock = TrackClassLock(LOCK, specs=b_specs())
+        d = feed(lock, [("BOLT_A", 20.0, False), ("BOLT_A", 30.0, False), ("BOLT_B", 40.0, False)])
+        self.assertEqual([x["decision"] for x in d], ["first", "out_of_range", "switched"])
+
+    def test_out_of_range_only_publishes_nothing(self):
+        """범위 밖 사진만 온 트랙은 종류가 없어 `classes`에 번호가 없다(발행 "" = 모름)."""
+        lock = TrackClassLock(LOCK, specs=b_specs())
+        d = feed(lock, [("BOLT_A", 31.0, False), ("BOLT_B", 34.0, False), ("BOLT_A", 30.0, True)])
+        self.assertEqual([x["decision"] for x in d], ["out_of_range", "out_of_range", "kept_near_arm"])
+        self.assertEqual([x["class"] for x in d], ["", "", ""])
+        self.assertNotIn(1, lock.classes)
+
+    def test_range_bounds_inclusive(self):
+        """범위 끝값(BOLT_A 14·27 mm, BOLT_B 36·52 mm)은 범위 안이다(B `_classify`와 같음)."""
+        for spec, length in (("BOLT_A", 14.0), ("BOLT_A", 27.0), ("BOLT_B", 36.0), ("BOLT_B", 52.0)):
+            lock = TrackClassLock(LOCK, specs=b_specs())
+            self.assertEqual(feed(lock, [(spec, length, False)])[0]["decision"], "first", (spec, length))
+
+    def test_missing_length_not_counted(self):
+        """판정값이 있는데 길이가 없거나 유한하지 않으면 세지 않는다."""
+        for length in (None, float("nan"), float("inf")):
+            lock = TrackClassLock(LOCK, specs=b_specs())
+            self.assertEqual(lock.observe(1, "BOLT_B", 0.105, length, False)["decision"], "out_of_range")
+
+    def test_without_specs_counts_all(self):
+        """판정값이 없으면 범위 검사 없이 센다(임시 규칙은 그대로)."""
+        lock = TrackClassLock(LOCK)
+        d = feed(lock, [("BOLT_A", 32.94, False), ("BOLT_B", 40.22, False)])
+        self.assertEqual([x["decision"] for x in d], ["first", "switched"])
+
+    def test_off_ignores_specs(self):
+        """설정이 없으면 판정값이 있어도 이전처럼 덮어쓴다."""
+        lock = TrackClassLock(None, specs=b_specs())
+        d = feed(lock, [("BOLT_A", 32.94, False), ("BOLT_B", 40.0, False)])
+        self.assertEqual([x["decision"] for x in d], ["first", "overwrite"])
+
+    def test_counts_new_decisions(self):
+        """새 판정(확정·범위 밖)도 계수한다."""
+        lock = TrackClassLock(LOCK, specs=b_specs())
+        feed(lock, [("BOLT_A", 31.0, False), ("BOLT_B", 40.0, False), ("BOLT_B", 40.0, False)])
+        self.assertEqual((lock.counts["out_of_range"], lock.counts["first"], lock.counts["confirmed"]), (1, 1, 1))
 
 
 class LockConfigTest(unittest.TestCase):
@@ -175,15 +285,15 @@ class _NearLive(LiveWorldTracking):
 class LiveLockTest(unittest.TestCase):
     """추적 스레드에서 발행 `part_class`가 고정된다."""
 
-    def make(self, lock, near_ms=()):
-        """종류별 높이·종류 고정 설정·가짜 가림 판정의 추적 스레드."""
+    def make(self, lock, near_ms=(), planes=SPLIT):
+        """종류별 높이(`planes`)·종류 고정 설정·가짜 가림 판정의 추적 스레드."""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.dir = tmp.name
         tracker = WorldTracker(PartTrackIdIssuer(), config=tcfg(), visibility=vis())
         self.sink = Sink()
         ts = TrackStream(cfg(max_rate_hz=1000.0, queue_capacity=64, class_lock=lock), self.sink, lambda: 0)
-        self.lw = _NearLive("r", tracker, live_cfg(), tf_lookup=DualLookup(), plane_z_m=SPLIT, out_dir=tmp.name,
+        self.lw = _NearLive("r", tracker, live_cfg(), tf_lookup=DualLookup(), plane_z_m=planes, out_dir=tmp.name,
                             visibility=vis(), stream=ts)
         self.lw.near_ms, self.lw.margins = set(near_ms), []
         self.lw.start()
@@ -218,7 +328,7 @@ class LiveLockTest(unittest.TestCase):
         kinds, frames = self.published()
         self.assertEqual(kinds[-4:], ["BOLT_B"] * 4)
         locks = [d for r in frames for d in r["stream"].get("class_lock", [])]
-        self.assertEqual([d["decision"] for d in locks], ["kept_near_arm"] * 3)
+        self.assertEqual([d["decision"] for d in locks], ["confirmed"] + ["kept_near_arm"] * 3)
         self.assertIn(30.0, self.lw.margins)
         self.assertEqual(self.lw.summary()["track_stream"]["class_lock"]["kept_near_arm"], 3)
 
@@ -236,6 +346,16 @@ class LiveLockTest(unittest.TestCase):
         kinds, frames = self.published()
         self.assertEqual(kinds[-1], "BOLT_A")
         self.assertFalse(any("class_lock" in r["stream"] for r in frames))
+
+    def test_planes_ranges_reach_lock(self):
+        """투영 높이 `BoltPlanes`에 B 판정 범위가 있으면 추적 스레드의 종류 고정이 그 범위로 센다(31 mm 첫 사진은 "")."""
+        ranged = BoltPlanes(default_z_m=0.102, specs=SPLIT.specs, ranges_m=((0.014, 0.027), (0.036, 0.052)))
+        self.make(LOCK, planes=ranged)
+        self.run_seq([0.040] + [0.031] * 3)
+        kinds, frames = self.published()
+        locks = [d["decision"] for r in frames for d in r["stream"].get("class_lock", [])]
+        self.assertNotIn("BOLT_A", kinds)
+        self.assertIn("out_of_range", locks)
 
     def test_unconfirmed_not_published(self):
         """미확정 단계(첫 사진들)는 지금처럼 트랙·종류를 발행하지 않는다."""

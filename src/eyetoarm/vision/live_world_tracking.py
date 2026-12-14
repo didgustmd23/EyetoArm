@@ -293,8 +293,11 @@ class LiveWorldTracking:
 
         if stream is not None:   # 발행 기록(촬영·발행 SIM 시각)은 같은 실행 폴더에
             stream.set_record(Path(out_dir) / "track_stream.jsonl")
-        # 확정 번호 → (종류, 투영 높이 m), 끝점 입력에서 고른 값. 설정이 있으면 팔 근처·급감 사진으로 바꾸지 않는다(추적 스레드)
-        self._class_lock = TrackClassLock(None if stream is None else stream.config.class_lock)
+        # 확정 번호 → (종류, 투영 높이 m), 끝점 입력에서 고른 값. 설정이 있으면 팔 근처·급감·범위 밖 사진으로 바꾸지 않는다(추적 스레드)
+        # 범위는 투영 높이를 고를 때 쓰는 B 종류 판정값(`BoltPlanes`의 허용·범위, part_specs.json)을 그대로 쓴다(BA-21)
+        planes = self._plane_z if isinstance(self._plane_z, BoltPlanes) and self._plane_z.uses_spec_rule else None
+        self._class_lock = TrackClassLock(None if stream is None else stream.config.class_lock,
+                                          specs=None if planes is None else planes.bolt_specs())
         self._class_counts = dict(self._class_lock.counts)   # 요약용 사본(조건변수 안, 추적 스레드가 바꿈)
         self._stream_source = ""                 # 마지막 링크 항목의 source_id(재설정·끝 알림용, 추적 스레드)
 

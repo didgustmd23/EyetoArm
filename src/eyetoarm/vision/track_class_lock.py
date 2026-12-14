@@ -8,8 +8,14 @@
 - 급감 사진: 직전 팔 밖 끝점 사진(급감 사진 포함)의 길이보다 `drop_mm` 넘게 짧음. 급감 사진도 기준을 갱신하므로
   정말 짧은 볼트로 바뀌었다면 첫 장만 빠지고 다음 장부터 센다. 팔 근처 사진의 길이는 기준이 되지 않는다.
 
-이 둘이 아닌 끝점 사진이 `switch_frames`장 연속 새 종류여야 바꾼다. 지금 종류의 센 사진이 오면 연속이 끊긴다.
-팔 근처·급감 사진은 연속을 늘리지도 끊지도 않는다. 설정이 없으면(`None`) 사진마다 덮어쓰는 이전 동작과 같다.
+- 범위 밖 사진(BA-21): 길이가 이번 사진 종류의 B 판정 길이(`part_specs.json` `length_min`~`length_max`, 범위가 없으면
+  총길이 ± 허용) 밖. 종류를 정하지도, 바꾸는 근거로 세지도 않는다. 종류 판정값(`specs`)이 없으면 이 검사는 없다.
+
+이 셋이 아닌 사진이 「센 사진」이다. 처음 센 사진의 종류는 임시다(BA-21): 다음 센 사진이 같으면 확정하고, 다르면 그 한
+장으로 바꾼다(바꾼 종류도 임시). 확정 뒤에는 센 사진이 `switch_frames`장 연속 새 종류여야 바꾼다. 지금 종류의 센 사진이
+오면 연속이 끊긴다. 팔 근처·급감·범위 밖 사진은 연속을 늘리지도 끊지도 않고 임시 종류를 확정하지도 않는다.
+처음 센 사진 전에는 종류가 없어 `classes`에 번호가 없다(발행 `part_class` = "", 모름).
+설정이 없으면(`None`) 사진마다 덮어쓰는 이전 동작과 같다(범위·임시 규칙 없음).
 
 소유: 추적 스레드 하나(`LiveWorldTracking`)만 쓴다. 잠금 없음.
 """
@@ -60,15 +66,18 @@ def parse_class_lock(doc) -> ClassLockConfig:
 # 판정 이름(기록·계수 키)
 FIRST, SAME, KEPT_NEAR_ARM, KEPT_DROP, PENDING, SWITCHED, OVERWRITE = (
     "first", "same", "kept_near_arm", "kept_drop", "pending", "switched", "overwrite")
+CONFIRMED, OUT_OF_RANGE = "confirmed", "out_of_range"   # 임시 종류 확정, 범위 밖 사진(BA-21)
+DECISIONS = (FIRST, SAME, CONFIRMED, KEPT_NEAR_ARM, KEPT_DROP, OUT_OF_RANGE, PENDING, SWITCHED, OVERWRITE)
 
 
 class _Entry:
     """트랙 하나의 고정 상태."""
 
-    __slots__ = ("spec", "z_m", "ref_length_mm", "cand_spec", "streak")
+    __slots__ = ("spec", "z_m", "ref_length_mm", "cand_spec", "streak", "provisional")
 
-    def __init__(self, spec: str, z_m: float, length_mm: float | None) -> None:
-        self.spec, self.z_m = spec, z_m
+    def __init__(self, spec: str | None, z_m: float | None, length_mm: float | None) -> None:
+        self.spec, self.z_m = spec, z_m   # 종류가 아직 없으면 None(범위 밖 사진만 받음)
+        self.provisional = True           # 임시 종류인가: 다음 센 사진이 같아야 확정
         self.ref_length_mm = length_mm   # 직전 팔 밖 끝점 사진 길이(급감 기준)
         self.cand_spec: str | None = None   # 바꿀 후보 종류와 그 연속 센 사진 수
         self.streak = 0
@@ -77,11 +86,16 @@ class _Entry:
 class TrackClassLock:
     """확정 번호 → (종류, 투영 높이 m). `observe`로 끝점 사진 하나씩 넣고 `classes`를 발행에 쓴다."""
 
-    def __init__(self, config: ClassLockConfig | None) -> None:
+    def __init__(self, config: ClassLockConfig | None, specs=None) -> None:
+        """`specs`: B 볼트 종류 판정값(`bolt_spec.BoltSpec` 묶음, 이름으로 찾음). None이면 범위 밖 검사를 하지 않는다.
+
+        `specs`에 없는 종류의 사진도 범위 검사 없이 센다.
+        """
         self.config = config
+        self._accepts = {s.name: s.accepts for s in (specs or ())}   # 종류 이름 → 길이(m)를 B 판정으로 받아들이는가
         self._entries: dict = {}
         self.classes: dict = {}   # 번호 → (종류, 높이 m), frame_message `classes`에 그대로 넘긴다
-        self.counts = {k: 0 for k in (FIRST, SAME, KEPT_NEAR_ARM, KEPT_DROP, PENDING, SWITCHED, OVERWRITE)}
+        self.counts = {k: 0 for k in DECISIONS}
 
     def clear(self) -> None:
         """재설정: 모든 트랙의 종류를 잊는다(계수는 남김)."""
@@ -93,7 +107,7 @@ class TrackClassLock:
         decision = self._decide(part_track_id, spec, z_m, length_mm, near_arm)
         self.counts[decision] += 1
         e = self._entries.get(part_track_id)
-        published = self.classes[part_track_id][0]
+        published = self.classes.get(part_track_id, ("",))[0]   # 종류가 아직 없으면 "" (모름)
 
         return {"part_track_id": part_track_id, "decision": decision, "spec": spec, "class": published,
                 "streak": 0 if e is None else e.streak}
@@ -108,9 +122,15 @@ class TrackClassLock:
             return FIRST if first else OVERWRITE
 
         e = self._entries.get(pid)
+        counted = self._in_range(spec, length_mm)
 
-        if e is None:   # 처음 받은 종류는 바로 정한다(미확정 트랙은 호출하지 않음)
-            self._entries[pid] = _Entry(spec, z_m, length_mm)
+        if e is None:
+            if not counted:   # 범위 밖 사진으로는 종류를 정하지 않는다(급감 기준만 남김)
+                self._entries[pid] = _Entry(None, None, length_mm)
+
+                return OUT_OF_RANGE
+
+            self._entries[pid] = _Entry(spec, z_m, length_mm)   # 처음 센 종류는 임시(미확정 트랙은 호출하지 않음)
             self.classes[pid] = (spec, z_m)
 
             return FIRST
@@ -126,8 +146,22 @@ class TrackClassLock:
         if drop:
             return SAME if spec == e.spec else KEPT_DROP
 
+        if not counted:   # 범위 밖: 정하지도, 바꾸는 근거로 세지도, 연속을 끊지도 않는다
+            return OUT_OF_RANGE
+
+        if e.spec is None:   # 범위 밖 사진만 받은 트랙의 처음 센 사진: 임시로 정한다
+            e.spec, e.z_m = spec, z_m
+            self.classes[pid] = (spec, z_m)
+
+            return FIRST
+
         if spec == e.spec:
             e.cand_spec, e.streak = None, 0
+
+            if e.provisional:
+                e.provisional = False
+
+                return CONFIRMED
 
             return SAME
 
@@ -136,14 +170,23 @@ class TrackClassLock:
 
         e.streak += 1
 
-        if e.streak < cfg.switch_frames:
+        if e.streak < (1 if e.provisional else cfg.switch_frames):   # 임시 종류는 한 장으로 바꾼다
             return PENDING
 
-        e.spec, e.z_m = spec, z_m
+        e.spec, e.z_m = spec, z_m   # 바꾼 종류도 임시: 다음 센 사진이 같아야 확정
         e.cand_spec, e.streak = None, 0
         self.classes[pid] = (spec, z_m)
 
         return SWITCHED
+
+    def _in_range(self, spec: str, length_mm: float | None) -> bool:
+        """이 사진을 세는가: 종류 판정값이 없거나, 길이가 그 종류의 B 판정 길이 안. 판정값이 있는데 길이가 없으면 세지 않는다."""
+        accepts = self._accepts.get(spec)
+
+        if accepts is None:
+            return True
+
+        return length_mm is not None and math.isfinite(length_mm) and accepts(length_mm / 1000.0)
 
 
 __all__ = ["ClassLockConfig", "ClassLockConfigError", "TrackClassLock", "parse_class_lock"]

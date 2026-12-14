@@ -268,14 +268,19 @@ class LiftNode(Node):
 
     # ── Gazebo·도킹 ───────────────────────────────────────────────────
     def _first_attach(self, pallet: str) -> tuple[bool, str]:
-        """처음 붙이기(entity/system/add)."""
-        ok, why = gz_attach.first_attach(self._world, self._robot_model, self._namespace, pallet, self._gz_timeout)
+        """처음 붙이기(entity/system/add). 로봇 번호 읽기가 실패한 시도는 시도마다 WARN 한 줄(#824)."""
+        ok, why = gz_attach.first_attach(self._world, self._robot_model, self._namespace, pallet, self._gz_timeout,
+                                         log=self._log_attach_retry)
         # rclpy는 같은 호출 자리에서 심각도를 바꾸면 ValueError를 내므로 자리를 나눈다(#509 Gazebo에서 노드가 죽었음)
         if ok:
             self.get_logger().info(why)
         else:
             self.get_logger().error(why)
         return ok, why
+
+    def _log_attach_retry(self, text: str) -> None:
+        """번호 읽기 실패 시도 기록(WARN만 쓰는 자리, #824)."""
+        self.get_logger().warning(text)
 
     def _on_dock(self, msg: String) -> None:
         """도킹 신호(가안): 도킹된 파레트 이름, 빈 문자열이면 도킹 아님. 기다리는 pick을 깨운다."""

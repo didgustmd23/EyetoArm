@@ -117,7 +117,10 @@ class ResetInGapSlotTest(unittest.TestCase):
         slot.on_clock(OLD_NS)
         image(slot, OLD_NS)
         t[0] += GAP_NS
-        image(slot, OLD_NS + 66_000_000)
+
+        # BA-21 ①: /clock이 있으면 끊김은 시뮬 시각으로 잰다. 벽시계만 2 s 지나고 시뮬은 0.066 s만 흐른 것은
+        # 느린 시뮬의 정상 영상이므로, 시뮬 시각도 끊김만큼 흐른 재개 영상으로 같은 경우를 만든다.
+        image(slot, OLD_NS + GAP_NS)
 
         self.assertEqual(kinds, ["frame_timeout", "reconnect"])
 

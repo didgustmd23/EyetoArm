@@ -595,5 +595,136 @@ class ConfigTest(unittest.TestCase):
                 LiveSlotConfig(**over)
 
 
+class SimClockTimeoutTest(SlotBase):
+    """BA-21 ①: /clock이 있으면 영상 끊김을 시뮬 시각으로 재고, 벽시계는 큰 상한만 둔다."""
+
+    FRAME_SIM_NS = 66_666_667       # 시뮬 영상 간격(15 Hz)
+    FRAME_WALL_NS = 1_300_000_000   # RTF 약 0.05일 때 그 간격의 벽시계 시간
+
+    def sim_frames(self, count, start_ns=10 * S):
+        """느린 시뮬: /clock과 영상을 시뮬 0.067 s·벽시계 1.3 s 간격으로 넣고, 매번 대기열을 꺼낸다. 꺼낸 항목 목록."""
+        items, sim = [], start_ns
+
+        for _ in range(count):
+            self.slot.on_clock(sim)
+            self.slot.on_image("m", stamp_ns=sim, frame_id=FRAME_ID, width=1280, height=720)
+            self.slot.take(0)
+            items += self.apply_all()
+            self.clock.now += self.FRAME_WALL_NS
+            sim += self.FRAME_SIM_NS
+            self.slot.on_clock(sim - self.FRAME_SIM_NS // 2)
+            items += self.apply_all()
+
+        return items, sim
+
+    def test_slow_sim_normal_frames_not_timeout(self):
+        """RTF 0.05 상당(영상 stamp 0.067 s, 벽시계 1.3 s 간격)이면 끊김·재접속 경계가 없고 세대 그대로."""
+        self.make()
+        items, _ = self.sim_frames(30)
+
+        self.assertEqual(items, [])
+        self.assertEqual(self.slot.stats()["state"], "streaming")
+        self.assertEqual(self.mirror.get(), 0)
+
+    def test_sim_running_but_frames_stopped_times_out(self):
+        """시뮬은 흐르는데 영상이 멈추면 /clock으로 시뮬 1 s가 지난 때 FRAME_TIMEOUT(벽시계 상한 전)."""
+        self.make()
+        _, sim = self.sim_frames(3)
+        last_clock = sim - self.FRAME_SIM_NS
+
+        self.clock.now += 10 * S
+        self.slot.on_clock(last_clock + S - 1)
+        self.assertEqual(self.slot.poll_inputs(), [])
+
+        self.slot.on_clock(last_clock + S)
+        items = self.slot.poll_inputs()
+
+        self.assertEqual([i.kind for i in items], [BoundaryKind.FRAME_TIMEOUT])
+        self.assertIn("sim time", items[0].detail)
+
+    def test_sim_paused_times_out_at_wall_limit(self):
+        """시뮬이 멈춰 /clock도 멈추면 벽시계 상한(기본 30 s)에서 FRAME_TIMEOUT, 그 전에는 아님."""
+        self.make()
+        self.sim_frames(2)
+
+        self.clock.now += 28 * S
+        self.assertEqual(self.slot.poll_inputs(), [])
+
+        self.clock.now += 2 * S
+        items = self.slot.poll_inputs()
+
+        self.assertEqual([i.kind for i in items], [BoundaryKind.FRAME_TIMEOUT])
+        self.assertIn("wall limit 30 s", items[0].detail)
+
+    def test_wall_limit_configurable(self):
+        """벽시계 상한은 설정값을 따른다."""
+        self.make(frame_timeout_wall_max_s=5.0)
+        self.sim_frames(2)  # 마지막 영상 뒤 벽시계 1.3 s 지난 상태
+
+        self.clock.now += 3 * S
+        self.assertEqual(self.slot.poll_inputs(), [])
+
+        self.clock.now += 1 * S
+        self.assertEqual([i.kind for i in self.slot.poll_inputs()], [BoundaryKind.FRAME_TIMEOUT])
+
+    def test_sim_resume_after_sim_gap_is_reconnect(self):
+        """시뮬 시각으로 1 s 넘게 비었다가 온 영상은 벽시계가 짧아도 FRAME_TIMEOUT → RECONNECT."""
+        self.make()
+        _, sim = self.sim_frames(2)
+        last_stamp = sim - self.FRAME_SIM_NS
+
+        self.clock.now += S // 10
+        self.slot.on_image("m", stamp_ns=last_stamp + 2 * S, frame_id=FRAME_ID, width=1280, height=720)
+
+        self.assertEqual([i.kind for i in self.apply_all()], [BoundaryKind.FRAME_TIMEOUT, BoundaryKind.RECONNECT])
+
+    def test_clock_ahead_of_stamp_is_not_gap(self):
+        """/clock이 영상 stamp보다 일정하게 2 s 앞서도(전달 지연) 끊김이 아니다(같은 시계끼리 뺀다)."""
+        self.make()
+        sim = 10 * S
+
+        for _ in range(20):
+            self.slot.on_clock(sim + 2 * S)
+            self.slot.on_image("m", stamp_ns=sim, frame_id=FRAME_ID, width=1280, height=720)
+            self.slot.take(0)
+            self.clock.now += self.FRAME_WALL_NS
+            sim += self.FRAME_SIM_NS
+
+            self.assertEqual(self.apply_all(), [])
+
+    def test_real_camera_without_clock_unchanged(self):
+        """/clock이 없으면(실기) 예전처럼 벽시계 1 s: 1.3 s 간격 영상은 FRAME_TIMEOUT → RECONNECT, 폴링도 1 s에 판정."""
+        self.make()
+        self.image(1.0)
+        self.slot.take(0)
+        self.clock.now += self.FRAME_WALL_NS
+        self.image(1.0 + self.FRAME_SIM_NS / S)
+
+        self.assertEqual([i.kind for i in self.apply_all()], [BoundaryKind.FRAME_TIMEOUT, BoundaryKind.RECONNECT])
+
+        self.slot.take(0)
+        self.clock.now += S - 1
+        self.assertEqual(self.slot.poll_inputs(), [])
+
+        self.clock.now += 1
+        self.assertEqual([i.kind for i in self.slot.poll_inputs()], [BoundaryKind.FRAME_TIMEOUT])
+
+    def test_rewind_falls_back_to_wall_rule(self):
+        """/clock이 되감겨 시뮬 시각으로 비교할 수 없으면 예전처럼 벽시계 1 s로 판정한다."""
+        self.make()
+        self.sim_frames(2)  # 마지막 영상 뒤 벽시계 1.3 s: 시뮬 시각으로는 끊김 아님
+        self.assertEqual(self.slot.poll_inputs(), [])
+
+        self.slot.on_clock(S)
+
+        self.assertEqual([i.kind for i in self.apply_all()], [BoundaryKind.SIM_TIME_REWIND, BoundaryKind.FRAME_TIMEOUT])
+
+    def test_wall_limit_value_checked(self):
+        """벽시계 상한도 유한한 양수여야 한다."""
+        for value in (0, -1.0, float("inf"), True):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                LiveSlotConfig(frame_timeout_wall_max_s=value)
+
+
 if __name__ == "__main__":
     unittest.main()

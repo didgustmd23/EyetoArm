@@ -27,7 +27,7 @@ LATCHED = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability
 
 def call_pick(publish_clock: bool, monkeypatch) -> tuple[str, float]:
     """use_sim_time 들기 노드에 pick을 부르고 (응답 글, 걸린 벽시계 초)를 돌려준다. 붙음 상태는 보내지 않는다."""
-    monkeypatch.setattr(gz_attach, 'first_attach', lambda *a: (True, '가짜 붙이기'))
+    monkeypatch.setattr(gz_attach, 'first_attach', lambda *a, **k: (True, '가짜 붙이기'))
     rclpy.init(args=['--ros-args', '-p', 'use_sim_time:=true', '-p', 'dock_check:=topic',
                      '-p', 'attach_timeout_s:=0.5', '-p', 'detach_timeout_s:=0.5',
                      '-p', 'clock_stall_timeout_s:=2.0'])

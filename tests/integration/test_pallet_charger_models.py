@@ -81,13 +81,26 @@ def model_root(path):
 
 
 def collisions(model):
-    """{충돌 이름: (중심 xyz, 크기 xyz)} — 모두 상자여야 한다."""
+    """{충돌 이름: (중심 xyz, 크기 xyz)} — 상자만. 충돌 모양은 상자 또는 이름이 _foot인 구(다리 발, #818)만 허용한다."""
     out = {}
     for col in model.iter("collision"):
         box = col.find("geometry/box/size")
-        assert box is not None, f"collision {col.get('name')} is not a box"
+        if box is None:
+            is_foot = col.get("name", "").endswith("_foot") and col.find("geometry/sphere/radius") is not None
+            assert is_foot, f"collision {col.get('name')} is not a box (or a _foot sphere)"
+            continue
         pose = floats(col.findtext("pose", "0 0 0 0 0 0"))[:3]
         out[col.get("name")] = (pose, floats(box.text))
+    return out
+
+
+def foot_spheres(model):
+    """{발 충돌 이름: (중심 xyz, 반지름)} — 이름이 _foot인 구 충돌."""
+    out = {}
+    for col in model.iter("collision"):
+        radius = col.find("geometry/sphere/radius")
+        if radius is not None and col.get("name", "").endswith("_foot"):
+            out[col.get("name")] = (floats(col.findtext("pose", "0 0 0 0 0 0"))[:3], float(radius.text))
     return out
 
 
@@ -110,7 +123,7 @@ class PalletModels(unittest.TestCase):
         self.assertEqual(self.ps.main(["--check"]), 0)
 
     def test_one_link_named_link_and_few_box_collisions(self):
-        """링크는 link 하나(DetachableJoint child_link), 충돌은 상자만 5개(파레트)·10개(상자 하나)·15개(상자 둘), 메시 충돌 없음."""
+        """링크는 link 하나(DetachableJoint child_link), 상자 충돌 5개(파레트)·10개(상자 하나)·15개(상자 둘), 발 구는 FOOT_MODELS만 4개, 메시 충돌 없음."""
         for name in self.ps.names():
             model = self.pallet(name)
             self.assertEqual([l.get("name") for l in model.findall("link")], ["link"])
@@ -118,6 +131,8 @@ class PalletModels(unittest.TestCase):
             cols = collisions(model)
             n_bins = 1 if name in self.ps.BINS else len(self.ps.MULTI_BINS.get(name, []))
             self.assertEqual(len(cols), 5 + 5 * n_bins, name)
+            self.assertEqual(len(foot_spheres(model)), 4 if name in self.ps.FOOT_MODELS else 0, name)
+            self.assertEqual(len(list(model.iter("collision"))), len(cols) + len(foot_spheres(model)), name)
             self.assertFalse(any(c.find("geometry/mesh") is not None for c in model.iter("collision")))
 
     def test_dimensions_match_constants(self):
@@ -134,6 +149,40 @@ class PalletModels(unittest.TestCase):
             self.assertAlmostEqual(z - size[2] / 2, 0.0)
             self.assertAlmostEqual(abs(x) + ps.LEG / 2, ps.TOP_X / 2)
             self.assertAlmostEqual(abs(y) + ps.LEG / 2, ps.TOP_Y / 2)
+
+    def test_leg_feet_touch_floor(self):
+        """발 붙인 모델은 다리 상자 4개가 바닥에서 FOOT_LIFT 떠 있고 윗면은 밑면 높이 그대로, 발 구 4개는 다리 가운데 밑에서 바닥(z 0)에 닿고
+        상자 밑면과 겹친다. 다리 겉모양(라이다가 봄)은 바닥까지 전체 높이 그대로. 발은 측정한 pallet_bolt_ab에만 붙인다(#818)."""
+        ps = self.ps
+        self.assertEqual(tuple(ps.FOOT_MODELS), ("pallet_bolt_ab",))
+        self.assertLess(ps.FOOT_R, ps.LEG / 2)
+        for name in ps.FOOT_MODELS:
+            model = self.pallet(name)
+            legs = {k: v for k, v in collisions(model).items() if k.startswith("leg_")}
+            feet = foot_spheres(model)
+            self.assertEqual(len(legs), 4, name)
+            self.assertEqual(set(feet), {f"{k}_foot" for k in legs}, name)
+
+            for leg, ((x, y, z), size) in legs.items():
+                self.assertEqual(size[:2], [ps.LEG, ps.LEG])
+                bottom, top = z - size[2] / 2, z + size[2] / 2
+                self.assertAlmostEqual(bottom, ps.FOOT_LIFT, msg=leg)
+                self.assertGreater(bottom, 0.0, leg)
+                self.assertAlmostEqual(top, ps.UNDERSIDE_Z, msg=leg)
+
+                (fx, fy, fz), r = feet[f"{leg}_foot"]
+                self.assertAlmostEqual(r, ps.FOOT_R)
+                self.assertAlmostEqual(fx, x, msg=leg)
+                self.assertAlmostEqual(fy, y, msg=leg)
+                self.assertAlmostEqual(fz - r, 0.0, msg=leg)      # 구 밑점이 바닥
+                self.assertGreater(fz + r, bottom, leg)           # 구 윗점이 상자 밑면보다 위(틈 없음)
+
+            for vis in model.iter("visual"):
+                if vis.get("name", "").startswith("leg_"):
+                    z = floats(vis.findtext("pose"))[2]
+                    sz = floats(vis.findtext("geometry/box/size"))[2]
+                    self.assertAlmostEqual(z - sz / 2, 0.0, msg=vis.get("name"))
+                    self.assertAlmostEqual(sz, ps.UNDERSIDE_Z, msg=vis.get("name"))
 
     def test_robot_fits_between_legs(self):
         """다리 안쪽 폭이 로봇 몸체 폭 + 양쪽 여유보다 넓고, 몸체 길이보다도 넓다(어느 쪽으로도 들어감)."""

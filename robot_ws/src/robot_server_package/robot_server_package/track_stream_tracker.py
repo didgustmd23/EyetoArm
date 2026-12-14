@@ -102,6 +102,7 @@ class TrackStreamTracker:
         self.still_threshold = STILL_M
         self._lock = Lock()
         self._key = None                # (run_id, tracker_epoch) of the first frame used
+        self._key_judged = False        # BA-21 ②: 기준 키가 capture 뒤(판정 대상) 메시지로 정해졌는지
         self._sample = None
         self._gripper_sample = None
         self._handoff_on = None
@@ -151,12 +152,20 @@ class TrackStreamTracker:
             if self._last_frame_ns is None or stamp > self._last_frame_ns:
                 self._last_frame_ns = stamp
 
+            # BA-21 ②: capture 전 메시지(목표 사이에 받아 둔 것)의 키는 임시 기준이다. 그 뒤 키가 바뀌면
+            # 추적기가 capture 전에 다시 시작된 것이므로 실패가 아니라 새 키로 기준을 옮기고 옛 표본은 버린다.
+            # capture 뒤 메시지로 정해진 기준에서 키가 바뀌면 지금처럼 TRACK_LOST.
+            judged_frame = self.judge_from_ns is None or stamp >= self.judge_from_ns
             key = (str(message.run_id), int(message.tracker_epoch))
             if self._key is None:
-                self._key = key
+                self._key, self._key_judged = key, judged_frame
             elif key != self._key:
-                self._problem = "TRACK_LOST"
-                return
+                if self._key_judged:
+                    self._problem = "TRACK_LOST"
+                    return
+                self._rebase(key, judged_frame)
+            elif judged_frame:
+                self._key_judged = True
 
             if self._sample is not None and int(message.capture_stamp_ns) <= self._sample.stamp_ns:
                 return
@@ -195,6 +204,17 @@ class TrackStreamTracker:
                 self._known_yaw = sample.yaw
             if sample.gripper:
                 self._gripper_sample = sample
+
+    def _rebase(self, key, judged_frame) -> None:
+        """BA-21 ②: 임시 기준(capture 전 키)을 새 키로 옮긴다. 잠금을 쥔 채 부른다.
+
+        옛 키의 표본은 다른 추적기 시작의 것이라 같은 번호여도 같은 부품이라는 보장이 없으므로 모두 버린다.
+        """
+        self._key, self._key_judged = key, judged_frame
+        self._sample = None
+        self._gripper_sample = None
+        self._known_yaw = None
+        self._history.clear()
 
     def _current(self, prefer_gripper=False):
         now = self.clock_ns()

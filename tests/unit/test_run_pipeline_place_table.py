@@ -293,5 +293,199 @@ class PlaceTableOffAndErrorsTest(PlaceTableBase):
         self.assertFalse(Path(out).exists())
 
 
+class FakeClock:
+    """손으로 움직이는 경과 시계(초)."""
+
+    def __init__(self) -> None:
+        self.t = 100.0
+
+    def __call__(self) -> float:
+        """지금 시각."""
+        return self.t
+
+
+class PlaceSkipRepeatTest(unittest.TestCase):
+    """BA-19: SKIP이 이어지면 종류마다 간격에 한 줄, TABLE이면 풀림 한 줄(결정 값은 그대로)."""
+
+    REPEAT = 30.0
+    P = "run_pipeline: place table: "
+
+    def setUp(self):
+        """공급자 감싸개를 가짜 시계·가짜 결정 순서로 만든다."""
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("run_pipeline_place_skip_under_test",
+                                                      Path(__file__).resolve().parents[2] / "scripts" / "run_pipeline.py")
+        self.mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.mod)
+
+        self.clock = FakeClock()
+        self.err = io.StringIO()
+        self.next = missing
+        self.wrap = self.mod._PlaceTableProvider(lambda pc: self.next(pc), SimpleNamespace(dead=None), self.err,
+                                                 repeat_s=self.REPEAT, clock=self.clock)
+
+    def call(self, decide, at=None, part="BOLT_A"):
+        """시각을 `at`으로 옮기고 종류 `part`로 한 번 부른 결정을 돌려준다."""
+        if at is not None:
+            self.clock.t = at
+
+        self.next = decide
+        return self.wrap(part)
+
+    def lines(self):
+        """지금까지 적힌 줄."""
+        return self.err.getvalue().splitlines()
+
+    def test_default_interval_constant(self):
+        """기본 간격은 모듈 상수 30 s, 시계 기본은 time.monotonic."""
+        self.assertEqual(self.mod.PLACE_SKIP_REPEAT_S, 30.0)
+        wrap = self.mod._PlaceTableProvider(missing, SimpleNamespace(dead=None), io.StringIO())
+        self.assertEqual(wrap._repeat_s, 30.0)
+        self.assertIs(wrap._clock, self.mod.time.monotonic)
+
+    def test_first_then_repeat_then_release_then_again(self):
+        """처음 한 줄 → 간격마다 한 줄(시간·건수) → TABLE 풀림 한 줄 → 다시 SKIP이면 시작 한 줄."""
+        self.call(missing, at=100.0)
+        self.assertEqual(self.lines(), [self.P + "first bolt SKIP reason=PLACE_OBS_MISSING (no fixed-bin fallback)"])
+
+        for t in (110.0, 120.0, 129.9):   # 간격 안: 더 안 적음
+            self.call(missing, at=t)
+
+        self.assertEqual(len(self.lines()), 1)
+
+        self.call(missing, at=130.0)   # 5번째, 시작부터 30 s
+        self.assertEqual(self.lines()[-1], self.P + "class=BOLT_A bolt SKIP continuing for 30.0 s: "
+                                                    "5 bolts SKIP (PLACE_OBS_MISSING=5), 0 TABLE")
+
+        self.call(missing, at=150.0)
+        self.assertEqual(len(self.lines()), 2)   # 마지막 줄(130)에서 30 s 안
+
+        self.call(missing, at=160.0)
+        self.assertEqual(self.lines()[-1], self.P + "class=BOLT_A bolt SKIP continuing for 60.0 s: "
+                                                    "7 bolts SKIP (PLACE_OBS_MISSING=7), 0 TABLE")
+
+        self.call(ok, at=190.0)
+        self.assertEqual(self.lines()[-1], self.P + "class=BOLT_A target decided again after SKIP for 60.0 s: "
+                                                    "7 bolts SKIP (PLACE_OBS_MISSING=7), 1 TABLE")
+
+        self.call(ok, at=400.0)   # TABLE이 이어지면 더 안 적음
+        self.assertEqual(len(self.lines()), 4)
+
+        self.call(missing, at=410.0)
+        self.assertEqual(self.lines()[-1], self.P + "class=BOLT_A bolt SKIP again reason=PLACE_OBS_MISSING "
+                                                    "(no fixed-bin fallback)")
+
+        self.call(missing, at=439.0)
+        self.assertEqual(len(self.lines()), 5)   # 새로 센 간격 안
+
+        self.call(missing, at=440.0)
+        self.assertEqual(self.lines()[-1], self.P + "class=BOLT_A bolt SKIP continuing for 30.0 s: "
+                                                    "3 bolts SKIP (PLACE_OBS_MISSING=3), 0 TABLE")
+        self.assertEqual(sum("first bolt SKIP" in ln for ln in self.lines()), 1)   # 첫 줄은 사유마다 한 번 그대로
+
+    def test_release_waits_for_interval_and_counts_tables(self):
+        """간격 안에 온 TABLE은 세기만 하고, 간격이 지난 뒤 처음 온 TABLE에서 풀림 줄."""
+        self.call(missing, at=100.0)
+        self.call(missing, at=105.0)
+
+        for t in (110.0, 120.0):
+            self.call(ok, at=t)
+
+        self.assertEqual(len(self.lines()), 1)
+
+        self.call(ok, at=130.0)
+        self.assertEqual(self.lines()[-1], self.P + "class=BOLT_A target decided again after SKIP for 5.0 s: "
+                                                    "2 bolts SKIP (PLACE_OBS_MISSING=2), 3 TABLE")
+
+    def test_classes_alternating_bounded(self):
+        """r1 결함 1: BOLT_A TABLE·BOLT_B PLACE_CLASS_HOLD 번갈아 20번(2 s 간격, 40 s) → B 첫 줄·이어짐 한 줄뿐."""
+        def hold(part_class):
+            """결정 없음: 종류 보류."""
+            return SimpleNamespace(target=None, reason="PLACE_CLASS_HOLD")
+
+        for i in range(20):
+            self.call(ok if i % 2 == 0 else hold, at=100.0 + 2 * (i + 1), part="BOLT_A" if i % 2 == 0 else "BOLT_B")
+
+        self.assertEqual(self.lines(), [self.P + "first bolt SKIP reason=PLACE_CLASS_HOLD (no fixed-bin fallback)",
+                                        self.P + "class=BOLT_B bolt SKIP continuing for 32.0 s: "
+                                                 "9 bolts SKIP (PLACE_CLASS_HOLD=9), 0 TABLE"])
+
+        for i in range(20, 100):   # 같은 번갈음이 160 s 더(전체 200 s) 이어짐
+            self.call(ok if i % 2 == 0 else hold, at=100.0 + 2 * (i + 1), part="BOLT_A" if i % 2 == 0 else "BOLT_B")
+
+        self.assertLessEqual(len(self.lines()), 1 + 200 // 30)
+        self.assertTrue(all("BOLT_A" not in ln for ln in self.lines()))
+        self.assertIn("class=BOLT_B bolt SKIP continuing", self.lines()[-1])
+
+    def test_same_class_flapping_bounded(self):
+        """한 종류 안에서 TABLE·SKIP이 번갈아 와도 줄은 간격마다 하나를 넘지 않음."""
+        for i in range(100):   # 1 s마다, 100 s
+            self.call(ok if i % 2 else missing, at=100.0 + i)
+
+        self.assertLessEqual(len(self.lines()), 1 + 100 // 30)
+
+    def test_reason_change_counted_in_same_streak(self):
+        """같은 종류에서 사유가 바뀌면 새 사유 첫 줄을 적고, 이어짐 줄에 사유별 수를 함께 적는다."""
+        def stale(part_class):
+            """결정 없음: 관측 오래됨."""
+            return SimpleNamespace(target=None, reason="PLACE_OBS_STALE")
+
+        self.call(missing, at=100.0)
+        self.call(missing, at=104.0)
+        self.call(stale, at=110.0)
+        self.assertEqual(self.lines()[-1], self.P + "first bolt SKIP reason=PLACE_OBS_STALE (no fixed-bin fallback)")
+
+        self.call(stale, at=130.0)
+        self.assertEqual(self.lines()[-1], self.P + "class=BOLT_A bolt SKIP continuing for 30.0 s: "
+                                                    "4 bolts SKIP (PLACE_OBS_MISSING=2, PLACE_OBS_STALE=2), 0 TABLE")
+
+    def test_table_without_skip_writes_nothing(self):
+        """처음부터 TABLE이면 줄 없음."""
+        self.call(ok, at=100.0)
+        self.call(ok, at=500.0)
+        self.assertEqual(self.lines(), [])
+
+    def test_decisions_returned_unchanged_and_counted(self):
+        """감싸개는 D 결정 객체를 그대로 돌려주고 사유 수는 예전처럼 센다."""
+        same_missing = SimpleNamespace(target=None, reason="PLACE_OBS_MISSING")
+        same_ok = SimpleNamespace(target=TARGET, reason="PLACE_OK")
+        got = [self.call(lambda pc: same_missing, at=100.0 + 20 * i) for i in range(4)]
+        got.append(self.call(lambda pc: same_ok, at=200.0))
+        self.assertTrue(all(g is same_missing for g in got[:4]))
+        self.assertIs(got[4], same_ok)
+        self.assertEqual(self.wrap.summary()["decisions"], {"PLACE_OBS_MISSING": 4, "TABLE": 1})
+
+    def test_provider_error_does_not_break_streak(self):
+        """공급자 예외는 이어지는 SKIP을 끊지 않고(오류 알림은 예전처럼 한 번) 건수에도 안 들어감."""
+        def boom(part_class):
+            raise RuntimeError("bad")
+
+        self.call(missing, at=100.0)
+
+        with self.assertRaises(RuntimeError):
+            self.call(boom, at=110.0)
+
+        self.call(missing, at=130.0)
+        self.assertEqual(self.lines()[-1], self.P + "class=BOLT_A bolt SKIP continuing for 30.0 s: "
+                                                    "2 bolts SKIP (PLACE_OBS_MISSING=2), 0 TABLE")
+        self.assertEqual(sum("provider error" in ln for ln in self.lines()), 1)
+
+    def test_threads_lines_not_interleaved(self):
+        """작업 스레드 여럿이 불러도 줄이 섞이지 않고 이어진 건수가 모두 셈해진다."""
+        threads = [threading.Thread(target=lambda: [self.wrap("BOLT_A") for _ in range(200)]) for _ in range(4)]
+
+        for th in threads:
+            th.start()
+
+        for th in threads:
+            th.join()
+
+        self.call(ok, at=200.0)
+        self.assertEqual(self.lines()[-1], self.P + "class=BOLT_A target decided again after SKIP for 0.0 s: "
+                                                    "800 bolts SKIP (PLACE_OBS_MISSING=800), 1 TABLE")
+        self.assertTrue(all(ln.startswith(self.P) for ln in self.lines()))
+
+
 if __name__ == "__main__":
     unittest.main()

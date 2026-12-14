@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""models/*/model.config, model.sdf 생성(색상·재질·충돌·관성). 실행: python3 scripts/write_sim_model_sdfs.py"""
+"""models/*/model.config, model.sdf 생성(색상·재질·충돌·관성). 실행: python3 scripts/write_sim_model_sdfs.py
+
+주의: bolt_m6x40·conveyor_belt는 이 스크립트 뒤에 다른 스크립트·손으로 바뀌어 지금 출력과 다르다. 그대로 실행하면
+그 두 모델을 옛 내용으로 덮어쓴다. 쓰기는 직접 실행할 때만 하고, import는 파일을 쓰지 않는다(시험이 nut_m6_sdf()를 읽음).
+"""
 import math
 from pathlib import Path
 
@@ -63,12 +67,16 @@ ATTR = (" Mesh: FreeCAD-library ({file}), CC-BY 3.0, author {author}, "
         "https://github.com/FreeCAD/FreeCAD-library commit f5ca01cdcaa2f69b9295a6382719c2d90628780c. "
         "Unit mm, scaled 0.001.")
 RHO = 7850.0
-for name, length, file, author in (
-        ("bolt_m6x12", 0.012, "ISO4762_Hex_Socket_Head_Cap_Screw_M6x12.stl", "Normand C"),
-        ("bolt_m6x40", 0.040, "ISO4762_Hex_Socket_Head_Cap_Screw_M6x40.stl", "obijuan")):
-    m = RHO * (math.pi * 0.005**2 * 0.006 + math.pi * 0.003**2 * length)
-    ixx, iyy, izz = cyl_inertia(m, 0.004, length + 0.006)
-    sdf = f"""<?xml version="1.0"?>
+
+
+def write_bolts():
+    """M6 소켓 머리 볼트 두 모델을 쓴다(bolt_m6x40은 지금 파일과 다름, 머리 설명)."""
+    for name, length, file, author in (
+            ("bolt_m6x12", 0.012, "ISO4762_Hex_Socket_Head_Cap_Screw_M6x12.stl", "Normand C"),
+            ("bolt_m6x40", 0.040, "ISO4762_Hex_Socket_Head_Cap_Screw_M6x40.stl", "obijuan")):
+        m = RHO * (math.pi * 0.005**2 * 0.006 + math.pi * 0.003**2 * length)
+        ixx, iyy, izz = cyl_inertia(m, 0.004, length + 0.006)
+        sdf = f"""<?xml version="1.0"?>
 <sdf version="1.9">
   <!-- ISO 4762 M6 hex socket head cap screw. 원점=머리 윗면 아래 6 mm(머리·축 경계), +Z가 머리 쪽 -->
   <model name="{name}">
@@ -86,19 +94,29 @@ for name, length, file, author in (
   </model>
 </sdf>
 """
-    write(name, config(name, f"ISO 4762 M6x{int(length*1000)} socket head cap screw, zinc finish.", author, ATTR.format(file=file, author=author)), sdf)
+        write(name, config(name, f"ISO 4762 M6x{int(length*1000)} socket head cap screw, zinc finish.", author, ATTR.format(file=file, author=author)), sdf)
 
-m_nut = RHO * ((math.sqrt(3) / 2) * 0.010**2 - math.pi * 0.003**2) * 0.0052
-ixx, iyy, izz = cyl_inertia(m_nut, 0.0055, 0.0052)
-write("nut_m6", config("nut_m6", "ISO 4032 M6 hex nut, zinc finish.", "Normand C",
-                       ATTR.format(file="ISO4032_Hex_Nut_M6.stl", author="Normand C")), f"""<?xml version="1.0"?>
+
+def nut_m6_config():
+    """nut_m6 model.config 글."""
+    return config("nut_m6", "ISO 4032 M6 hex nut, zinc finish.", "Normand C",
+                  ATTR.format(file="ISO4032_Hex_Nut_M6.stl", author="Normand C"))
+
+
+def nut_m6_sdf():
+    """nut_m6 model.sdf 글. 충돌은 정사각 상자(#818), 질량·관성은 육각 너트 부피 그대로."""
+    m_nut = RHO * ((math.sqrt(3) / 2) * 0.010**2 - math.pi * 0.003**2) * 0.0052
+    ixx, iyy, izz = cyl_inertia(m_nut, 0.0055, 0.0052)
+    return f"""<?xml version="1.0"?>
 <sdf version="1.9">
   <!-- ISO 4032 M6 hex nut. 원점=아랫면 중심, 두께 5.2 mm, 맞변 10 mm -->
   <model name="nut_m6">
     <link name="link">
       {inertial(m_nut, ixx, iyy, izz, z=0.0026)}
+      <!-- 충돌은 원기둥 대신 정사각 상자(#818): 벨트와 닿는 점이 너트 하나당 8 → 4점, 측정 RTF +5.5%.
+           한 변 7.5 mm = 원기둥 지름 10.6 mm 안 정사각형(10.6/√2 ≈ 7.495)을 올린 값. 모서리는 원래보다 3 µm 큼, 높이·pose 그대로 -->
       <collision name="collision"><pose>0 0 0.0026 0 0 0</pose>
-        <geometry><cylinder><radius>0.0053</radius><length>0.0052</length></cylinder></geometry></collision>
+        <geometry><box><size>0.0075 0.0075 0.0052</size></box></geometry></collision>
       <visual name="visual">
         <geometry><mesh><uri>model://nut_m6/meshes/nut_m6.stl</uri><scale>0.001 0.001 0.001</scale></mesh></geometry>
         {material("zinc_nut")}
@@ -106,10 +124,13 @@ write("nut_m6", config("nut_m6", "ISO 4032 M6 hex nut, zinc finish.", "Normand C
     </link>
   </model>
 </sdf>
-""")
+"""
 
-# 컨베이어: 외형 전용 정적 모델. 벨트 구동·정지 제어기는 C 소유(계획서 §3)
-write("conveyor_belt", config("conveyor_belt", "Belt conveyor appearance, placeholder size 1.2 x 0.2 m, belt top 0.10 m (B 확정 전 임시값)."), f"""<?xml version="1.0"?>
+
+def write_conveyor():
+    """컨베이어 외형 모델을 쓴다(지금 파일과 다름, 머리 설명)."""
+    # 컨베이어: 외형 전용 정적 모델. 벨트 구동·정지 제어기는 C 소유(계획서 §3)
+    write("conveyor_belt", config("conveyor_belt", "Belt conveyor appearance, placeholder size 1.2 x 0.2 m, belt top 0.10 m (B 확정 전 임시값)."), f"""<?xml version="1.0"?>
 <sdf version="1.9">
   <!-- 원점=바닥 중심, 진행 방향 +X, 벨트 윗면 Z 0.100 m(임시값). 구동 없음(외형 전용) -->
   <model name="conveyor_belt">
@@ -158,9 +179,18 @@ def bin_sdf(name, mat):
 """
 
 
-for name, mat, desc in (("sort_bin", "bin_gray", "Open sort bin (neutral)."),
-                        ("sort_bin_bolt_a", "bin_bolt_a", "Sort bin for BOLT_A (M6x12), blue."),
-                        ("sort_bin_bolt_b", "bin_bolt_b", "Sort bin for BOLT_B (M6x40), green."),
-                        ("sort_bin_nut", "bin_nut", "Sort bin for NUT (M6), orange.")):
-    write(name, config(name, desc + " Placeholder size (B 확정 전)."), bin_sdf(name, mat))
-print("models written")
+def main():
+    """모든 모델 파일을 쓴다."""
+    write_bolts()
+    write("nut_m6", nut_m6_config(), nut_m6_sdf())
+    write_conveyor()
+    for name, mat, desc in (("sort_bin", "bin_gray", "Open sort bin (neutral)."),
+                            ("sort_bin_bolt_a", "bin_bolt_a", "Sort bin for BOLT_A (M6x12), blue."),
+                            ("sort_bin_bolt_b", "bin_bolt_b", "Sort bin for BOLT_B (M6x40), green."),
+                            ("sort_bin_nut", "bin_nut", "Sort bin for NUT (M6), orange.")):
+        write(name, config(name, desc + " Placeholder size (B 확정 전)."), bin_sdf(name, mat))
+    print("models written")
+
+
+if __name__ == "__main__":
+    main()
