@@ -105,6 +105,19 @@ class LayoutRefsTest(unittest.TestCase):
                         self.assertTrue(o["found"])
                         self.assertLess(np.hypot(o["center_m"][0] - x, o["center_m"][1] - y), 0.005)
 
+    def test_arm_covered_bin_is_not_found(self):
+        """팔이 상자 일부를 가리면 틀린 가운데 대신 못 찾음. 파레트가 8° 틀어져도 가리지 않은 상자는 찾음."""
+        cell = {k: v for k, v in REFS.items() if k[0] == "CELL_1"}
+        table = [("BOLT_A", "blue", "", 0, "CELL_1")]
+        img = draw_bins([(cell[k], HSV[k[1]]) for k in cell])
+        for yaw_deg in (0, 8, -8):
+            refs = {k: (*v, np.pi / 2 + np.radians(yaw_deg)) for k, v in cell.items()}
+            with self.subTest(yaw_deg=yaw_deg):
+                self.assertTrue(ob.observe(img, table, refs=refs)[0]["found"])
+        u0, _, w, _ = cv2.boundingRect(ob.bin_hull_px(0.235, -0.35, 0.10, np.pi / 2))
+        img[:, u0:u0 + w // 2] = 60    # 팔이 왼쪽 반을 가림
+        self.assertFalse(ob.observe(img, table, refs=cell)[0]["found"])
+
     def test_bin_far_from_reference_is_not_found(self):
         moved = (REFS[("CELL_1", "BOLT_A")][0] + 0.15, REFS[("CELL_1", "BOLT_A")][1], REFS[("CELL_1", "BOLT_A")][2])   # 0.15 m > r_match
         img = draw_bins([(moved, HSV["BOLT_A"])])

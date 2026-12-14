@@ -82,6 +82,10 @@ PART_COLOR = {"BOLT_A": "blue", "BOLT_B": "green", "NUT": "orange"}   # 계획 �
 BIN_SIZE_M = (0.16, 0.12, 0.08)   # 상자 외곽 긴 변·짧은 변·높이(sort_bin/meshes/bin.stl 경계, D layout bin_size_m)
 BIN_YAW_RAD = np.pi / 2           # 기준 yaw가 없을 때(볼트 상자는 긴 변이 y축)
 FIT_ITER, FIT_TOL_M = 8, 0.0005
+# 보이는 모양과 예상 모양의 겹침(교집합/합집합) 하한. 팔이 상자를 가리면 가운데가 최대 약 10 cm 틀리므로 못 찾음으로 냄.
+# 통합 실행 영상 131장(2026-12-13): 5 mm 안 정상 376건 0.915 이상, 10 mm 넘게 틀린 36건 0.821 이하
+# 다른 실행 832장에서 확인(2026-12-14, 파레트 복귀 뒤 포함): 5 mm 안 정상 1468건 놓침 0, 최대 오차 104.1 → 20.2 mm
+MIN_OVERLAP = 0.84
 T_C_W = np.linalg.inv(T_W_C)
 
 
@@ -105,9 +109,9 @@ def _cam_dist(x, y):
     return float(np.hypot(x - T_W_C[0, 3], y - T_W_C[1, 3]))
 
 
-def predict_centroid(center_xy, floor_z, yaw, occluders=()):
-    """상자가 center_xy에 있을 때 보일 색 영역 중심 (u, v). occluders = [(x, y, 바닥 z, yaw)] 중 카메라에 더 가까운
-    상자 껍질은 가림으로 뺌. 다 가려지거나 화면 밖이면 None."""
+def visible_mask(center_xy, floor_z, yaw, occluders=()):
+    """상자가 center_xy에 있을 때 보일 모양 (마스크, 왼쪽 위 u, v). occluders = [(x, y, 바닥 z, yaw)] 중 카메라에 더 가까운
+    상자 껍질은 가림으로 뺌. 카메라 뒤면 None."""
     hull = bin_hull_px(*center_xy, floor_z, yaw)
     if hull is None:
         return None
@@ -121,8 +125,29 @@ def predict_centroid(center_xy, floor_z, yaw, occluders=()):
             cv2.fillConvexPoly(mask, oh - off, 0)
     mask[:max(0, -y0)], mask[:, :max(0, -x0)] = 0, 0              # 화면 밖은 안 보임
     mask[max(0, PROFILE.height - y0):], mask[:, max(0, PROFILE.width - x0):] = 0, 0
+    return mask, x0, y0
+
+
+def predict_centroid(center_xy, floor_z, yaw, occluders=()):
+    """visible_mask의 중심 (u, v). 다 가려지거나 화면 밖이면 None."""
+    vis = visible_mask(center_xy, floor_z, yaw, occluders)
+    if vis is None:
+        return None
+    mask, x0, y0 = vis
     m = cv2.moments(mask, binaryImage=True)
     return None if m["m00"] < MIN_AREA_PX else (x0 + m["m10"] / m["m00"], y0 + m["m01"] / m["m00"])
+
+
+def overlap(contour, center_xy, floor_z, yaw, occluders=()):
+    """색 영역 윤곽과 그 자리 상자의 예상 모양의 교집합/합집합(0~1). 팔 등에 가려 일부만 보이면 작아짐."""
+    vis = visible_mask(center_xy, floor_z, yaw, occluders)
+    if vis is None:
+        return 0.0
+    mask, x0, y0 = vis
+    seen = np.zeros_like(mask)
+    cv2.drawContours(seen, [contour], -1, 255, -1, offset=(-x0, -y0))
+    both = cv2.countNonZero(mask & seen)
+    return both / max(1.0, cv2.countNonZero(mask) + max(cv2.contourArea(contour), cv2.countNonZero(seen)) - both)
 
 
 def fit_center(uv, floor_z, yaw, occluders=()):
@@ -164,7 +189,7 @@ def table_from_refs(refs):
 
 
 def find_blobs(bgr: np.ndarray, color: str):
-    """해당 색 영역들의 (u, v, 넓이), 넓이 큰 순. MIN_AREA_PX 미만은 뺌."""
+    """해당 색 영역들의 (u, v, 넓이, 윤곽), 넓이 큰 순. MIN_AREA_PX 미만은 뺌."""
     lo, hi = COLOR_HSV[color]
     mask = cv2.inRange(cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV), np.array(lo), np.array(hi))
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
@@ -174,7 +199,7 @@ def find_blobs(bgr: np.ndarray, color: str):
         area = cv2.contourArea(c)
         if area >= MIN_AREA_PX:
             m = cv2.moments(c)
-            out.append((m["m10"] / m["m00"], m["m01"] / m["m00"], area))
+            out.append((m["m10"] / m["m00"], m["m01"] / m["m00"], area, c))
     return sorted(out, key=lambda b: -b[2])
 
 
@@ -204,8 +229,9 @@ def find_color(bgr: np.ndarray, color: str):
 
 
 def locate_bins(bgr, refs, colors):
-    """{(slot_id, 종류): ((u, v, 넓이), (x, y))} 기준 상자를 카메라에 가까운 것부터 찾음. 먼 상자의 가림은 앞 상자를 찾은 자리로
-    계산함: 기준 자리로 계산하면 파레트가 3 cm 어긋날 때 먼 상자가 약 3 cm 틀림(Gazebo 2026-12-13). 못 찾은 앞 상자는 기준 자리."""
+    """{(slot_id, 종류): ((u, v, 넓이, 윤곽), (x, y))} 기준 상자를 카메라에 가까운 것부터 찾음. 먼 상자의 가림은 앞 상자를 찾은 자리로
+    계산함: 기준 자리로 계산하면 파레트가 3 cm 어긋날 때 먼 상자가 약 3 cm 틀림(Gazebo 2026-12-13). 못 찾은 앞 상자는 기준 자리.
+    팔 등에 가려 모양이 예상과 MIN_OVERLAP보다 덜 겹치는 영역은 쓰지 않음(못 찾음)."""
     found, occluders, blobs = {}, [], {}
     for key in sorted(refs, key=lambda k: _cam_dist(*refs[k][:2])):
         x0, y0, zc, yaw = _ref(refs[key])
@@ -218,7 +244,7 @@ def locate_bins(bgr, refs, colors):
                 if np.hypot(rx - x0, ry - y0) > 2 * R_MATCH_M:   # 다른 상자 영역은 맞추지 않음(빠르게)
                     continue
                 xy = fit_center(b[:2], z, yaw, occluders)
-                if xy is None:
+                if xy is None or overlap(b[3], xy, z, yaw, occluders) < MIN_OVERLAP:
                     continue
                 d = float(np.hypot(xy[0] - x0, xy[1] - y0))
                 if d <= R_MATCH_M and (best is None or d < best[0]):
