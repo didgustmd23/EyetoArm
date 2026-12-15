@@ -102,5 +102,31 @@ class ParamsCopyCostmapAndAmclMapTest(unittest.TestCase):
         self.assertEqual(Path(b["image"]), (src.parent / a["image"]).resolve())
 
 
+
+@unittest.skipIf(_launch is None, "ROS launch 없음")
+class BondTimeoutTest(unittest.TestCase):
+    """Nav2 수명 관리자 heartbeat 한도(벽시계)를 낮은 RTF에서도 버티게 30 s로, 묶음 안 노드에만."""
+
+    def test_nav2_group_sets_bond_timeout(self):
+        from launch import LaunchContext
+        from launch.actions import DeclareLaunchArgument, GroupAction
+        from launch_ros.actions import Node, SetParameter
+
+        ctx = LaunchContext()
+        for a in _launch.generate_launch_description().entities:
+            if isinstance(a, DeclareLaunchArgument):
+                ctx.launch_configurations[a.name] = a.default_value[0].perform(ctx)
+        (group,) = _launch.nav2(ctx)
+        self.assertIsInstance(group, GroupAction)
+        self.assertTrue(group._GroupAction__scoped)
+        acts = group.get_sub_entities()
+        sp = [a for a in acts if isinstance(a, SetParameter)]
+        self.assertEqual(len(sp), 1)
+        sp[0].execute(ctx)
+        self.assertIn(("bond_timeout", 30.0), ctx.launch_configurations["global_params"])
+        self.assertLess(acts.index(sp[0]), min(i for i, a in enumerate(acts) if isinstance(a, Node)))   # 노드보다 먼저
+        self.assertTrue(any(isinstance(a, Node) for a in acts))   # amcl_half_cell 기본 true: 관리자도 묶음 안
+
+
 if __name__ == "__main__":
     unittest.main()
