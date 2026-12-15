@@ -66,6 +66,7 @@
 | 0.2 (E 회신 E-29~E-31) | 2026-12-15 | §9에 A 요청 E-29(충전소 하나를 두 대가 나눠 쓰기)·E-30(충전 순번 기다리는 곳·양보)·E-31(길 구간 점유) 회신: 12/16 시연본(이동 로봇 한 대)에는 넣지 않고, 두 대를 쓰기로 정해지면 넣음. 넣을 때는 E-31 7번 단순안(물류 구역 전체에 한 대씩)부터 |
 | 0.2 (E 회신 E-28) | 2026-12-15 | §9에 A 요청 E-28(실행 전체 자동 복구 상한에 성공한 것까지 셈) 회신: 1~5번 동의, 6번은 결과를 기다리는 시도를 「쓴 것」으로 잡아 두고 성공하면 되돌림. 12/16 시연본에는 넣지 않고 시연 뒤 고침(시연은 자동 복구 꺼짐이 기본) |
 | 0.2 (E 요청 EA-16·ED-07) | 2026-12-15 | §3에 EA-16(그리퍼 모델 두 벌의 카메라 주기 15·40이 달라 `test_gripper_one_third` 실패), §6에 ED-07(D 시험 실패: 정답 자료 경로 격리 위반, 화면 문구 2건, 150·200 % 확대 잘림, 시험 격리 `VERSION_12`). E가 main `0d01f8f`에서 저장소 시험을 돌려 찾음 |
+| 0.2 (E 고침 ED-07) | 2026-12-15 | ED-07 현상 2번에서 시험 기대값과 화면 값을 바꿔 적은 것을 바로잡음(D 회신 2번 지적). D 판단(화면 유지, 시험 고침)은 그대로 |
 | 0.2 (담당자 A 회신 EA-16) | 2026-12-15 | 담당자 A가 EA-16에 회신(A 결정 2026-12-15): 두 벌 모두 카메라 주기 30 Hz로 맞춤(PR #493), `test_gripper_one_third` 4개 통과 |
 
 **표기:** 계획 §3 규칙 2에 따라 글자 A~E는 사람(담당자)을 가리킵니다. 「C 실행 관리자」·「`get_run`」처럼 1~3주차 부품 이름에 붙은 글자는 이름의 일부이며, 4~5주차에 그 부품을 고치는 쪽은 그 기능의 담당자입니다(예: C 실행 관리자 → 로봇 실행 기능 → 담당자 A). 요청 ID는 `E` + 받는 담당자 글자 + 번호입니다.
@@ -1230,7 +1231,7 @@ E가 D `layout.yaml` v0을 직접 읽도록 코드를 바꾸면서 D의 질문([
 - **현상:**
   1. **정답 자료 경로(PySide6 없이도 실패):** `tests/unit/test_ground_truth_isolation.py::test_runtime_has_no_ground_truth_paths`가 `dashboard-client/src/eyetoarm/gui/window.py` 3039행 `DEFAULT_LAYOUT_PATH = "evaluation/logistics/map_coords/warehouse_slam_v1/nav2/candidate_layout.yaml"`(#847, 커밋 `93de8b6` 12/15)을 「실행 코드가 `evaluation/`을 참조함」으로 잡습니다.
   2. **화면 문구 2건:** `tests/integration/test_d_gui.py`
-     - `test_operate_cards_fit_minimum_and_default_window_and_real_mode_stays_unknown`: 시험은 「C 팔 진행 대기 · 너트 도착은 E 수량 기준」을 기대하는데 화면은 「분류 진행 계약 미승인 · 실제 C 미확인」입니다.
+     - `test_operate_cards_fit_minimum_and_default_window_and_real_mode_stays_unknown`: 시험은 「분류 진행 계약 미승인 · 실제 C 미확인」을 기대하는데(`test_d_gui.py` 402행) 화면은 「C 팔 진행 대기 · 너트 도착은 E 수량 기준」입니다(`window.py` 1207행). *(2026-12-15 고침: 처음에는 두 값을 바꿔 적었음. D 회신 2번 지적)*
      - `test_operate_stage_card_shows_source_part_arrival_and_failure`: 설명에 「도착 확인과 팔 복귀는 별개」가 없습니다.
   3. **확대 잘림:** `tests/integration/test_d_gui_accessibility.py::GuiAccessibilityScale::test_150_and_200_percent_keep_text_unclipped_and_status_not_color_only`. 1180×760 창에서 「C가 확인한 단계만 강조…」 `QLabel`이 잘립니다.
   4. **시험 격리(ED-06과 같은 종류):** `test_d_client.py`·`test_d_gui.py`·`test_d_gui_accessibility.py`를 한 번에 돌리면 `test_d_gui_accessibility.py`의 `GuiAccessibilityWindow` 3건이 `AttributeError: module 'eyetoarm.tcp.protocol' has no attribute 'VERSION_12'`(`client.py` 206행)로 실패합니다. 파일 하나씩 돌리면 통과합니다. `tests/integration`의 D 시험은 ED-06에서 만든 `use_dashboard_src`를 쓰지 않습니다.
