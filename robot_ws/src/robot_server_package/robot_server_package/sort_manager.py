@@ -1208,6 +1208,7 @@ class SortGoalReceiver(Node):
                              goal_generation=int(request.place_table_generation),
                              table=None if entry is None else vars(entry))
             place_state["refused_why"] = why
+            self._handover_while_waiting(request, place_state, why)
             return None
 
         place_state.pop("refused_why", None)
@@ -1222,6 +1223,46 @@ class SortGoalReceiver(Node):
         place_state["retarget_key"] = key
         return PlaceRetarget(part_class, entry.generation, entry.bin_id, entry.pallet_id, entry.slot_id,
                              center, switch)
+
+    def _handover_while_waiting(self, request, place_state, why):
+        """#856: 쥔 채 HOME에서 새 놓을 곳을 기다리는 동안 쥔 구역에 넘김 요청이 오면 먼저 반납한다. 기다림은 이어진다.
+
+        12-15 통합 실행에서 팔은 새 상자를 기다리며 HZ_CELL_1을 쥐고, E는 이동 로봇이 HZ_CELL_2를 놓아야 새 파레트를
+        올리고, 이동 로봇은 HZ_CELL_1을 받아야 HZ_CELL_2를 떠나 서로 막혔다(120 s 뒤 실패·든 채 잠금). 놓을 곳 자체가
+        없는 이유(WAITABLE_WHYS: 표 없음·표 오래됨·그 종류 HOLD)로 기다릴 때만 한다. 새 구역을 기다리는 이유(ZONE_WAIT_WHYS)는
+        _switch_zone_holding → ensure의 1단계가 이미 넘김을 먼저 처리한다.
+
+        HOME 확인은 관절로만 한다(기본 확인은 HOME에서 쥐고 있으면 잠금). 확인하지 못하면 반납하지 않고 지금처럼 쥔 채
+        기다린다(보류 기록은 구역 모듈이 임대마다 한 번 남김). 반납 뒤에는 쥔 구역이 없으므로, 새 놓을 곳이 생기면
+        _place_retarget의 「쥔 구역과 다르면(없으면 포함) 구역 바꾸기」가 그 구역(같은 셀이어도)을 다시 잡는다. 넘김 요청은
+        쥔 구역에만 걸리므로 반납 뒤에는 다시 부르지 않는다. 부르는 쪽은 목표 스레드이고 실행 잠금을 쥐고 있어 타이머의
+        _zone_lock_settle과 겹치지 않는다.
+        """
+        if (not place_state.get("waiting") or why not in WAITABLE_WHYS or self._zone_lock is None
+                or not self._zone_lock.handover_pending()):
+            return
+
+        held = self._zone_lock.held()
+
+        def joints_at_home():
+            """관절로만 HOME 확인. 확인 중 오류는 HOME 아님으로 보고 기다림을 이어 간다(첫 오류만 로그)."""
+            try:
+                return bool(self._backend.at_home())
+            except (SortFailure, RuntimeError) as exc:
+                if not place_state.get("handover_home_error"):
+                    self.get_logger().error(f"SortPart goal={request.goal_id}: home check for the zone handover "
+                                            f"while waiting failed: {type(exc).__name__}: {exc}")
+                place_state["handover_home_error"] = True
+                return False
+
+        self._zone_lock.settle(go_home=joints_at_home)
+        if held is None or self._zone_lock.held() is not None:
+            return
+
+        self.get_logger().info(f"SortPart goal={request.goal_id} part={request.part_class}: handed over zone "
+                               f"{held[0]} while holding at HOME (waiting for a new bin, {why})")
+        self._record("place_wait_zone_handover", goal_id=request.goal_id, part_class=request.part_class,
+                     zone_id=held[0], lease_id=held[1], why=why)
 
     def _place_wait(self, request, place_state):
         """#787: 방금 새 놓을 곳을 못 정한 이유가 기다리면 풀릴 것(WAITABLE_WHYS)이고 기다리는 시간이 0보다 크면
