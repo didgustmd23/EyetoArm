@@ -65,6 +65,7 @@ from eyetoarm_amr import vda_messages as vm
 from eyetoarm_amr.battery_check import BatteryCheck, BatteryCheckConfig, RobotPlace
 from eyetoarm_amr.connector_core import ConnectorCore, Sources, TopicConfig
 from eyetoarm_amr.docking import DockConfig, DockedSlot, DockPorts, UnderPallet, charger_before_drive, with_docking
+from eyetoarm_amr.drop_align import AlignConfig, RailHeading, make_align
 from eyetoarm_amr.graph_drive import (DRIVE_MODES, HEADING_RETRY_MAX, HEADING_TOLERANCE_RAD,
                                       LANE_EXIT_LATERAL_TOLERANCE_M, GraphDriveConfig, GraphDriver, MotionPorts,
                                       PoseSettler, SettleConfig)
@@ -174,6 +175,14 @@ class VdaConnectorNode(Node):
             'battery_check_speed_mps': 0.3,              # E est_speed_mps와 같게
             'battery_check_action_s': 30.0,              # E est_handling_s와 같게
             'battery_check_charger_node': 'CHARGER_1',
+            # #850: 내려놓기 바로 전 방향 바로잡기(셀 도킹·칸 들어가기 뒤, graph + 도킹 nav2일 때만). 도킹은 거리만 보고
+            # 끝나 방향이 남고 파레트가 그 방향으로 놓임. 잴 곳: 셀은 레일 인식(B b_rail_dock_detector.py) → 없으면 AMCL
+            'drop_align_enabled': True,       # 가안(#850 지시). false면 예전 동작
+            'drop_align_tolerance_deg': 0.5,  # 가안: 이 안이면 돌지 않음(목표 1°에서 spin 넘침 약 0.2°를 뺌)
+            'drop_align_max_deg': 5.0,        # 가안: 이보다 큰 차는 잰 값이 의심스러워 돌지 않음
+            'drop_align_tries': 2,            # 가안: 최대 spin 횟수
+            'drop_align_rail_topic': 'detected_dock_pose',   # 빈 값이면 레일 인식을 쓰지 않음(AMCL만)
+            'drop_align_rail_wait_s': 1.0,    # 가안: 멈춘 뒤 새 레일 인식 기다림(시뮬이면 시뮬 초)
         }
         for name, value in p.items():
             self.declare_parameter(name, value)
@@ -255,6 +264,9 @@ class VdaConnectorNode(Node):
                 dock_ports.charger_settle = lambda: self._settler.wait_stopped(charger_settle, settle_timeout)
                 self.get_logger().info(f'충전소 도킹 뒤 정지 기다림: 시뮬 {charger_settle:.1f} s까지')
             self.get_logger().info(f'칸까지 들어가 내려놓기: {self._graph_driver.drive_in_slots}')
+            # 내려놓기 전 방향 바로잡기(#850)
+            if g('drop_align_enabled'):
+                dock_ports.align = self._make_drop_align(g, dock_cfg, settle_timeout, group)
         self._log_drop_zone(dock_cfg.drop_zone, dock_ports is not None and self._graph_driver is not None)
         ports = Ports(navigate=navigate, run_action=with_docking(self._run_action, dock_cfg, dock_ports),
                       zone_lock=self._zone_lock, cancel_navigation=self._cancel_navigation,
@@ -295,6 +307,43 @@ class VdaConnectorNode(Node):
         else:
             self.get_logger().info('정밀 도착 꺼짐(precise_arrival_bt 빈 값): 모든 주행 기본 BT')
 
+    def _make_drop_align(self, g, dock_cfg: DockConfig, settle_timeout: float, group):
+        """DockPorts.align을 만든다(#850): 셀은 레일 인식 → AMCL, 칸까지 들어가는 자리는 AMCL로 재고 spin으로 바로잡음."""
+        config = AlignConfig(math.radians(float(g('drop_align_tolerance_deg'))),
+                             math.radians(float(g('drop_align_max_deg'))), int(g('drop_align_tries')),
+                             float(g('spin_time_allowance_s')))
+
+        # 1) 레일 인식 받기(셀만). 토픽이 비면 AMCL만
+        rail_yaw = None
+        topic = g('drop_align_rail_topic')
+        if topic:
+            ros_now = lambda: self.get_clock().now().nanoseconds * 1e-9  # noqa: E731
+            rail = RailHeading(ros_now, self._wait_clock, float(g('drop_align_rail_wait_s')))
+            self.create_subscription(PoseStamped, topic, lambda m: self._on_rail(rail, m), 10, callback_group=group)
+            rail_yaw = rail.latest_after_now
+
+        # 2) 자리 방향: 셀은 내려놓기 자리 θ, 칸까지 들어가는 자리는 접근점 → 칸 방향
+        graph = self._graph_driver.graph
+        cell_heading = {node_id: pose.theta for node_id, pose in dock_cfg.place_docks.items()}
+
+        def slot_heading(node_id: str):
+            """칸까지 들어가는 자리면 들어가는 방향, 아니면 None."""
+            approach = graph.drive_in_slots.get(node_id)
+            return graph.heading(approach, node_id) if approach is not None else None
+
+        self.get_logger().info(f'내려놓기 전 방향 바로잡기: 한도 {g("drop_align_tolerance_deg")}°, '
+                               f'상한 {g("drop_align_max_deg")}°, spin {config.tries}회까지, '
+                               f'셀 {sorted(cell_heading)}(레일 {topic or "안 씀"}), 칸 {sorted(graph.drive_in_slots)}(AMCL)')
+        return make_align(config, cell_heading, slot_heading, lambda: self._settler.wait(settle_timeout),
+                          self._motion.spin, rail_yaw, log=lambda text: self.get_logger().info(text))
+
+    @staticmethod
+    def _on_rail(rail: RailHeading, m: PoseStamped) -> None:
+        """레일 인식 자리 자세 → 방향(로봇 기준)."""
+        q = m.pose.orientation
+        yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+        rail.on_detection(m.header.stamp.sec + m.header.stamp.nanosec * 1e-9, yaw, m.header.frame_id)
+
     def _make_navigate(self, g, settings, docked_slot: DockedSlot, group):
         """drive_mode에 맞는 주행 함수. direct면 _navigate 그대로, graph면 길 그래프 주행(GraphDriver.navigate)."""
         mode = g('drive_mode')
@@ -307,7 +356,7 @@ class VdaConnectorNode(Node):
 
         # 1) 그래프(D layout + A 추가 자리 표 + A 통로 edge 표)와 동작 클라이언트
         graph = load_layout_graph(g('route_layout_file'), settings.aisle_edges, settings.straight_lanes,
-                                  settings.turn_allowed_nodes, settings.extra_layout)
+                                  settings.turn_allowed_nodes, settings.extra_layout, settings.drive_into_slots)
         config = GraphDriveConfig(float(g('straight_speed_mps')), float(g('straight_time_factor')),
                                   float(g('spin_time_allowance_s')), float(g('cell_lane_tolerance_m')),
                                   float(g('departure_tolerance_rad')), float(g('settle_timeout_s')),

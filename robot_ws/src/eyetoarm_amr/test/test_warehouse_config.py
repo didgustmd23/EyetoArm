@@ -212,14 +212,16 @@ def test_warehouse_node_params_differ_only_in_map_bound_values():
 
 
 def test_warehouse_connector_differs_from_classroom_only_in_nodes():
-    """창고 판 연결부 설정은 강의실 판과 node 표·길 그래프 표·바닥 구역·내려놓기 자리만 다르다(action_map·dock_ids·정밀 도착·구역 같음)."""
+    """창고 판 연결부 설정은 강의실 판과 node 표·길 그래프 표·바닥 구역·내려놓기 자리만 다르다(action_map·dock_ids·구역 같음).
+    정밀 도착은 강의실 판 목록 + 창고 판에만 있는 대기 자리 PARK_A·PARK_B다(#849)."""
     wh, cls = _yaml(WH_CONNECTOR), _yaml(CLASS_CONNECTOR)
     # #728 A D-20: 창고 판 셀은 +x 진입(θ 0)이라 place_dock θ가 강의실 판(±π/2)과 다름. 값은 위 D docks 대조 시험이 지킴
-    map_bound = {'nodes', 'route_graph', 'drop_zone', 'place_dock'}
+    map_bound = {'nodes', 'route_graph', 'drop_zone', 'place_dock', 'precise_arrival'}
 
     assert set(wh) - map_bound == set(cls) - map_bound
     for key in set(cls) - map_bound:
         assert wh[key] == cls[key], key
+    assert wh['precise_arrival']['nodes'] == cls['precise_arrival']['nodes'] + ['PARK_A', 'PARK_B']
 
 
 # ── Nav2 도킹·바닥 구역(B 요청 BA-13, A 결정 2026-12-11) ──────────────────────
