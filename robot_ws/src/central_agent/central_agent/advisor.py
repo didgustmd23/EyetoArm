@@ -18,6 +18,7 @@ Claude API 키는 저장소에 두지 않고 환경 변수(`ANTHROPIC_API_KEY`)�
 from __future__ import annotations
 
 import json
+import os
 import re
 import threading
 import time
@@ -157,11 +158,17 @@ class ClaudeBackend:
         raise RuntimeError('답에 글이 없음')
 
 
+LLM_URL_ENV = 'EYETOARM_LLM_URL'   # 있으면 llm.url 대신 쓰는 Ollama 주소
+
+
 def make_backend(cfg: dict) -> Backend:
     kind = str(cfg.get('backend', 'ollama'))
     if kind == 'ollama':
-        return OllamaBackend(str(cfg.get('model', 'qwen2.5:3b')),
-                             str(cfg.get('url', 'http://localhost:11434')))
+        # 공개 저장소에 PC 주소를 넣지 않으려고, 실행 때 환경 변수로 주소를 덮어쓸 수 있게 한다
+        # (예: WSL에서 Windows Ollama 주소). 없거나 빈 값이면 설정의 url을 쓴다.
+        url = (os.environ.get(LLM_URL_ENV, '').strip()
+               or str(cfg.get('url', 'http://localhost:11434')))
+        return OllamaBackend(str(cfg.get('model', 'qwen2.5:3b')), url)
     if kind == 'claude':
         return ClaudeBackend(str(cfg.get('model', 'claude-haiku-5-5')))
     raise ValueError(f'llm.backend는 ollama 또는 claude: {kind!r}')
@@ -273,8 +280,11 @@ def from_config(cfg: dict, on_event: Callable[[str], None] | None = None,
     """
     if not isinstance(cfg, dict) or not cfg.get('enabled', False):
         return None
-    a = LlmAdvisor(make_backend(cfg), timeout_s=float(cfg.get('timeout_s', 3.0)),
+    backend = make_backend(cfg)
+    a = LlmAdvisor(backend, timeout_s=float(cfg.get('timeout_s', 3.0)),
                    recheck_s=float(cfg.get('recheck_s', 30.0)), on_event=on_event)
+    if on_event is not None and getattr(backend, 'url', None):
+        on_event(f'LLM {backend.name} 주소 {backend.url}')   # 시작 때 쓰는 주소를 한 번 기록
     if warmup:
         a.warmup()
     return a

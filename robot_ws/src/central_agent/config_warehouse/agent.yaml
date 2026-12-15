@@ -10,11 +10,11 @@ zone_lock:                         # 구역 이름·자리는 D layout.yaml의 z
   lease_s: 20.0                    # 임대 시간. 임시(12/2 계약, 분류 팔 한 건 시간을 잰 뒤)
 
 llm:                               # 계획 판단에 LLM 조언(A 요청 E-19). 기본 꺼짐. 설명은 config/agent.yaml
-  enabled: false
+  enabled: true                    # A 결정 2026-12-15, 12-16 시연: 창고 판에서 LLM 조언을 켬
   backend: ollama
-  model: qwen2.5:3b
-  url: http://localhost:11434
-  timeout_s: 3.0
+  model: qwen2.5:3b                # A 결정 2026-12-15, 12-16 시연: 생각 단계 없는 작은 모델
+  url: http://localhost:11434      # WSL에서 Windows Ollama는 EYETOARM_LLM_URL로 덮어씀
+  timeout_s: 15.0                  # A 결정 2026-12-15, 12-16 시연: 첫 답(모델 올리기)·긴 후보 목록 여유. 넘으면 규칙 순위로 배정
   recheck_s: 30.0
 
 battery:                           # §6.3, 계획 §2.8 값 미결 참고값(ts_power)
