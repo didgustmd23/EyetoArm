@@ -156,7 +156,7 @@ def decide(world: World, now_ns: int, prm: Params, advisor=None) -> list[Decisio
 
     if mode == AgentMode.STOPPING:
         for t in world.open_tasks():
-            if t.state in (T.PENDING, T.BLOCKED, T.FAILED) and not t.attached:
+            if t.state in (T.PENDING, T.BLOCKED, T.FAILED) and not tasks.holding(t):
                 out.append(Decision(D.CANCEL_TASK, task_id=t.task_id, value='STOPPING'))
             elif t.state == T.FAILED:      # 파레트를 든 채 실패: 취소할 수 없음 → 사용자 복구
                 out.append(Decision(D.BLOCK_TASK, task_id=t.task_id, value=t.fail_reason))
@@ -173,6 +173,13 @@ def decide(world: World, now_ns: int, prm: Params, advisor=None) -> list[Decisio
         for t in world.open_tasks():
             if t.state != T.FAILED:
                 continue
+
+            # 내린 뒤 실패(셀을 나오다 실패): 파레트는 이미 도착 자리 → 다시 하지 않고 닫는다(이유는 그대로)
+            if t.dropped:
+                out.append(Decision(D.CANCEL_TASK, task_id=t.task_id, value=t.fail_reason,
+                                    note='DROPPED'))
+                continue
+
             why = recovery.task_auto_retry(world, t, now_ns, prm.stale_ns, limit)
             if why:
                 out.append(Decision(D.BLOCK_TASK, task_id=t.task_id, value=t.fail_reason,

@@ -186,7 +186,7 @@ ALLOWED = {
 }
 
 
-# 상태마다 파레트가 놓일 수 있는 자리 종류 (E-03). IN_TRANSIT은 로봇 위라 자리가 없음.
+# 상태마다 파레트가 놓일 수 있는 자리 종류 (E-03). IN_TRANSIT은 로봇 위라 자리가 없음(내린 순간부터 작업이 끝날 때까지만 자리 위 IN_TRANSIT, tasks.mark_dropped).
 SLOT_KINDS = {
     S.ACTIVE: {SlotKind.CELL},
     S.FULL_WAITING: {SlotKind.CELL},
@@ -334,6 +334,16 @@ def take_onto_robot(world: World, pallet_id: str, serial: str) -> None:
     set_state(world, pallet_id, S.IN_TRANSIT)
 
 
+def _check_drop(world: World, p: Pallet, slot_id: str, new_state: str, task_id: str | None) -> None:
+    """로봇 위 파레트를 자리에 내려 new_state로 만들 수 있는지 검사만 한다(아무것도 바꾸지 않음)."""
+    if p.on_robot is None:
+        raise RegistryError(f'{p.pallet_id}: 로봇 위가 아님')
+    if not _slot(world, slot_id).transport:
+        raise RegistryError(f'{slot_id}: 이동 로봇이 들어가지 않는 자리')
+    _check_put(world, p, slot_id, task_id)
+    check_state(world, p.pallet_id, new_state, slot_id)
+
+
 def drop_from_robot(world: World, pallet_id: str, slot_id: str, new_state: str,
                     task_id: str | None = None) -> None:
     """내리기 성공: 자리에 두고 계획이 정한 상태로 (§5.2 표).
@@ -342,13 +352,31 @@ def drop_from_robot(world: World, pallet_id: str, slot_id: str, new_state: str,
     통과하면 그때 바꾼다. 실패하면 아무것도 바뀌지 않는다(E-02).
     """
     p = _pallet(world, pallet_id)
-    if p.on_robot is None:
-        raise RegistryError(f'{pallet_id}: 로봇 위가 아님')
-    if not _slot(world, slot_id).transport:
-        raise RegistryError(f'{slot_id}: 이동 로봇이 들어가지 않는 자리')
-    _check_put(world, p, slot_id, task_id)
-    check_state(world, pallet_id, new_state, slot_id)
+    _check_drop(world, p, slot_id, new_state, task_id)
     _occupy(world, p, slot_id)
+    _apply_state(world, p, new_state)
+
+
+def put_down_from_robot(world: World, pallet_id: str, slot_id: str, new_state: str,
+                        task_id: str | None = None) -> None:
+    """내린 순간(주문은 아직 진행 중): 위치만 자리로 옮기고 상태는 IN_TRANSIT 그대로 둔다.
+
+    나중에 settle_dropped가 new_state로 바꿀 수 있는지도 지금 함께 검사한다(drop_from_robot과 같은 검사).
+    통과하지 못하면 아무것도 바꾸지 않고 RegistryError — 그때는 예전처럼 작업이 끝날 때 한 번에 내린다.
+    상태 전이(놓을 상자 표 세대·ACTIVE)를 미루는 이유: 로봇이 아직 셀 구역에 있을 때 분류 팔 동작이 앞당겨지지 않게.
+    """
+    p = _pallet(world, pallet_id)
+    _check_drop(world, p, slot_id, new_state, task_id)
+    _occupy(world, p, slot_id)
+
+
+def settle_dropped(world: World, pallet_id: str, slot_id: str, new_state: str) -> None:
+    """put_down_from_robot으로 내려 둔 파레트(자리에 있고 IN_TRANSIT)를 계획한 상태로 바꾼다."""
+    p = _pallet(world, pallet_id)
+    if p.on_robot is not None or p.slot_id != slot_id or p.state != S.IN_TRANSIT:
+        raise RegistryError(f'{pallet_id}: {slot_id}에 내려 둔 IN_TRANSIT 파레트가 아님 '
+                            f'(자리 {p.slot_id}, 로봇 {p.on_robot}, 상태 {p.state})')
+    check_state(world, pallet_id, new_state, slot_id)
     _apply_state(world, p, new_state)
 
 

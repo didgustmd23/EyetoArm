@@ -103,21 +103,54 @@ def mark_attached(world: World, task: Task) -> None:
     task.attached = True
 
 
+def mark_dropped(world: World, task: Task) -> bool:
+    """내린 순간(도착 node에서 drop action 시작 뒤 loads에서 빠짐): 파레트 위치만 도착 자리로 옮긴다.
+
+    상태 전이(target_state)는 작업이 끝날 때(succeed·fail) 한다. 내린 뒤에도 주문에는 셀 밖으로 나오는
+    이동이 남아 있어, 그동안 지도가 파레트를 로봇 위에 그리던 것을 막는다(12-16). 바꿨으면 True.
+    지금 내릴 수 없으면(자리·상태 검사 실패) 아무것도 바꾸지 않고 False — 예전처럼 succeed에서 한 번에 내린다.
+    """
+    if task.kind != TaskKind.MOVE_PALLET or not task.attached or task.dropped:
+        return False
+    if task.state not in (T.DISPATCHED, T.RUNNING):
+        raise TaskError(f'{task.task_id}: {task.state}에서는 내릴 수 없음')
+
+    try:
+        registry.put_down_from_robot(world, task.pallet_id, task.to_slot, task.target_state,
+                                     task.task_id)
+    except registry.RegistryError:
+        return False
+    task.dropped = True
+    return True
+
+
 def succeed(world: World, task: Task, now_ns: int) -> None:
-    """마지막 node 도달 + 모든 action FINISHED. MOVE_PALLET이면 도착 자리에 내리고 계획한 상태로."""
+    """마지막 node 도달 + 모든 action FINISHED. MOVE_PALLET이면 도착 자리에 내리고 계획한 상태로.
+
+    이미 내린 작업(dropped)이면 위치는 그대로 두고 상태 전이만 한다.
+    """
     if task.kind == TaskKind.MOVE_PALLET:
-        if not task.attached:
-            mark_attached(world, task)
-        registry.drop_from_robot(world, task.pallet_id, task.to_slot, task.target_state,
-                                 task.task_id)
+        if task.dropped:
+            registry.settle_dropped(world, task.pallet_id, task.to_slot, task.target_state)
+        else:
+            if not task.attached:
+                mark_attached(world, task)
+            registry.drop_from_robot(world, task.pallet_id, task.to_slot, task.target_state,
+                                     task.task_id)
     else:
         _release(world, task)       # CHARGE·GO_TO: 자리를 차지하지 않으므로 예약만 푼다
     _move(task, T.SUCCEEDED, now_ns)
 
 
 def fail(world: World, task: Task, now_ns: int, reason: str) -> None:
-    """실패. 붙인 뒤면 파레트는 로봇 위에 있다고 본다(IN_TRANSIT 유지). 도착 자리 예약은 푼다."""
+    """실패. 붙인 뒤면 파레트는 로봇 위에 있다고 본다(IN_TRANSIT 유지). 도착 자리 예약은 푼다.
+
+    내린 뒤 실패(셀을 나오다 실패·STOP 취소)면 파레트는 이미 도착 자리에 있으므로 운반은 끝난 것으로 보고
+    계획한 상태로 바꾼다. 작업은 FAILED로 남고(이유 기록), planner가 다시 내리러 보내지 않고 닫는다.
+    """
     _move(task, T.FAILED, now_ns, reason)
+    if task.dropped:
+        registry.settle_dropped(world, task.pallet_id, task.to_slot, task.target_state)
     if task.to_slot:
         registry.release_slot(world, task.to_slot, task.task_id)
 
@@ -131,19 +164,27 @@ def retry(world: World, task: Task, now_ns: int) -> None:
     """FAILED·BLOCKED → PENDING(자동 재시도 또는 사용자 RETRY).
 
     붙인 뒤 실패한 작업은 파레트가 그 로봇 위에 있으므로 로봇을 그대로 두고, 다시 보낼 때는 도착 자리
-    `drop`만 보낸다(vda.build_order, 2026-12-11). CHARGE·GO_TO는 그 로봇을 위한 작업이라 로봇을 그대로 둔다(비우면 그 로봇에 CHARGE가 하나
+    `drop`만 보낸다(vda.build_order, 2026-12-11). 이미 내린 작업(dropped)은 다시 하지 않는다(TaskError).
+    CHARGE·GO_TO는 그 로봇을 위한 작업이라 로봇을 그대로 둔다(비우면 그 로봇에 CHARGE가 하나
     더 생기고, 남은 작업이 다른 로봇에게 갈 수 있음, #267). MOVE_PALLET만 아무 로봇이나 맡게 비운다.
     """
+    if task.dropped:
+        raise TaskError(f'{task.task_id}: 이미 내린 작업은 다시 할 수 없음(파레트는 도착 자리)')
     _move(task, T.PENDING, now_ns)
     if task.kind == TaskKind.MOVE_PALLET and not task.attached:
         task.robot = ''
 
 
 def cancel(world: World, task: Task, now_ns: int, reason: str = '') -> None:
-    if task.attached:
+    if holding(task):
         raise TaskError(f'{task.task_id}: 파레트를 든 작업은 취소할 수 없음(사용자 복구)')
     _release(world, task)
     _move(task, T.CANCELED, now_ns, reason)
+
+
+def holding(task: Task) -> bool:
+    """파레트가 아직 이 작업의 로봇 위에 있다고 보는지(붙였고 아직 내리지 않음)."""
+    return task.attached and not task.dropped
 
 
 def _release(world: World, task: Task) -> None:

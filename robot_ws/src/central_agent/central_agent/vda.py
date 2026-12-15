@@ -312,6 +312,26 @@ def _succeeded(world: World, view: AmrView, task: Task) -> bool:
     return all(s == 'FINISHED' for s in _my_actions(view, task).values())
 
 
+def _dropped(world: World, view: AmrView, task: Task) -> bool:
+    """내린 순간: 붙인 작업이고, 로봇이 도착 자리 node에 닿았고, 이 order의 `drop` action이 시작됐고, loads에 이 파레트가 없다.
+
+    action 이름 `drop`은 build_order가 도착 자리 node에 붙이는 action(`{orderId}/drop`)이다. 로봇 쪽 drop action은
+    내림·뗌 뒤 칸에서 나오기까지 포함해 끝날 때 FINISHED가 되므로(eyetoarm_amr docking.py), FINISHED만 기다리면
+    다 나온 뒤가 된다. 그래서 RUNNING·FINISHED·FAILED를 모두 받고, loads에서 빠진 것(뗌 확인)으로 내림을 안다.
+    운반 중에는 drop이 WAITING이고 lastNodeId가 도착 node가 아니므로 이동 중 짐이 빠진 경우와 섞이지 않는다.
+    """
+    if task.kind != TaskKind.MOVE_PALLET or not task.attached or task.dropped:
+        return False
+    if view.order_id != task.order_id or view.last_node_id != _last_node(world, task):
+        return False
+    if view.action_states.get(f'{task.order_id}/drop') not in ('RUNNING', 'FINISHED', 'FAILED'):
+        return False
+    try:
+        return load_id_of(world, task.pallet_id) not in view.loads
+    except OrderBuildError:
+        return False
+
+
 def _attached(world: World, view: AmrView, task: Task) -> bool:
     if task.kind != TaskKind.MOVE_PALLET or task.attached:
         return False
@@ -325,7 +345,7 @@ def _attached(world: World, view: AmrView, task: Task) -> bool:
 class TaskEvent:
     """update_tasks가 바꾼 것 하나(기록·화면용)."""
     task_id: str
-    kind: str          # RUNNING | ATTACHED | SUCCEEDED | FAILED
+    kind: str          # RUNNING | ATTACHED | DETACHED | SUCCEEDED | FAILED
     reason: str = ''
 
 
@@ -336,6 +356,8 @@ def update_tasks(world: World, now_ns: int, accept_timeout_ns: int,
 
     - 받음: state.orderId가 이 order → RUNNING
     - 붙음: loads에 이 파레트의 loadId → attached(파레트는 로봇 위)
+    - 내림: 붙인 뒤 lastNodeId = 도착 node + drop action 시작(RUNNING·FINISHED·FAILED) + loads에서 빠짐
+      → 위치만 도착 자리로(DETACHED, 상태는 성공·실패로 끝날 때)
     - 성공: lastNodeId = 마지막 node, 이 order의 action 모두 FINISHED
     - 실패: 거부(WARNING이 이 orderId를 참조), action FAILED, CRITICAL·FATAL 오류,
       수락 시간 초과(ACCEPT_TIMEOUT), RUNNING 중 state가 끊긴 지 오래(CONNECTION_LOST)
@@ -354,6 +376,11 @@ def update_tasks(world: World, now_ns: int, accept_timeout_ns: int,
         if (mine or task.state == T.RUNNING) and _attached(world, view, task):
             tasks.mark_attached(world, task)
             out.append(TaskEvent(task.task_id, 'ATTACHED'))
+        # 내림: 같은 state로 바로 성공하면 예전처럼 succeed가 한 번에 내린다(사건 순서도 예전과 같게)
+        done = task.state == T.RUNNING and not _failure(view, task) and _succeeded(world, view, task)
+        if not done and task.state == T.RUNNING and _dropped(world, view, task) \
+                and tasks.mark_dropped(world, task):
+            out.append(TaskEvent(task.task_id, 'DETACHED'))
 
         reason = _failure(view, task)
         if not reason:
@@ -380,6 +407,7 @@ def finish_cancel(world: World, serial: str, order_id: str, now_ns: int,
     판정하지 않고(update_tasks에서 뺌) 여기서 `loads`가 확정된 뒤 한 번에 본다.
     - 취소 직전에 이미 끝났으면 성공으로 둔다.
     - 파레트가 붙어 있으면 attached로 표시한다(이어서 STOPPING 규칙이 사용자 결정 대기로 보냄).
+    - 이미 내렸으면(도착 node에서 drop 시작 뒤 loads에 없음) 위치를 도착 자리로 옮긴다. 이어 실패해도 다시 내리러 가지 않는다.
     - 그 밖에는 FAILED(`reason`)로 바꾼다. 이어서 STOPPING 규칙이 CANCELED로 정리한다.
     """
     out: list[TaskEvent] = []
@@ -393,7 +421,11 @@ def finish_cancel(world: World, serial: str, order_id: str, now_ns: int,
         if _attached(world, view, task):
             tasks.mark_attached(world, task)
             out.append(TaskEvent(task.task_id, 'ATTACHED'))
-        if task.state == T.RUNNING and _succeeded(world, view, task):
+        done = task.state == T.RUNNING and _succeeded(world, view, task)
+        if not done and task.state == T.RUNNING and _dropped(world, view, task) \
+                and tasks.mark_dropped(world, task):
+            out.append(TaskEvent(task.task_id, 'DETACHED'))
+        if done:
             tasks.succeed(world, task, now_ns)
             out.append(TaskEvent(task.task_id, 'SUCCEEDED'))
             continue
