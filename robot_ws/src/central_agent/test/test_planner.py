@@ -11,7 +11,7 @@ import pytest
 from central_agent import tasks, zonelock
 from central_agent.config import load_config
 from central_agent.model import (
-    AgentMode, AmrView, CountUpdate, Holder, PalletState as P, Priority, SortPlan, TaskKind,
+    AgentMode, AmrView, CountUpdate, Holder, PalletState as P, Priority, SlotKind, SortPlan, TaskKind,
     TaskState as T,
 )
 from central_agent.planner import NUT_FULL_NOTE, D, Params, apply, decide
@@ -936,3 +936,22 @@ def test_pallet_without_home_cell_fills_any_cell_ea14():
     sim = Sim()                                         # 기본 설정: P3·P4는 보관 자리에서 시작
     assert sim.world.pallets['P3'].home_cell == ''
     assert sim.world.pallets['P1'].home_cell == 'CELL_1'
+
+
+# ---- D-21: 창고 판 대기 자리 PARK_A·PARK_B (A 결정 2026-12-13, A 반영 2026-12-15) ----
+
+def test_warehouse_idle_robot_parks_at_park_a_d21():
+    """창고 판에서 교대 구역 자리에 서서 할 일 없는 로봇은 충전소가 아니라 D 배치의 첫 대기 자리 PARK_A로 간다."""
+    w = build_world(load_config(CONFIG_DIR.parent / 'config_warehouse'))
+    w.agent.mode = AgentMode.RUNNING
+    w.arm.last_seen_ns = 10 * SEC
+    cell = w.slots['CELL_2']
+    w.amrs['amr_1'] = AmrView('amr_1', connection='ONLINE', localized=True, soc=90.0, x=cell.x, y=cell.y,
+                              last_node_id=cell.vda_node_id, last_seen_ns=10 * SEC)
+
+    parks = [s.slot_id for s in w.slots.values() if s.kind == SlotKind.PARK]
+    goes = [(d.task.to_slot, d.task.priority, d.task.robot) for d in decide(w, 10 * SEC, PRM)
+            if d.kind == D.CREATE_TASK and d.task.kind == TaskKind.GO_TO]
+
+    assert parks == ['PARK_A', 'PARK_B'] and 'PARK' not in w.slots
+    assert goes == [('PARK_A', Priority.PARK, 'amr_1')]

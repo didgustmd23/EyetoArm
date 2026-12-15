@@ -62,21 +62,9 @@ def _d_layout() -> dict:
     return _yaml(D_LAYOUT)
 
 
-# A가 D 후보 layout에 덧붙인 자리(#807, 연결부 설정 route_graph.extra_layout). D가 후보에 넣으면 여기서 뺀다
-A_ONLY_SLOTS = {'PARK_A', 'PARK_B'}
-# 도킹 없이 서기만 하는 대기 자리(dock_robot을 부르지 않음)
-PARK_NODES = {'PARK'} | A_ONLY_SLOTS
-
-
-def _extra_layout() -> dict:
-    """창고 판 연결부 설정의 A 추가 자리 표(route_graph.extra_layout)."""
-    return _yaml(WH_CONNECTOR)['route_graph'].get('extra_layout') or {}
-
-
-def _layout() -> dict:
-    """연결부가 쓰는 layout = D 후보 layout + A 추가 자리 표(#807, 코드 merge_layout과 같은 규칙)."""
-    from eyetoarm_amr.route_graph import merge_layout
-    return merge_layout(_d_layout(), _extra_layout())
+# 도킹 없이 서기만 하는 대기 자리(dock_robot을 부르지 않음). D-21(A 결정 2026-12-13, A 반영 2026-12-15)로
+# D 후보 layout에 들어가 옛 PARK(충전소와 같은 점)와 #807의 A 추가 자리 표(route_graph.extra_layout)는 없어짐
+PARK_NODES = {'PARK_A', 'PARK_B'}
 
 
 def _d_transport_slots() -> dict:
@@ -111,21 +99,27 @@ def test_warehouse_map_id_matches_d_candidate_and_map_file():
 
 
 def test_warehouse_nodes_equal_d_approach_points():
-    """node 표 = D 후보 접근점(PRE_*) 값 + A 추가 대기 자리(#807) 접근점 값이고, 이름은 운반 자리 vda_node_id(CELL_NUT·STORE 없음)와 같다."""
+    """node 표 = D 후보 접근점(PRE_*) 값이고, 이름은 운반 자리 vda_node_id(CELL_NUT·STORE 없음)와 같다(대기 자리 PARK_A·PARK_B 포함, D-21)."""
     table = load_settings(str(WH_CONNECTOR), _wh_map_id()).node_table
     approach = _d_approach()
-    extra = _extra_layout()
-    extra_slots = {r['slot_id']: r['vda_node_id'] for r in extra['slots']}
-    for a in extra['approach_points']:
-        approach[extra_slots[a['slot_id']]] = (a['pose']['x'], a['pose']['y'], a['pose']['theta'])
 
-    assert set(extra_slots.values()) == A_ONLY_SLOTS
-    assert not A_ONLY_SLOTS & set(_d_transport_slots())        # D가 넣었으면 A 표에서 뺄 것
-    assert set(table) == set(_d_transport_slots()) | A_ONLY_SLOTS == set(approach)
+    assert PARK_NODES <= set(_d_transport_slots())
+    assert set(table) == set(_d_transport_slots()) == set(approach)
     assert 'CELL_NUT' not in table and not any(n.startswith('STORE') for n in table)
     for node_id, (x, y, theta) in approach.items():
         t = table[node_id]
         assert (t.x, t.y, t.theta) == (x, y, theta), node_id
+
+
+def test_park_slots_come_from_d_layout_only():
+    """대기 자리는 D 후보 layout의 kind PARK 자리 PARK_A·PARK_B 순서이고(E는 첫 자리를 고름), 옛 PARK·A 추가 자리 표가 없다(D-21)."""
+    parks = [r['vda_node_id'] for r in _d_layout()['slots'] if r.get('kind') == 'PARK']
+    route = _route()
+
+    assert parks == ['PARK_A', 'PARK_B']
+    assert 'extra_layout' not in route
+    assert 'PARK' not in load_settings(str(WH_CONNECTOR), _wh_map_id()).node_table
+    assert not {n for e in route['aisle_edges'] for n in e} & {'PARK', 'PRE_PARK'}
 
 
 def test_warehouse_graph_nodes_equal_d_approach_points():
@@ -138,9 +132,9 @@ def test_warehouse_graph_nodes_equal_d_approach_points():
 
 
 def test_warehouse_nodes_are_staging_poses():
-    """node마다 자리 pose(D 후보 + A 추가 대기 자리)에서 0.65 m 떨어진 준비 자세이고 θ는 자리 θ와 같다."""
+    """node마다 자리 pose(D 후보, 대기 자리 PARK_A·PARK_B 포함)에서 0.65 m 떨어진 준비 자세이고 θ는 자리 θ와 같다."""
     table = load_settings(str(WH_CONNECTOR), _wh_map_id()).node_table
-    slots = {r['vda_node_id']: r for r in _layout()['slots'] if r.get('transport', True)}
+    slots = {r['vda_node_id']: r for r in _d_layout()['slots'] if r.get('transport', True)}
 
     assert set(slots) == set(table)
     for node_id, slot in slots.items():
@@ -172,7 +166,7 @@ def test_warehouse_zones_equal_d_slot_zones():
 
 
 def test_warehouse_charger_equals_d_charger_dock():
-    """배터리 충전소 xy는 D 후보 CHARGER_1 도킹 자세와 같고, PARK·CHARGER_1 준비 자세는 주행 허용만큼 다가와도 충전 반경 밖이다.
+    """배터리 충전소 xy는 D 후보 CHARGER_1 도킹 자세와 같고, 대기 자리·CHARGER_1 준비 자세는 주행 허용만큼 다가와도 충전 반경 밖이다.
 
     #807: 반경 0.8 m에서는 접근점(0.65 m)에 서기만 해도 충전소에 있는 것으로 셌다. 이제 도킹(dock_robot)해야만 충전된다.
     """
@@ -183,7 +177,7 @@ def test_warehouse_charger_equals_d_charger_dock():
 
     assert [battery['charger_x'], battery['charger_y']] == dock[:2]
 
-    for node_id in ('CHARGER_1', 'PARK'):
+    for node_id in ('CHARGER_1', *sorted(PARK_NODES)):
         t = table[node_id]
         away = math.hypot(t.x - battery['charger_x'], t.y - battery['charger_y'])
         assert away - goal_xy > battery['charger_radius']
@@ -247,7 +241,7 @@ def test_warehouse_dock_ids_exist_in_both_dock_databases():
     s = load_settings(str(WH_CONNECTOR), _wh_map_id())
     b_docks, d_docks = _yaml(B_DOCKS)['docks'], _yaml(D_DOCKS)['docks']
 
-    # dock_robot을 부르는 자리: pick 자리(셀·출하장), 충전소. PARK·PARK_A·PARK_B는 도킹 없이 대기
+    # dock_robot을 부르는 자리: pick 자리(셀·출하장), 충전소. PARK_A·PARK_B는 도킹 없이 대기
     dock_nodes = set(s.node_table) - PARK_NODES
     assert s.dock_ids == {}
     assert dock_nodes <= set(b_docks), sorted(dock_nodes - set(b_docks))
@@ -395,22 +389,14 @@ def _cell_lanes() -> list[list[str]]:
     return lanes
 
 
-def _extra_node_names() -> set:
-    """A 추가 자리 표(#807)의 자리·접근점·통로 node 이름."""
-    extra = _extra_layout()
-    names = {r['vda_node_id'] for r in extra.get('slots', [])}
-    names |= {r['node_id'] for r in extra.get('approach_points', []) + extra.get('aisle_nodes', [])}
-    return names
-
-
 def _undirected(pairs) -> set:
     """(a, b) 쌍들 → 방향 없는 쌍 집합."""
     return {frozenset(p) for p in pairs}
 
 
 def test_route_graph_names_exist_in_d_graph():
-    """route_graph 표의 모든 이름(통로 edge·직선 줄·회전 허용)이 D 후보 graph node 또는 A 추가 자리 표(#807)에 있다."""
-    route, nodes = _route(), set(_d_graph_nodes()) | _extra_node_names()
+    """route_graph 표의 모든 이름(통로 edge·직선 줄·회전 허용)이 D 후보 graph node에 있다."""
+    route, nodes = _route(), set(_d_graph_nodes())
     names = {n for e in route['aisle_edges'] for n in e} | {n for lane in route['straight_lanes'] for n in lane}
     names |= set(route['turn_allowed_nodes'])
 
@@ -428,10 +414,8 @@ def test_d_graph_node_coords_equal_layout():
 
 
 # A가 더한 통로 edge(D 후보 graph에 없음). #742: 셀 회전 지점끼리 이어 U자 통로를 고리로(D에 알림, D 파일은 고치지 않음)
-# #807: 대기 자리 A·B 갈래(통로 끝 AISLE_L_F → 접근점)와, 코드가 만드는 자리-접근점 후진 edge(A 추가 자리라 D에 없음)
-A_ONLY_EDGES = {frozenset(('TP_CELL_2', 'TP_CELL_1')),
-                frozenset(('AISLE_L_F', 'PRE_PARK_A')), frozenset(('AISLE_L_F', 'PRE_PARK_B')),
-                frozenset(('PRE_PARK_A', 'PARK_A')), frozenset(('PRE_PARK_B', 'PARK_B'))}
+# #807의 대기 자리 A·B 갈래는 D-21(A 반영 2026-12-15)로 D 후보 graph에 들어가 여기서 뺌
+A_ONLY_EDGES = {frozenset(('TP_CELL_2', 'TP_CELL_1'))}
 
 
 def test_route_graph_edges_equal_d_graph_edges():
@@ -443,8 +427,8 @@ def test_route_graph_edges_equal_d_graph_edges():
     ours = list(map(tuple, route['aisle_edges']))
     ours += [(lane[i], lane[i + 1]) for lane in lanes for i in range(len(lane) - 1)]
     in_lane = {n for lane in lanes for n in lane}
-    # 줄에 없는 자리(충전소·대기소, A 추가 대기 자리 포함)는 코드가 자리-접근점 후진 edge를 따로 만든다
-    ours += [(a['node_id'], a['slot_id']) for a in _layout()['approach_points'] if a['slot_id'] not in in_lane]
+    # 줄에 없는 자리(충전소·대기 자리)는 코드가 자리-접근점 후진 edge를 따로 만든다
+    ours += [(a['node_id'], a['slot_id']) for a in _d_layout()['approach_points'] if a['slot_id'] not in in_lane]
 
     assert set(d_edges) == {(b, a) for a, b in d_edges}
     assert not A_ONLY_EDGES & _undirected(d_edges)
@@ -453,7 +437,7 @@ def test_route_graph_edges_equal_d_graph_edges():
 
 
 def _wh_route_graph():
-    """창고 판 연결부 설정 + D 후보 layout(+ A 추가 자리 표 #807)으로 만든 길 그래프."""
+    """창고 판 연결부 설정 + D 후보 layout으로 만든 길 그래프."""
     from eyetoarm_amr.route_graph import load_layout_graph
     s = load_settings(str(WH_CONNECTOR), _wh_map_id())
     return load_layout_graph(str(D_LAYOUT), s.aisle_edges, s.straight_lanes, s.turn_allowed_nodes, s.extra_layout)
@@ -468,9 +452,11 @@ def _route_m(g, start, order_node):
 @pytest.mark.parametrize('start, order_node, via, length', [
     ('CELL_1', 'CELL_2', ['CELL_1', 'TP_CELL_1', 'TP_CELL_2', 'PRE_CELL_2'], 2.47),     # 고리 전 22.909
     ('CELL_2', 'CELL_1', ['CELL_2', 'TP_CELL_2', 'TP_CELL_1', 'PRE_CELL_1'], 2.47),     # 고리 전 22.909
-    ('PARK', 'CELL_1', ['PARK', 'PRE_PARK', 'AISLE_B_L', 'AISLE_L_F', 'TP_CELL_2', 'TP_CELL_1', 'PRE_CELL_1'], 10.154),  # 전 14.705
+    ('PARK_A', 'CELL_1', ['PARK_A', 'PRE_PARK_A', 'AISLE_L_E', 'AISLE_L_F', 'TP_CELL_2', 'TP_CELL_1', 'PRE_CELL_1'],
+     5.079),   # D-21 전 옛 PARK 10.154
     ('SHIP_1', 'CELL_2', ['SHIP_1', 'TP_SHIP_1', 'TP_SHIP_2', 'AISLE_R_F', 'TP_CELL_1', 'TP_CELL_2', 'PRE_CELL_2'], 10.154),  # 전 14.805
-    ('PARK', 'CELL_2', ['PARK', 'PRE_PARK', 'AISLE_B_L', 'AISLE_L_F', 'TP_CELL_2', 'PRE_CELL_2'], 9.154),   # 고리 안 탐(같음)
+    ('PARK_A', 'CELL_2', ['PARK_A', 'PRE_PARK_A', 'AISLE_L_E', 'AISLE_L_F', 'TP_CELL_2', 'PRE_CELL_2'],
+     4.079),   # 고리 안 탐. D-21 전 옛 PARK 9.154
     ('SHIP_1', 'CELL_1', ['SHIP_1', 'TP_SHIP_1', 'TP_SHIP_2', 'AISLE_R_F', 'TP_CELL_1', 'PRE_CELL_1'], 9.154),  # 고리 안 탐(같음)
 ])
 def test_cell_loop_takes_shorter_way(start, order_node, via, length):
@@ -493,6 +479,47 @@ def test_cell_loop_edge_is_navigate_between_turn_points():
         assert edge.motion == NAVIGATE and not edge.straight
         assert g.nodes[a].kind == TURN and a not in zone_nodes
     assert g.distance('TP_CELL_1', 'TP_CELL_2') == pytest.approx(1.0)
+
+
+# D-21(A 반영 2026-12-15): 대기 자리로 가는 길. 북 통로 끝 AISLE_L_F에서 갈래 통로 node AISLE_L_E·AISLE_L_P를 거친다.
+#   AISLE_B_L 쪽(충전소)에서 PARK_B로 갈 때는 AISLE_L_F까지 갔다가 0.45 m 되돌아온다(북 통로를 나누지 않음).
+@pytest.mark.parametrize('start, order_node, via, length', [
+    ('CELL_1', 'PARK_A', ['CELL_1', 'TP_CELL_1', 'TP_CELL_2', 'AISLE_L_F', 'AISLE_L_E', 'PRE_PARK_A'], 5.079),
+    ('CELL_2', 'PARK_B', ['CELL_2', 'TP_CELL_2', 'AISLE_L_F', 'AISLE_L_P', 'PRE_PARK_B'], 4.229),
+    ('SHIP_1', 'PARK_A', ['SHIP_1', 'TP_SHIP_1', 'TP_SHIP_2', 'AISLE_R_F', 'TP_CELL_1', 'TP_CELL_2', 'AISLE_L_F',
+                          'AISLE_L_E', 'PRE_PARK_A'], 12.764),
+    ('SHIP_2', 'PARK_B', ['SHIP_2', 'TP_SHIP_2', 'AISLE_R_F', 'TP_CELL_1', 'TP_CELL_2', 'AISLE_L_F', 'AISLE_L_P',
+                          'PRE_PARK_B'], 11.914),
+    ('CHARGER_1', 'PARK_A', ['CHARGER_1', 'PRE_CHARGER_1', 'AISLE_B_L', 'AISLE_L_F', 'AISLE_L_E', 'PRE_PARK_A'], 7.125),
+    ('CHARGER_1', 'PARK_B', ['CHARGER_1', 'PRE_CHARGER_1', 'AISLE_B_L', 'AISLE_L_F', 'AISLE_L_P', 'PRE_PARK_B'], 7.275),
+])
+def test_routes_to_park_slots_d21(start, order_node, via, length):
+    """셀·출하·충전소에서 대기 자리 PARK_A·PARK_B로 가는 길이 갈래 통로 node를 거쳐 그 접근점에서 끝난다(D-21)."""
+    g = _wh_route_graph()
+    names, metres = _route_m(g, start, order_node)
+
+    assert names == via
+    assert metres == pytest.approx(length, abs=1e-3)
+
+
+@pytest.mark.parametrize('park, aisle', [('PARK_A', 'AISLE_L_E'), ('PARK_B', 'AISLE_L_P')])
+@pytest.mark.parametrize('goal', ['CELL_1', 'CELL_2', 'SHIP_1', 'SHIP_2', 'CHARGER_1'])
+def test_leaving_park_turns_only_at_its_approach_d21(park, aisle, goal):
+    """대기 자리에서 나올 때 자리에서는 돌지 않고 접근점까지 곧게 후진하고, 처음 방향을 바꾸는 곳은 그 접근점 PRE_PARK_k다(D-21)."""
+    from eyetoarm_amr.route_graph import TURN_KINDS
+    g = _wh_route_graph()
+    approach = g.approach_of_slot[park]
+    steps = g.steps(g.shortest(park, g.destination_of(goal)), 0.0)
+
+    first, second = steps[0], steps[1]
+    assert (first.kind, first.edge.start, first.edge.end) == ('backup', park, approach)
+    assert first.departure == pytest.approx(g.nodes[park].theta, abs=1e-4)   # 자리 방향 그대로 뒤로
+    assert (second.kind, second.edge.start, second.edge.end) == ('navigate', approach, aisle)
+    assert second.departure is None and approach in g.turn_allowed       # 접근점에서 돌아 나감
+    assert g.nodes[aisle].kind in TURN_KINDS
+    for step in steps[2:]:
+        # 그 뒤에 도는 곳은 회전 지점·통로 node뿐(직선 줄 안의 접근점은 방향을 정해 둔 채 지남)
+        assert step.edge.start in g.turn_allowed or step.departure is not None, step
 
 
 def test_route_graph_reverse_exits_match_d_reverse_edges():
@@ -527,18 +554,17 @@ def test_route_graph_lanes_start_at_turn_points_and_are_straight():
 
 
 def test_route_graph_turn_allowed_only_empty_robot_approaches():
-    """회전 허용 node는 충전소·대기소 접근점(A 추가 대기 자리 A·B #807 포함)뿐이다(D 규칙: 제자리 회전은 TP_*·AISLE_*에서만, 빈 로봇 자리만 예외)."""
-    by_node = {a['node_id']: a['slot_id'] for a in _layout()['approach_points']}
+    """회전 허용 node는 충전소·대기 자리 A·B 접근점뿐이다(D 규칙: 제자리 회전은 TP_*·AISLE_*에서만, 빈 로봇 자리만 예외)."""
+    by_node = {a['node_id']: a['slot_id'] for a in _d_layout()['approach_points']}
 
     assert {by_node[n] for n in _route()['turn_allowed_nodes']} == {'CHARGER_1'} | PARK_NODES
 
 
 def test_all_drive_targets_reachable_in_route_graph():
-    """연결부 node 표의 모든 주행 대상이 그래프의 자리이고, 그 접근점끼리 모두 서로 이어져 있다(D 후보 + A 추가 자리 #807 기준)."""
+    """연결부 node 표의 모든 주행 대상이 그래프의 자리이고, 그 접근점끼리 모두 서로 이어져 있다(D 후보 기준)."""
     table = load_settings(str(WH_CONNECTOR), _wh_map_id()).node_table
-    approach = {a['slot_id']: a['node_id'] for a in _layout()['approach_points']}
+    approach = {a['slot_id']: a['node_id'] for a in _d_layout()['approach_points']}
     nodes = _d_graph_nodes()
-    nodes.update({r['vda_node_id']: {'slot': True} for r in _extra_layout()['slots']})
     route = _route()
     lanes = route['straight_lanes'] + _cell_lanes()
     adj: dict[str, set] = {}

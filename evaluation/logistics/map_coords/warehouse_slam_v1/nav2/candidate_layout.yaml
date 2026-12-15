@@ -59,7 +59,7 @@ slots:
     bins:
       - {part_class: NUT, ref_center_m: [0.55, 3.07, 0.04], ref_yaw_rad: 0.0}
 
-  # 충전소 = 대기소 [사용자 결정 같은 자리] [월드 충돌] charger_1 include (−6.225, 3.600, yaw −π/2).
+  # 충전소 [월드 충돌] charger_1 include (−6.225, 3.600, yaw −π/2). 옛 대기소 PARK(충전소와 같은 자리)는 뺌(아래 PARK_A·PARK_B).
   # 모델 규칙(charging_dock_preview 주석): 원점 = 바닥판 가운데 = 로봇이 서는 곳, 로봇은 모델 +x 쪽에서 들어옴, 함체는 모델 −x.
   # 모델 −x → world +y 이므로 로봇 앞 = +y(함체 쪽) = θ +π/2, 앞으로 진입 [기존 계약 BA-07·BD-06]. 창고 c θ 180°(지금 판과 같은 규칙).
   # 함체 앞면 world y 3.925, 로봇 앞 끝 3.800 → 0.125 m. 함체 가운데(y 4.015)는 시각 중심일 뿐 도킹 자세 아님.
@@ -70,11 +70,23 @@ slots:
     classroom_pose: {x: -3.60, y: -3.25, theta: 3.1416}
     zone_id: ""
     transport: true
-  - slot_id: PARK
+
+  # 대기 자리 두 개 [A 결정 2026-12-13(D-21), A 반영 2026-12-15]. 이동 로봇 두 대가 충전소를 막지 않고 기다리는 곳.
+  #   옛 PARK·PRE_PARK(충전소와 같은 점 (−6.225, 3.60)·(−6.225, 2.95))를 빼고 북 통로 동쪽 끝 벽 앞에 둠.
+  #   월드 바닥 표시: sort_warehouse_racks.sdf park_a_mark·park_b_mark. θ +π/2(북쪽 벽을 보고 앞으로 진입), 나올 때 뒤로.
+  #   classroom_pose 는 위 변환식으로 계산한 값. 에이전트는 kind PARK 첫 자리(PARK_A)를 고름.
+  - slot_id: PARK_A
     kind: PARK
-    vda_node_id: PARK
-    pose: {x: -6.225, y: 3.60, theta: 1.5708}
-    classroom_pose: {x: -3.60, y: -3.25, theta: 3.1416}
+    vda_node_id: PARK_A
+    pose: {x: -0.30, y: 3.85, theta: 1.5708}
+    classroom_pose: {x: -3.85, y: 2.675, theta: 3.1416}
+    zone_id: ""
+    transport: true
+  - slot_id: PARK_B
+    kind: PARK
+    vda_node_id: PARK_B
+    pose: {x: -1.05, y: 3.85, theta: 1.5708}
+    classroom_pose: {x: -3.85, y: 1.925, theta: 3.1416}
     zone_id: ""
     transport: true
 
@@ -106,14 +118,18 @@ approach_points:
   - {node_id: PRE_CELL_1,    slot_id: CELL_1,    pose: {x: -0.49,  y: -0.50, theta: 0.0},     classroom_pose: {x: 0.50,  y: 2.485}}   # #728 D-20: 자리 −x 0.65 m
   - {node_id: PRE_CELL_2,    slot_id: CELL_2,    pose: {x: -0.49,  y: 0.50,  theta: 0.0},     classroom_pose: {x: -0.50, y: 2.485}}   # #728 D-20: 자리 −x 0.65 m
   - {node_id: PRE_CHARGER_1, slot_id: CHARGER_1, pose: {x: -6.225, y: 2.95,  theta: 1.5708},  classroom_pose: {x: -2.95, y: -3.25}}
-  - {node_id: PRE_PARK,      slot_id: PARK,      pose: {x: -6.225, y: 2.95,  theta: 1.5708},  classroom_pose: {x: -2.95, y: -3.25}}
+  - {node_id: PRE_PARK_A,    slot_id: PARK_A,    pose: {x: -0.30,  y: 3.20,  theta: 1.5708},  classroom_pose: {x: -3.20, y: 2.675}}   # D-21: 자리 −y 0.65 m
+  - {node_id: PRE_PARK_B,    slot_id: PARK_B,    pose: {x: -1.05,  y: 3.20,  theta: 1.5708},  classroom_pose: {x: -3.20, y: 1.925}}   # D-21: 자리 −y 0.65 m
   - {node_id: PRE_SHIP_1,    slot_id: SHIP_1,    pose: {x: -6.175, y: -3.00, theta: -1.5708}, classroom_pose: {x: 3.00,  y: -3.20}}
   - {node_id: PRE_SHIP_2,    slot_id: SHIP_2,    pose: {x: -5.175, y: -3.00, theta: -1.5708}, classroom_pose: {x: 3.00,  y: -2.20}}
 
 # 회전 지점·통로 [D 후보] (제자리 회전은 여기서만). 여유는 check 표(빈 0.265·든 0.354 m 회전, ±0.03 경계).
 # 길: TP_CELL_1 ─ AISLE_R_F ─ TP_SHIP_2 ─ TP_SHIP_1 ─ AISLE_B_L ─ AISLE_L_F ─ TP_CELL_2
-#      AISLE_B_L → PRE_CHARGER_1/PRE_PARK (+y), TP_SHIP_k → PRE_SHIP_k (−y), TP_CELL_k → PRE_CELL_k (+x)
-# #728 D-20: 셀 회전 지점을 벨트 끝 너머(y −3.75·3.80)에서 셀 서쪽 (−0.90, ∓0.50)으로 옮기고, 옛 통로 끝 AISLE_R_E·AISLE_L_E 는 지움
+#      AISLE_B_L → PRE_CHARGER_1 (+y), AISLE_L_F → AISLE_L_E/AISLE_L_P → PRE_PARK_A/PRE_PARK_B (+y), TP_SHIP_k → PRE_SHIP_k (−y), TP_CELL_k → PRE_CELL_k (+x)
+# 대기 자리 갈래 [A 결정 2026-12-13(D-21), A 반영 2026-12-15]: 북 통로는 나누지 않고 통로 끝 AISLE_L_F 에서 동쪽 AISLE_L_E·
+#   서쪽 AISLE_L_P 로 갈라져 그 북쪽 접근점으로 감(옛 AISLE_B_L → PRE_PARK 는 뺌). 회전은 통로 node 에서만이라 접근점에서 돌지 않음.
+#   지금 AISLE_L_E 는 #728 에서 지운 옛 이름과 같지만 다른 자리.
+# #728 D-20: 셀 회전 지점을 벨트 끝 너머(y −3.75·3.80)에서 셀 서쪽 (−0.90, ∓0.50)으로 옮기고, 옛 통로 끝 AISLE_R_E·AISLE_L_E(옛 자리)는 지움
 #   (셀로 가는 길에서 쓰지 않음). x −0.90 근거: 라이다→파레트 가운데 0.87 m > B 인식기 첫 잡기 상한 0.75 m(x −0.6 은 #644 p1 도킹 실패),
 #   든 회전 바깥 원과 랙 여유 0.255 m(#644 clear_644).
 # 벨트 앞 좌우 건너기(팔 작업 반경 앞 띠)는 지금 결정대로 없음. 랙 사이 안쪽 통로 2개(y ±1.00)는 STORE 미정이라 넣지 않음.
@@ -125,6 +141,8 @@ aisle_nodes:
   - {node_id: TP_SHIP_1, x: -6.175, y: -2.80, classroom: {x: 2.80,  y: -3.20}}   # 뒤 통로 남쪽 끝
   - {node_id: AISLE_B_L, x: -6.225, y: 2.80,  classroom: {x: -2.80, y: -3.25}}   # 뒤 통로 북쪽 끝(충전소 줄)
   - {node_id: AISLE_L_F, x: -0.60,  y: 2.80,  classroom: {x: -2.80, y: 2.375}}
+  - {node_id: AISLE_L_E, x: -0.30,  y: 2.80,  classroom: {x: -2.80, y: 2.675}}   # D-21 대기 자리 A 갈래, PRE_PARK_A 남쪽 0.40
+  - {node_id: AISLE_L_P, x: -1.05,  y: 2.80,  classroom: {x: -2.80, y: 1.925}}   # D-21 대기 자리 B 갈래, PRE_PARK_B 남쪽 0.40
 
 zones:                               # [기존 계약] 셀 교대 구역(윗판 + 0.06 m), 자리와 같음
   - zone_id: HZ_CELL_1

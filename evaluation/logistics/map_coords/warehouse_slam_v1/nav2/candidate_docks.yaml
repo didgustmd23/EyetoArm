@@ -1,7 +1,7 @@
 # 창고 후보 도킹 목록 (opennav_docking dock_database) — config/nav2/docks.yaml(B) 형식의 사본, 값만 candidate_layout.yaml.
 # CANDIDATE, map_id sort_warehouse_racks_v1. 운영 config/nav2/docks.yaml 은 바꾸지 않음. 격리 시험(run_nav2_v1.sh)에서만 docks:= 로 넘김.
 # pose = 도킹 끝난 base_link [x, y, yaw] = 자리 (x, y, theta). staging 은 B params staging_x_offset −0.65 = PRE_* 거리.
-# 넣지 않은 자리: CELL_NUT(transport false), PARK(CHARGER_1 과 같은 자리) — B docks.yaml 과 같은 규칙.
+# 넣지 않은 자리: CELL_NUT(transport false), PARK_A·PARK_B(도킹 장치 없이 대기, D-21 A 반영 2026-12-15) — B docks.yaml 이 PARK 를 넣지 않는 규칙과 같음.
 docks:
   CELL_1:
     type: pallet_dock

@@ -8,9 +8,14 @@
 # 길(양방향 통로, 앞으로):
 #   TP_CELL_1 ─ AISLE_R_F ─ TP_SHIP_2 ─ TP_SHIP_1 ─ AISLE_B_L ─ AISLE_L_F ─ TP_CELL_2
 # 갈래(들어갈 때 앞으로, 돌아올 때 reverse):
-#   TP_CELL_k → PRE_CELL_k(셀 직선 +x 0.41 m, A D-17 과 같은 방식), AISLE_B_L → PRE_CHARGER_1·PRE_PARK(+y), TP_SHIP_k → PRE_SHIP_k(−y)
+#   TP_CELL_k → PRE_CELL_k(셀 직선 +x 0.41 m, A D-17 과 같은 방식), AISLE_B_L → PRE_CHARGER_1(+y), TP_SHIP_k → PRE_SHIP_k(−y)
+# 대기 자리 [A 결정 2026-12-13(D-21), A 반영 2026-12-15]: 옛 PARK·PRE_PARK(충전소와 같은 점)와 그 길 AISLE_B_L ↔ PRE_PARK ↔ PARK 를 빼고
+#   AISLE_L_F ↔ AISLE_L_E·AISLE_L_P(통로 갈래 0.30·0.45 m) → PRE_PARK_A·PRE_PARK_B(+y 0.40 m, 나올 때 reverse),
+#   PRE_PARK_k → PARK_k(앞으로 0.65 m, 나올 때 reverse).
+#   북 통로는 나누지 않음(통로 점을 더하면 북 통로를 지나는 모든 길에 목표가 하나 더 생김).
 # #728 A D-20: 셀을 서쪽 통로에서 +x 로 진입. TP_CELL_k (−0.90, ∓0.50) ↔ AISLE_R_F·AISLE_L_F 직접 연결(비스듬한 navigate 2.319 m),
-#   옛 TP_CELL_1 ↔ AISLE_R_E ↔ AISLE_R_F·AISLE_L_F ↔ AISLE_L_E ↔ TP_CELL_2 와 node AISLE_R_E·AISLE_L_E 는 지움.
+#   옛 TP_CELL_1 ↔ AISLE_R_E ↔ AISLE_R_F·AISLE_L_F ↔ AISLE_L_E ↔ TP_CELL_2 와 node AISLE_R_E·AISLE_L_E 는 지움
+#   (지금 AISLE_L_E 는 D-21 대기 자리 A 갈래로 다른 자리 (−0.30, 2.80)에 새로 둔 이름).
 # TP_SHIP_1 ─ AISLE_B_L 는 x −6.175 → −6.225 로 0.05 m 비스듬함(충전소 원점 x 와 출하 칸 x 가 월드에서 다름). 두 끝 모두 회전 node.
 # 지금 판과 달리 SHIP_1·SHIP_2 접근이 따로라 passes_slots 가 없음(SHIP_2 먼저 채우기 규칙 불필요 — E 확인 필요).
 # STORE_* 미합의: node 없음. length_source 는 STRAIGHT 만(NAV2_PLAN 은 지도 v1 이 생긴 뒤 wh_nav2_v1.py plan 으로 잼).
@@ -23,13 +28,15 @@ nodes:
   - {node_id: CELL_1, slot: true}
   - {node_id: CELL_2, slot: true}
   - {node_id: CHARGER_1, slot: true}
-  - {node_id: PARK, slot: true}
+  - {node_id: PARK_A, slot: true}   # D-21
+  - {node_id: PARK_B, slot: true}   # D-21
   - {node_id: SHIP_1, slot: true}
   - {node_id: SHIP_2, slot: true}
   - {node_id: PRE_CELL_1, x: -0.49, y: -0.5, theta: 0.0}   # #728 D-20
   - {node_id: PRE_CELL_2, x: -0.49, y: 0.5, theta: 0.0}    # #728 D-20
   - {node_id: PRE_CHARGER_1, x: -6.225, y: 2.95, theta: 1.5708}
-  - {node_id: PRE_PARK, x: -6.225, y: 2.95, theta: 1.5708}
+  - {node_id: PRE_PARK_A, x: -0.3, y: 3.2, theta: 1.5708}    # D-21
+  - {node_id: PRE_PARK_B, x: -1.05, y: 3.2, theta: 1.5708}   # D-21
   - {node_id: PRE_SHIP_1, x: -6.175, y: -3.0, theta: -1.5708}
   - {node_id: PRE_SHIP_2, x: -5.175, y: -3.0, theta: -1.5708}
   - {node_id: TP_CELL_1, x: -0.9, y: -0.5}   # #728 D-20
@@ -39,6 +46,8 @@ nodes:
   - {node_id: TP_SHIP_1, x: -6.175, y: -2.8}
   - {node_id: AISLE_B_L, x: -6.225, y: 2.8}
   - {node_id: AISLE_L_F, x: -0.6, y: 2.8}
+  - {node_id: AISLE_L_E, x: -0.3, y: 2.8}    # D-21 대기 자리 A 갈래
+  - {node_id: AISLE_L_P, x: -1.05, y: 2.8}   # D-21 대기 자리 B 갈래
 
 edges:
   # #728 D-20: 셀 회전 지점 ↔ 통로 직접 연결(옛 AISLE_R_E 경유 0.760 + 0.950 m 대신)
@@ -62,8 +71,17 @@ edges:
   - {edge_id: PRE_CELL_2__TP_CELL_2, start: PRE_CELL_2, end: TP_CELL_2, length_m: 0.410, length_source: STRAIGHT, zones: [], docking: false, reverse: true}
   - {edge_id: AISLE_B_L__PRE_CHARGER_1, start: AISLE_B_L, end: PRE_CHARGER_1, length_m: 0.150, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
   - {edge_id: PRE_CHARGER_1__AISLE_B_L, start: PRE_CHARGER_1, end: AISLE_B_L, length_m: 0.150, length_source: STRAIGHT, zones: [], docking: false, reverse: true}
-  - {edge_id: AISLE_B_L__PRE_PARK, start: AISLE_B_L, end: PRE_PARK, length_m: 0.150, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
-  - {edge_id: PRE_PARK__AISLE_B_L, start: PRE_PARK, end: AISLE_B_L, length_m: 0.150, length_source: STRAIGHT, zones: [], docking: false, reverse: true}
+  # D-21: 통로 끝 AISLE_L_F (−0.60, 2.80)에서 동쪽 AISLE_L_E (−0.30, 2.80)·서쪽 AISLE_L_P (−1.05, 2.80)로 갈라져(통로 node, 회전 허용)
+  #   그 바로 북쪽 접근점으로 +y 전진 0.40 m, 나올 때는 접근점에서 같은 방향으로 후진(충전소 갈래 AISLE_B_L ↔ PRE_CHARGER_1 과 같은 방식).
+  #   북 통로 AISLE_B_L ─ AISLE_L_F 는 나누지 않음(셀·충전소 길의 navigate 목표 수를 바꾸지 않음)
+  - {edge_id: AISLE_L_F__AISLE_L_E, start: AISLE_L_F, end: AISLE_L_E, length_m: 0.300, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
+  - {edge_id: AISLE_L_E__AISLE_L_F, start: AISLE_L_E, end: AISLE_L_F, length_m: 0.300, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
+  - {edge_id: AISLE_L_F__AISLE_L_P, start: AISLE_L_F, end: AISLE_L_P, length_m: 0.450, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
+  - {edge_id: AISLE_L_P__AISLE_L_F, start: AISLE_L_P, end: AISLE_L_F, length_m: 0.450, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
+  - {edge_id: AISLE_L_E__PRE_PARK_A, start: AISLE_L_E, end: PRE_PARK_A, length_m: 0.400, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
+  - {edge_id: PRE_PARK_A__AISLE_L_E, start: PRE_PARK_A, end: AISLE_L_E, length_m: 0.400, length_source: STRAIGHT, zones: [], docking: false, reverse: true}
+  - {edge_id: AISLE_L_P__PRE_PARK_B, start: AISLE_L_P, end: PRE_PARK_B, length_m: 0.400, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
+  - {edge_id: PRE_PARK_B__AISLE_L_P, start: PRE_PARK_B, end: AISLE_L_P, length_m: 0.400, length_source: STRAIGHT, zones: [], docking: false, reverse: true}
   - {edge_id: TP_SHIP_1__PRE_SHIP_1, start: TP_SHIP_1, end: PRE_SHIP_1, length_m: 0.200, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
   - {edge_id: PRE_SHIP_1__TP_SHIP_1, start: PRE_SHIP_1, end: TP_SHIP_1, length_m: 0.200, length_source: STRAIGHT, zones: [], docking: false, reverse: true}
   - {edge_id: TP_SHIP_2__PRE_SHIP_2, start: TP_SHIP_2, end: PRE_SHIP_2, length_m: 0.200, length_source: STRAIGHT, zones: [], docking: false, reverse: false}
@@ -74,8 +92,10 @@ edges:
   - {edge_id: CELL_2__PRE_CELL_2, start: CELL_2, end: PRE_CELL_2, length_m: 0.650, length_source: STRAIGHT, zones: [HZ_CELL_2], docking: false, reverse: true}
   - {edge_id: PRE_CHARGER_1__CHARGER_1, start: PRE_CHARGER_1, end: CHARGER_1, length_m: 0.650, length_source: STRAIGHT, zones: [], docking: true, reverse: false}
   - {edge_id: CHARGER_1__PRE_CHARGER_1, start: CHARGER_1, end: PRE_CHARGER_1, length_m: 0.650, length_source: STRAIGHT, zones: [], docking: false, reverse: true}
-  - {edge_id: PRE_PARK__PARK, start: PRE_PARK, end: PARK, length_m: 0.650, length_source: STRAIGHT, zones: [], docking: true, reverse: false}
-  - {edge_id: PARK__PRE_PARK, start: PARK, end: PRE_PARK, length_m: 0.650, length_source: STRAIGHT, zones: [], docking: false, reverse: true}
+  - {edge_id: PRE_PARK_A__PARK_A, start: PRE_PARK_A, end: PARK_A, length_m: 0.650, length_source: STRAIGHT, zones: [], docking: true, reverse: false}
+  - {edge_id: PARK_A__PRE_PARK_A, start: PARK_A, end: PRE_PARK_A, length_m: 0.650, length_source: STRAIGHT, zones: [], docking: false, reverse: true}
+  - {edge_id: PRE_PARK_B__PARK_B, start: PRE_PARK_B, end: PARK_B, length_m: 0.650, length_source: STRAIGHT, zones: [], docking: true, reverse: false}
+  - {edge_id: PARK_B__PRE_PARK_B, start: PARK_B, end: PRE_PARK_B, length_m: 0.650, length_source: STRAIGHT, zones: [], docking: false, reverse: true}
   - {edge_id: PRE_SHIP_1__SHIP_1, start: PRE_SHIP_1, end: SHIP_1, length_m: 0.650, length_source: STRAIGHT, zones: [], docking: true, reverse: false}
   - {edge_id: SHIP_1__PRE_SHIP_1, start: SHIP_1, end: PRE_SHIP_1, length_m: 0.650, length_source: STRAIGHT, zones: [], docking: false, reverse: true}
   - {edge_id: PRE_SHIP_2__SHIP_2, start: PRE_SHIP_2, end: SHIP_2, length_m: 0.650, length_source: STRAIGHT, zones: [], docking: true, reverse: false}
