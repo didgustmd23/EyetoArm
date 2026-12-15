@@ -16,6 +16,7 @@
     "status_watchdog_ms": 2000,
     "connect_timeout_ms": 2000,
     "reconnect_ms": 1500,
-    "target_validity_ms": 5000
+    "target_validity_ms": 5000,
+    "arm_status_messages": true
   }
 }
