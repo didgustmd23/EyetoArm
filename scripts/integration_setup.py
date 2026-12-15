@@ -281,7 +281,9 @@ def keepout_server_params(out: Path, *, namespace: str, mask_yaml: Path) -> Path
             "mask_topic": mask_topic, "base": 0.0, "multiplier": 1.0}},
         f"/{ns}/lifecycle_manager_filters": {"ros__parameters": {
             "use_sim_time": True, "autostart": True,
-            "node_names": ["filter_mask_server", "costmap_filter_info_server"]}},
+            "node_names": ["filter_mask_server", "costmap_filter_info_server"],
+            # BA-23: 기본 4 s(벽시계)면 낮은 RTF에서 bond가 끊겨 keepout 지도가 사라진다. Nav2 쪽 관리자와 같은 30 s
+            "bond_timeout": 30.0}},
     }
     out.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
     return out

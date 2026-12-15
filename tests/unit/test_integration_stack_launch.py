@@ -186,6 +186,16 @@ def test_keepout_servers_share_topics(tmp_path):
         "filter_mask_server", "costmap_filter_info_server"]
 
 
+def test_keepout_lifecycle_manager_bond_timeout(tmp_path):
+    """keepout 수명 관리자의 bond_timeout이 Nav2 쪽 관리자와 같은 30 s다(BA-23, 기본 4 s면 낮은 RTF에서 꺼짐)."""
+    mask = _D_WH / "keepout" / "sort_warehouse_racks_v1_keepout.yaml"
+
+    got = yaml.safe_load(setup.keepout_server_params(tmp_path / "k.yaml", namespace="amr1", mask_yaml=mask)
+                         .read_text(encoding="utf-8"))
+
+    assert got["/amr1/lifecycle_manager_filters"]["ros__parameters"]["bond_timeout"] == 30.0
+
+
 def test_broker_listens_on_loopback_only(tmp_path):
     """시험용 브로커는 127.0.0.1에서만 받는다."""
     text = setup.broker_conf(tmp_path / "m.conf", 18830).read_text(encoding="utf-8")
