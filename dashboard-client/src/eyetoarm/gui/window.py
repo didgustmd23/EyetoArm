@@ -79,7 +79,7 @@ from eyetoarm.gui.status_view import (
     AlertTracker, FinishedTasks, open_task_rows, ready_chip_text, run_state_view, task_selector_text,
 )
 from eyetoarm.gui.widgets import (
-    Card, DisplayStage, KeyHint, LinesLabel, NavRail, PageZoom, RingProgress, StageStrip, StatusChip, ThemeWipe, TrafficTable, label, pill,
+    Card, DisplayStage, KeyHint, LinesLabel, NavRail, PageZoom, RingProgress, StageStrip, StatusChip, ThemeWipe, TrafficTable, VerticalScroll, label, pill,
 )
 from eyetoarm.tcp.protocol import MoveTarget
 
@@ -1265,8 +1265,6 @@ class MainWindow(QMainWindow):
             scene_row.addStretch(1)
             column.addLayout(scene_row)
 
-        summary = QHBoxLayout()
-        summary.setSpacing(10)
         data_tag = "MQTT" if mqtt_enabled else "모의" if local_demo else "연동 전"
         run_card = Card("물류 작업 상태", data_tag)
         self.logistics_run_value = LevelValue("—")
@@ -1281,14 +1279,16 @@ class MainWindow(QMainWindow):
         run_card.body.addWidget(self.logistics_status_note)
         run_card.body.addStretch(1)
 
-        # 로봇 칸(#844 칩). 서버 연결 글은 칸 머리 오른쪽 작은 글과 툴팁으로 옮긴다(#846)
+        # 로봇 칸(#844 칩). 서버 연결 글은 칸 머리 오른쪽 작은 글과 툴팁으로 옮긴다(#846).
+        # 오른쪽 열로 옮기며 칸이 좁아지므로(#853) 한 줄로 두고 넘치면 끝을 줄인다(전체 글은 툴팁)
         connection_card = Card("로봇", data_tag)
-        self.logistics_connection_value = label(
-            "브로커 접속 중" if mqtt_enabled else "미연결" if local_demo else "연동 전", "Caption")
+        self.logistics_connection_value = LinesLabel(
+            "브로커 접속 중" if mqtt_enabled else "미연결" if local_demo else "연동 전", lines=1,
+            align=Qt.AlignmentFlag.AlignRight)
         self.logistics_connection_value.setAccessibleName("E 서버 연결 상태")
         self.logistics_connection_value.setTextFormat(Qt.TextFormat.PlainText)
         head = connection_card.body.itemAt(0).layout()
-        head.insertWidget(head.count() - 1, self.logistics_connection_value, 0, Qt.AlignmentFlag.AlignVCenter)
+        head.insertWidget(head.count() - 1, self.logistics_connection_value, 1, Qt.AlignmentFlag.AlignVCenter)
         self.logistics_robot_status = label("이동 로봇 상태 수신 대기", "Caption", wrap=True)
         self.logistics_robot_status.setAccessibleName("이동 로봇 상태")
         connection_card.body.addWidget(self.logistics_robot_status)
@@ -1301,12 +1301,8 @@ class MainWindow(QMainWindow):
             connection_card.body.addWidget(label("로컬 JSON 예제 사용", "Caption"))
         connection_card.body.addStretch(1)
         self._set_connection_text(self.logistics_connection_value.text())
-        summary.addWidget(run_card, 1)
-        summary.addWidget(connection_card, 2)
-        column.addLayout(summary)
 
-        content = QGridLayout()
-        content.setSpacing(10)
+        # 창고 지도(왼쪽 열 전체 높이, #853). 지도 칸은 스크롤하지 않는다
         map_card = Card("창고 지도", "모의 경로" if local_demo else "후보 지도")
         map_path = _configured_map_path()
         self.logistics_map: StaticMap | None = None
@@ -1354,119 +1350,39 @@ class MainWindow(QMainWindow):
         bins_card.body.addWidget(self.logistics_pallets)
         bins_card.body.addStretch(1)
 
-        content.addWidget(map_card, 0, 0, 2, 1)
-        content.addWidget(tasks_card, 0, 1)
-        content.addWidget(bins_card, 1, 1)
-        content.setColumnStretch(0, 3)
-        content.setColumnStretch(1, 2)
-        content.setRowStretch(0, 1)
-        content.setRowStretch(1, 1)
-        column.addLayout(content, 1)
-
         # 알림은 아래 칸 대신 헤더 아래 알림 띠(#846, self.alert_banner)에 보인다
 
         extra_cards = []
+        controls_card = None
         if mqtt_enabled:
-            controls_card = Card("중앙 에이전트 명령", "MQTT")
-            groups = QHBoxLayout()
-            groups.setSpacing(16)
-            left = QVBoxLayout()
-            left.setSpacing(6)
-            right_group = QVBoxLayout()
-            right_group.setSpacing(6)
-
-            # 운영: 시작·일시정지·재개·정지. 지금 상태에서 권하는 단추는 테두리로 강조한다
-            left.addWidget(label("운영", "Caption"))
-            self.logistics_mode_buttons = {}
-            mode_row = QHBoxLayout()
-            for command, title in (("START", "시작"), ("PAUSE", "일시정지"),
-                                   ("RESUME", "재개"), ("STOP", "정지")):
-                button = QPushButton(title)
-                button.setObjectName("AgentButton")
-                button.setAccessibleName(f"물류 운영 {title}")
-                button.clicked.connect(lambda _checked=False, cmd=command: self._send_agent_command(cmd))
-                self.logistics_mode_buttons[command] = button
-                mode_row.addWidget(button)
-            left.addLayout(mode_row)
-
-            # 설정: 자동 복구, 부품별 최대 개수
-            left.addWidget(label("설정", "Caption"))
-            recovery_row = QHBoxLayout()
-            self.agent_auto_recovery = QCheckBox("자동 복구 허용")
-            self.agent_auto_recovery.clicked.connect(
-                lambda _checked: setattr(self, "_agent_auto_dirty", True))
-            recovery_row.addWidget(self.agent_auto_recovery)
-            self.agent_auto_recovery_button = QPushButton("자동 복구 설정 적용")
-            self.agent_auto_recovery_button.clicked.connect(self._apply_auto_recovery)
-            recovery_row.addWidget(self.agent_auto_recovery_button)
-            recovery_row.addStretch(1)
-            left.addLayout(recovery_row)
-
-            count_row = QHBoxLayout()
-            self.agent_part_selector = QComboBox()
-            self.agent_part_selector.setAccessibleName("최대 개수를 정할 부품")
-            for part_class, title in (("BOLT_A", "볼트 A"), ("BOLT_B", "볼트 B"), ("NUT", "너트")):
-                self.agent_part_selector.addItem(title, part_class)
-            self.agent_max_count = QDoubleSpinBox()
-            self.agent_max_count.setAccessibleName("상자 최대 개수")
-            self.agent_max_count.setDecimals(0)
-            self.agent_max_count.setRange(1, (1 << 32) - 1)
-            self.agent_max_count.setValue(10)
-            self.agent_max_count.valueChanged.connect(lambda _value: setattr(self, "_agent_max_dirty", True))
-            self.agent_part_selector.currentIndexChanged.connect(self._select_agent_part)
-            self.agent_set_max_button = QPushButton("최대 개수 설정")
-            self.agent_set_max_button.clicked.connect(self._apply_max_count)
-            count_row.addWidget(self.agent_part_selector)
-            count_row.addWidget(self.agent_max_count)
-            count_row.addWidget(self.agent_set_max_button)
-            count_row.addStretch(1)
-            left.addLayout(count_row)
-
-            # 작업: 고른 작업(상태·사유 표시) 재시도·취소, 너트 상자 비움 확인
-            right_group.addWidget(label("작업", "Caption"))
-            task_row = QHBoxLayout()
-            self.agent_task_selector = QComboBox()
-            self.agent_task_selector.setAccessibleName("재시도·취소할 작업")
-            self.agent_task_selector.setMinimumWidth(180)
-            self.agent_retry_button = QPushButton("작업 재시도")
-            self.agent_cancel_button = QPushButton("작업 취소")
-            self.agent_retry_button.clicked.connect(
-                lambda: self._send_selected_task_command("RETRY"))
-            self.agent_cancel_button.clicked.connect(
-                lambda: self._send_selected_task_command("CANCEL"))
-            task_row.addWidget(self.agent_task_selector, 1)
-            task_row.addWidget(self.agent_retry_button)
-            task_row.addWidget(self.agent_cancel_button)
-            right_group.addLayout(task_row)
-            nut_row = QHBoxLayout()
-            self.agent_empty_nut_button = QPushButton("너트 상자 비움 확인")
-            self.agent_empty_nut_button.clicked.connect(
-                lambda: self._send_agent_command("EMPTY_BIN", part_class="NUT"))
-            nut_row.addWidget(self.agent_empty_nut_button)
-            nut_row.addStretch(1)
-            right_group.addLayout(nut_row)
-            right_group.addStretch(1)
-            for button in (self.agent_auto_recovery_button, self.agent_set_max_button, self.agent_retry_button,
-                           self.agent_cancel_button, self.agent_empty_nut_button):
-                button.setObjectName("AgentButton")
-            for field in (self.agent_task_selector, self.agent_part_selector, self.agent_max_count):
-                field.setObjectName("AgentField")
-
-            divider = QFrame()
-            divider.setFrameShape(QFrame.Shape.VLine)
-            divider.setObjectName("Divider")
-            groups.addLayout(left, 1)
-            groups.addWidget(divider)
-            groups.addLayout(right_group, 1)
-            controls_card.body.addLayout(groups)
-
-            self.logistics_command_note = label(
-                "상태를 수신하면 명령 조건을 확인해 사용할 수 있습니다. 명령 접수 응답은 실제 동작 완료를 뜻하지 않습니다.",
-                "Caption", wrap=True)
-            controls_card.body.addWidget(self.logistics_command_note)
-            column.addWidget(controls_card)
+            controls_card = self._build_agent_controls_card()
             extra_cards.append(controls_card)
             self._refresh_agent_controls()
+
+        # 배치(#853): 왼쪽 열 = 지도(위에서 아래 끝까지), 오른쪽 열 = 상태·로봇 줄 → 작업 목록 → 적재함 → 명령.
+        # 오른쪽 열은 높이가 모자라면 그 열만 세로로 스크롤한다. 남는 높이는 작업 목록·적재함이 나눠 가진다
+        top_row = QHBoxLayout()
+        top_row.setSpacing(10)
+        top_row.addWidget(run_card, 2)
+        top_row.addWidget(connection_card, 3)
+
+        right = QWidget()
+        right.setObjectName("LogisticsRightColumn")
+        right_column = QVBoxLayout(right)
+        right_column.setContentsMargins(0, 0, 0, 0)
+        right_column.setSpacing(10)
+        right_column.addLayout(top_row, 0)
+        right_column.addWidget(tasks_card, 1)
+        right_column.addWidget(bins_card, 1)
+        if controls_card is not None:
+            right_column.addWidget(controls_card, 0)
+        self.logistics_right_scroll = VerticalScroll(right)
+
+        content = QHBoxLayout()
+        content.setSpacing(10)
+        content.addWidget(map_card, 3)
+        content.addWidget(self.logistics_right_scroll, 2)
+        column.addLayout(content, 1)
 
         for value in (self.logistics_run_value, self.logistics_status_note, self.logistics_robot_status,
                       self.logistics_tasks,
@@ -1483,6 +1399,103 @@ class MainWindow(QMainWindow):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
         return scroll, [run_card, connection_card, map_card, tasks_card, bins_card, *extra_cards]
+
+    def _build_agent_controls_card(self) -> Card:
+        """중앙 에이전트 명령 칸. 오른쪽 열에 맞게 묶음을 위아래로 둔다(#853):
+        작업(고르기·재시도·취소, 너트 상자 비움 확인) → 운영(시작·일시정지·재개·정지) → 설정 → 명령 결과 안내.
+        묶음 이름은 각 묶음 첫 줄 왼쪽에 둔다."""
+        controls_card = Card("중앙 에이전트 명령", "MQTT")
+        # 묶음 이름은 왼쪽 열, 단추 줄은 오른쪽 열. 이름을 따로 한 줄씩 두지 않아 오른쪽 열 높이를 아낀다
+        groups = QGridLayout()
+        groups.setHorizontalSpacing(12)
+        groups.setColumnStretch(1, 1)
+
+        def add_group_row(row: int, title: str, line: QHBoxLayout) -> None:
+            """묶음 이름(첫 줄에만)과 단추 줄 하나를 표에 넣는다."""
+            if title:
+                groups.addWidget(label(title, "Caption"), row, 0, Qt.AlignmentFlag.AlignVCenter)
+            groups.addLayout(line, row, 1)
+
+        # 작업: 고른 작업(상태·사유 표시) 재시도·취소, 너트 상자 비움 확인
+        task_row = QHBoxLayout()
+        self.agent_task_selector = QComboBox()
+        self.agent_task_selector.setAccessibleName("재시도·취소할 작업")
+        self.agent_task_selector.setMinimumWidth(180)
+        self.agent_retry_button = QPushButton("작업 재시도")
+        self.agent_cancel_button = QPushButton("작업 취소")
+        self.agent_retry_button.clicked.connect(
+            lambda: self._send_selected_task_command("RETRY"))
+        self.agent_cancel_button.clicked.connect(
+            lambda: self._send_selected_task_command("CANCEL"))
+        task_row.addWidget(self.agent_task_selector, 1)
+        task_row.addWidget(self.agent_retry_button)
+        task_row.addWidget(self.agent_cancel_button)
+        add_group_row(0, "작업", task_row)
+        nut_row = QHBoxLayout()
+        self.agent_empty_nut_button = QPushButton("너트 상자 비움 확인")
+        self.agent_empty_nut_button.clicked.connect(
+            lambda: self._send_agent_command("EMPTY_BIN", part_class="NUT"))
+        nut_row.addWidget(self.agent_empty_nut_button)
+        nut_row.addStretch(1)
+        add_group_row(1, "", nut_row)
+
+        # 운영: 시작·일시정지·재개·정지. 지금 상태에서 권하는 단추는 테두리로 강조한다
+        self.logistics_mode_buttons = {}
+        mode_row = QHBoxLayout()
+        for command, title in (("START", "시작"), ("PAUSE", "일시정지"),
+                               ("RESUME", "재개"), ("STOP", "정지")):
+            button = QPushButton(title)
+            button.setObjectName("AgentButton")
+            button.setAccessibleName(f"물류 운영 {title}")
+            button.clicked.connect(lambda _checked=False, cmd=command: self._send_agent_command(cmd))
+            self.logistics_mode_buttons[command] = button
+            mode_row.addWidget(button)
+        add_group_row(2, "운영", mode_row)
+
+        # 설정: 자동 복구, 부품별 최대 개수
+        recovery_row = QHBoxLayout()
+        self.agent_auto_recovery = QCheckBox("자동 복구 허용")
+        self.agent_auto_recovery.clicked.connect(
+            lambda _checked: setattr(self, "_agent_auto_dirty", True))
+        recovery_row.addWidget(self.agent_auto_recovery)
+        self.agent_auto_recovery_button = QPushButton("자동 복구 설정 적용")
+        self.agent_auto_recovery_button.clicked.connect(self._apply_auto_recovery)
+        recovery_row.addWidget(self.agent_auto_recovery_button)
+        recovery_row.addStretch(1)
+        add_group_row(3, "설정", recovery_row)
+
+        count_row = QHBoxLayout()
+        self.agent_part_selector = QComboBox()
+        self.agent_part_selector.setAccessibleName("최대 개수를 정할 부품")
+        for part_class, title in (("BOLT_A", "볼트 A"), ("BOLT_B", "볼트 B"), ("NUT", "너트")):
+            self.agent_part_selector.addItem(title, part_class)
+        self.agent_max_count = QDoubleSpinBox()
+        self.agent_max_count.setAccessibleName("상자 최대 개수")
+        self.agent_max_count.setDecimals(0)
+        self.agent_max_count.setRange(1, (1 << 32) - 1)
+        self.agent_max_count.setValue(10)
+        self.agent_max_count.valueChanged.connect(lambda _value: setattr(self, "_agent_max_dirty", True))
+        self.agent_part_selector.currentIndexChanged.connect(self._select_agent_part)
+        self.agent_set_max_button = QPushButton("최대 개수 설정")
+        self.agent_set_max_button.clicked.connect(self._apply_max_count)
+        count_row.addWidget(self.agent_part_selector)
+        count_row.addWidget(self.agent_max_count)
+        count_row.addWidget(self.agent_set_max_button)
+        count_row.addStretch(1)
+        add_group_row(4, "", count_row)
+        controls_card.body.addLayout(groups)
+
+        for button in (self.agent_auto_recovery_button, self.agent_set_max_button, self.agent_retry_button,
+                       self.agent_cancel_button, self.agent_empty_nut_button):
+            button.setObjectName("AgentButton")
+        for field in (self.agent_task_selector, self.agent_part_selector, self.agent_max_count):
+            field.setObjectName("AgentField")
+
+        self.logistics_command_note = label(
+            "상태를 수신하면 명령 조건을 확인해 사용할 수 있습니다. 명령 접수 응답은 실제 동작 완료를 뜻하지 않습니다.",
+            "Caption", wrap=True)
+        controls_card.body.addWidget(self.logistics_command_note)
+        return controls_card
 
     def _show_logistics_example(self) -> None:
         filename = self.logistics_scene.currentData()

@@ -20,10 +20,10 @@ import time
 from collections import deque
 from functools import lru_cache
 
-from PySide6.QtCore import QEasingCurve, QPointF, QPropertyAnimation, QRect, QRectF, QSize, QSizeF, Qt, QTimer, Signal
+from PySide6.QtCore import QEasingCurve, QEvent, QPointF, QPropertyAnimation, QRect, QRectF, QSize, QSizeF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QKeySequence, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (
-    QAbstractItemView, QButtonGroup, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QHeaderView, QLabel, QPushButton, QSizePolicy, QStyle, QStyleOptionButton,
+    QAbstractItemView, QButtonGroup, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QHeaderView, QLabel, QPushButton, QScrollArea, QSizePolicy, QStyle, QStyleOptionButton,
     QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget,
 )
@@ -56,8 +56,10 @@ class LinesLabel(QLabel):
     text()는 줄이기 전 전체 글을 돌려준다.
     """
 
-    def __init__(self, text: str, lines: int, role: str = "Caption") -> None:
+    def __init__(self, text: str, lines: int, role: str = "Caption",
+                 align: Qt.AlignmentFlag = Qt.AlignmentFlag.AlignLeft) -> None:
         super().__init__(text)
+        self._align = align
         self.setObjectName(role)
         self.setWordWrap(False)
         self._lines = lines
@@ -92,7 +94,42 @@ class LinesLabel(QLabel):
             for index, line in enumerate(self.text().split("\n")[:self._lines]):
                 row = QRect(area.left(), area.top() + index * metrics.lineSpacing(), area.width(), metrics.lineSpacing())
                 elided = metrics.elidedText(line, Qt.TextElideMode.ElideRight, area.width())
-                painter.drawText(row, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), elided)
+                painter.drawText(row, int(self._align | Qt.AlignmentFlag.AlignVCenter), elided)
+
+
+class VerticalScroll(QScrollArea):
+    """세로로만 스크롤하는 칸. 안 위젯의 최소 폭을 바깥 배치에 알려 가로로 잘리지 않게 한다.
+
+    높이가 모자라면 이 칸만 스크롤하고, 남으면 안 위젯이 칸 높이까지 늘어난다(widgetResizable).
+    """
+
+    def __init__(self, widget: QWidget) -> None:
+        super().__init__()
+        self.setWidget(widget)
+        self.setWidgetResizable(True)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
+        widget.installEventFilter(self)
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802
+        """안 위젯 배치가 바뀌면(칩·파레트 칸 수 변화) 최소 폭을 다시 알린다."""
+        if watched is self.widget() and event.type() == QEvent.Type.LayoutRequest:
+            self.updateGeometry()
+        return super().eventFilter(watched, event)
+
+    def _bar_width(self) -> int:
+        """세로 스크롤 막대 폭(막대가 생겨도 안 위젯이 좁아지지 않게 미리 비워 둔다)."""
+        return self.verticalScrollBar().sizeHint().width()
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        """폭은 안 위젯 최소 폭 + 막대, 높이는 작게(높이가 모자라면 스크롤한다)."""
+        return QSize(self.widget().minimumSizeHint().width() + self._bar_width(), 120)
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        """안 위젯이 바라는 크기 + 막대 폭."""
+        hint = self.widget().sizeHint()
+        return QSize(hint.width() + self._bar_width(), hint.height())
 
 
 class FeedbackPill(QPushButton):
