@@ -50,6 +50,9 @@ PALETTES: dict[str, dict[str, str]] = {
         "GLOW_B": "#ECEEF1",
         "OK": "#12855A", "WARN": "#A86A00", "FAIL": "#D03030",
         "IDLE": "#A3A8B3",        # 미연결·미확인·자리만 있음
+        "INFO": "#2563EB",        # 진행 중 알림(파랑): 적재함 칸의 「운반 중」 배지(#845)
+        "NEAR": "#F08C00",        # 「거의 참」 주황 면: 상자 막대·배지 바탕(빨강 FAIL과 구분되는 주황)
+        "NEAR_INK": "#B85A00",    # 「거의 참」 주황 글자: 흰·옅은 바탕 위 숫자(대비를 위해 조금 진하게)
     },
     "dark": {                     # 같은 규칙의 어두운 판
         "BG": "#0E0F12",
@@ -68,6 +71,9 @@ PALETTES: dict[str, dict[str, str]] = {
         "GLOW_B": "#0E0F12",
         "OK": "#3DDC97", "WARN": "#F7C948", "FAIL": "#FF6B6B",
         "IDLE": "#5A5F6B",
+        "INFO": "#4BA3F5",
+        "NEAR": "#FF922B",
+        "NEAR_INK": "#FF922B",    # 어두운 바탕에서는 면과 같은 주황으로 대비가 충분하다
     },
 }
 DEFAULT_THEME = "light"   # 저장된 선택도 --theme 도 없을 때. 모르는 이름을 받았을 때의 대체값은 apply() 의 dark 그대로다
@@ -108,7 +114,7 @@ _MONO = ", ".join(f'"{name}"' for name in MONO_FAMILIES)
 # apply() 가 채운다. 아래 이름들이 다른 파일에서 theme.BG 처럼 읽는 현재 테마 값이다
 name = ""
 BG = SURFACE = SURFACE_HI = SURFACE_2 = LINE = TEXT = DIM = ACCENT = ON_ACCENT = ACCENT_INK = ""
-SELECT = ON_SELECT = GLOW_A = GLOW_B = OK = WARN = FAIL = IDLE = ""
+SELECT = ON_SELECT = GLOW_A = GLOW_B = OK = WARN = FAIL = IDLE = INFO = NEAR = NEAR_INK = ""
 LEVEL_COLOR: dict[str, str] = {}   # StatusChip 의 level → 색
 QSS = ""
 
@@ -157,6 +163,20 @@ QPushButton#Pill[role="primary"]:disabled {{ background: transparent; color: {ID
 QPushButton#Pill[role="stop"] {{ border-color: {FAIL}; color: {FAIL}; }}
 QPushButton#Pill[role="stop"]:disabled {{ border-color: {LINE}; color: {IDLE}; }}
 QPushButton#Pill[role="small"] {{ min-height: 26px; border-radius: 13px; padding: 0 12px; font-size: 11px; }}
+
+QPushButton#AgentButton {{ background: {SURFACE_2}; color: {TEXT}; border: 1px solid {LINE}; border-radius: 8px;
+                          padding: 0 12px; min-height: 28px; font-size: 12px; font-weight: 600; }}
+QPushButton#AgentButton:hover {{ border-color: {DIM}; }}
+QPushButton#AgentButton:pressed {{ background: {LINE}; }}
+QPushButton#AgentButton:focus {{ border-color: {ACCENT_INK}; }}
+QPushButton#AgentButton:disabled {{ color: {IDLE}; background: transparent; }}
+QPushButton#AgentButton[suggested="true"] {{ border: 2px solid {ACCENT_INK}; color: {ACCENT_INK}; }}
+QFrame#Divider {{ color: {LINE}; }}
+QComboBox#AgentField, QDoubleSpinBox#AgentField {{ background: {SURFACE_2}; color: {TEXT}; border: 1px solid {LINE};
+                                                 border-radius: 8px; padding: 2px 8px; min-height: 26px; font-size: 12px; }}
+QComboBox#AgentField:disabled, QDoubleSpinBox#AgentField:disabled {{ color: {IDLE}; background: transparent; }}
+QComboBox#AgentField QAbstractItemView {{ background: {SURFACE}; color: {TEXT}; border: 1px solid {LINE};
+                                         selection-background-color: {SURFACE_2}; selection-color: {TEXT}; }}
 
 QTableWidget {{ background: transparent; border: none; gridline-color: transparent;
                font-family: {_MONO}; font-size: 12px; selection-background-color: {SURFACE_2}; selection-color: {TEXT}; }}
