@@ -73,6 +73,7 @@ from eyetoarm.gui.logistics import (
     SCENES, LogisticsDisplay, OrderRoute, PalletCard, RobotCard, load_example_status, map_robot_poses,
 )
 from eyetoarm.gui.map_overlay import LayoutTable, RobotColors, build_overlay, load_layout, robot_color, split_route_segments
+from eyetoarm.gui.amr_camera_view import AmrCameraWindow
 from eyetoarm.gui.map_view import PALLET_LEVEL_COLOR, StaticMap
 from eyetoarm.gui.relay_view import DEFAULT_PORT as RELAY_PORT
 from eyetoarm.gui.status_view import (
@@ -809,6 +810,7 @@ class MainWindow(QMainWindow):
             from eyetoarm.gui.display import DisplayModel
             self.display = DisplayModel(self)
         self.mode_buttons: list = []
+        self.amr_camera: AmrCameraWindow | None = None   # 지도에서 로봇을 누르면 처음 만든다(창은 하나)
         self.sort_demo = self.tally = self.supplier = None
         self._sort_logged = None
         self._fx_seen: set[str] = set()   # 결과 효과를 이미 보인 request_id(한 번만 보인다)
@@ -1311,6 +1313,7 @@ class MainWindow(QMainWindow):
             map_card.body.addWidget(RouteDemo(map_path), 1)
         else:
             self.logistics_map = StaticMap(map_path)
+            self.logistics_map.robot_clicked.connect(self._open_amr_camera)   # 로봇을 누르면 그 로봇 카메라 창
             map_card.body.addWidget(self.logistics_map, 1)
             if mqtt_enabled:
                 # 자리 좌표(#847). 읽지 못하면 빈 표와 사유를 지도 아래 안내에 보인다
@@ -2819,7 +2822,27 @@ class MainWindow(QMainWindow):
         if not self.demo:
             self.stage.main.show_frame(image)
 
+    def _open_amr_camera(self, serial: str) -> None:
+        """지도에서 누른 로봇의 카메라 창을 연다. 창은 하나이고, 다른 로봇을 누르면 그 로봇으로 바꾼다."""
+        if self.amr_camera is None:
+            relay = self.relay and hasattr(self.view, "request_amr_view")   # 중계가 아니면 창에 안내만 보인다
+            self.amr_camera = AmrCameraWindow(self, relay=relay)
+            self.amr_camera.view_requested.connect(self._on_amr_view_requested)
+            if self.logistics_map is not None:
+                self.amr_camera.closed.connect(lambda: self.logistics_map.set_selected_robot(None))
+        self.amr_camera.show_robot(serial)
+        if self.logistics_map is not None:
+            self.logistics_map.set_selected_robot(serial)
+
+    def _on_amr_view_requested(self, serial, stream) -> None:
+        """카메라 창의 선택(또는 끄기)을 중계 수신기로 넘긴다. 미연결이면 수신기가 기억했다가 연결되면 보낸다."""
+        self.view.request_amr_view(serial, stream)
+
     def _on_display_frame(self, channel, image, envelope):
+        if channel == "amr":   # 이동 로봇 카메라는 3채널 표시 모델을 거치지 않고 카메라 창으로만 간다
+            if self.amr_camera is not None:
+                self.amr_camera.show_frame(image, envelope)
+            return
         if self.relay and channel == "link":
             if envelope["variant"] != self.display.mode:
                 return   # 고르지 않은 종류의 링크 프레임은 순서·표시에 넣지 않는다(전환 직전 이동 중 프레임 포함)
@@ -3024,6 +3047,8 @@ class MainWindow(QMainWindow):
         self.link.stop()
         if self.sort_demo is not None:
             self.sort_demo.close()
+        if self.amr_camera is not None:
+            self.amr_camera.close()   # 끄기 요청을 연결이 닫히기 전에 보낸다(중계는 끊김에도 스스로 끈다)
         self.view.stop()
         if self.display is not None:
             self.display.set_connected(False)

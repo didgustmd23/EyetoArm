@@ -1,4 +1,6 @@
-"""Nav2 점유 지도에 로봇 자세와 계획 경로, 파레트·빈 자리(#847), 로봇별 색(#848)을 표시한다."""
+"""Nav2 점유 지도에 로봇 자세와 계획 경로, 파레트·빈 자리(#847), 로봇별 색(#848)을 표시한다.
+
+로봇 점을 누르면 robot_clicked(일련번호)를 낸다(이동 로봇 카메라 창, A 결정 12-16). 고른 로봇은 주황 고리로 표시한다."""
 
 from __future__ import annotations
 
@@ -6,9 +8,9 @@ import re
 from math import cos, sin
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QPen, QPolygonF
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QToolTip, QWidget
 
 from eyetoarm.gui import theme
 from eyetoarm.gui.map_overlay import (ChargerMarker, PalletMarker, RobotMarker, SlotMarker, circle_hits_square,
@@ -20,6 +22,8 @@ PALLET_LEVEL_COLOR = {"ok": "OK", "info": "INFO", "idle": "IDLE", "fail": "FAIL"
 MARK_OUTLINE = "#1F2329"   # 흰 지도 위 표시의 바깥 선(밝은 색도 흰 바탕에서 보이게)
 SLOT_GREY = "#8A8F99"      # 빈 자리 점선·자리 이름
 ROBOT_DOT_RADIUS = 8       # 로봇 점 반지름(px)
+ROBOT_HIT_RADIUS = 16      # 로봇 중심에서 이 거리(px) 안을 누르면 그 로봇(점 반지름 8보다 넓혀 누르기 쉽게)
+SELECTED_RING_GAP = 4      # 고른 로봇 주황 고리와 점·네모 사이 틈(px)
 
 
 def _ink(color: QColor) -> QColor:
@@ -73,6 +77,8 @@ def _load_map(yaml_path: Path) -> tuple[QImage | None, str, float, tuple[float, 
 class StaticMap(QWidget):
     """창고 지도 한 장. 지도 이미지 위에 경로·빈 자리·파레트·로봇을 차례로 겹쳐 그린다."""
 
+    robot_clicked = Signal(str)   # 로봇 점(또는 운반 중 네모)을 눌렀다: 그 로봇 일련번호
+
     def __init__(self, yaml_path: Path, parent=None, *, preview_pose: tuple[float, float, float] | None = None) -> None:
         """preview_pose는 지도 좌표(m·rad)를 사용한 모의 렌더 확인용이다."""
         super().__init__(parent)
@@ -89,6 +95,9 @@ class StaticMap(QWidget):
         self._slot_markers: tuple[SlotMarker, ...] = ()
         self._park_markers: tuple[SlotMarker, ...] = ()
         self._charger_markers: tuple[ChargerMarker, ...] = ()
+        self._selected_serial: str | None = None   # 카메라 창에 띄운 로봇(주황 고리)
+        self._hover_serial: str | None = None
+        self.setMouseTracking(True)   # 누르지 않고 올려도 손 모양·도움말을 보인다
         self.setMinimumHeight(300)
         self.setAccessibleName("창고 후보 지도")
 
@@ -129,9 +138,72 @@ class StaticMap(QWidget):
             self._park_markers, self._charger_markers = park_slots, chargers
             self.update()
 
+    def set_selected_robot(self, serial: str | None) -> None:
+        """카메라 창에 띄운 로봇을 주황 고리로 표시한다. None 이면 고리를 지운다."""
+        if serial != self._selected_serial:
+            self._selected_serial = serial
+            self.update()
+
+    def robot_at(self, point: QPointF) -> str | None:
+        """화면 점 point 에 있는 로봇 일련번호. 지도 밖·로봇 없음이면 None. 겹치면 가장 가까운 로봇."""
+        target = self._target_rect()
+        if target is None:
+            return None
+        side = self._pallet_side(target)
+        best = None
+        for robot in self._robot_markers:
+            center = self._map_point(robot.x, robot.y, target)
+            if not target.contains(center):
+                continue   # 그리지 않은 로봇은 누를 수 없다
+            # 운반 중 네모가 판정 원보다 크면 네모 모서리까지 닿게 넓힌다
+            reach = max(ROBOT_HIT_RADIUS, (side + 4) / 2 * 2 ** 0.5) if robot.carried else ROBOT_HIT_RADIUS
+            distance = ((point.x() - center.x()) ** 2 + (point.y() - center.y()) ** 2) ** 0.5
+            if distance <= reach and (best is None or distance < best[0]):
+                best = (distance, robot.serial)
+        return best[1] if best else None
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        """로봇 위에서는 손 모양 커서와 「… 카메라 보기」 도움말을 보인다."""
+        serial = self.robot_at(event.position())
+        if serial != self._hover_serial:
+            self._hover_serial = serial
+            if serial is None:
+                self.unsetCursor()
+                QToolTip.hideText()
+            else:
+                self.setCursor(Qt.CursorShape.PointingHandCursor)
+                QToolTip.showText(event.globalPosition().toPoint(), f"{serial} 카메라 보기", self)
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        """지도 밖으로 나가면 손 모양을 되돌린다."""
+        self._hover_serial = None
+        self.unsetCursor()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        """왼쪽 단추로 로봇을 누르면 robot_clicked 를 낸다. 빈 곳은 아무 일도 하지 않는다."""
+        if event.button() == Qt.MouseButton.LeftButton:
+            serial = self.robot_at(event.position())
+            if serial is not None:
+                self.robot_clicked.emit(serial)
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+    def _target_rect(self) -> QRectF | None:
+        """지도 이미지가 그려지는 화면 사각형(paintEvent 와 같은 계산). 지도가 없으면 None."""
+        if self.image is None:
+            return None
+        area = QRectF(self.rect()).adjusted(12, 12, -12, -12)
+        size = self.image.size().scaled(area.size().toSize(), Qt.AspectRatioMode.KeepAspectRatio)
+        target = QRectF(0, 0, size.width(), size.height())
+        target.moveCenter(area.center())
+        return target
+
     def _describe(self) -> None:
         """색에 기대지 않는 글(로봇 이름·파레트 이름·자리·상태)을 접근성 설명에 둔다."""
-        parts = [f"로봇 {robot.serial}" + (f" {robot.carried} 운반 중" if robot.carried else "")
+        parts = [f"로봇 {robot.serial}" + (f" {robot.carried} 운반 중" if robot.carried else "") + " (누르면 카메라 영상)"
                  for robot in self._robot_markers]
         parts += [f"파레트 {pallet.pallet_id} {pallet.slot_id} {pallet.state_text}" for pallet in self._pallet_markers]
         self.setAccessibleDescription(" · ".join(parts))
@@ -146,9 +218,7 @@ class StaticMap(QWidget):
                                  self.description)
                 return
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
-            size = self.image.size().scaled(area.size().toSize(), Qt.AspectRatioMode.KeepAspectRatio)
-            target = QRectF(0, 0, size.width(), size.height())
-            target.moveCenter(area.center())
+            target = self._target_rect()
             painter.drawImage(target, self.image)
             painter.setClipRect(target)
             colors = self._segment_colors or (None,) * len(self._order_segments)
@@ -190,6 +260,8 @@ class StaticMap(QWidget):
                 center = self._map_point(robot.x, robot.y, target)
                 if target.contains(center):
                     self._draw_colored_robot(painter, center, side, robot)
+                    if robot.serial == self._selected_serial:
+                        self._draw_selected_ring(painter, center, side, robot.carried)
                     if not robot.carried:
                         robot_dots.append((center, robot.yaw - self._origin[2]))
             # 운반 전 로봇 점이 파레트 네모와 겹치면 가려진 파레트 이름을 네모 밖 이름표로 다시 보인다
@@ -349,6 +421,20 @@ class StaticMap(QWidget):
         painter.drawPolygon(QPolygonF([tip, base + 5 * normal, base - 5 * normal]))
 
         self._draw_label(painter, QPointF(rect.right() + 4, rect.top() + 2), robot.label, color)
+
+    @staticmethod
+    def _draw_selected_ring(painter: QPainter, center: QPointF, side: float, carried: str | None) -> None:
+        """카메라 창에 띄운 로봇 둘레의 주황 고리(운반 중이면 네모 둘레)."""
+        painter.save()
+        painter.setPen(QPen(QColor(theme.NEAR), 3))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        if carried:
+            half = (side + 4) / 2 + SELECTED_RING_GAP
+            painter.drawRoundedRect(QRectF(center.x() - half, center.y() - half, 2 * half, 2 * half), 4, 4)
+        else:
+            radius = ROBOT_DOT_RADIUS + SELECTED_RING_GAP
+            painter.drawEllipse(center, radius, radius)
+        painter.restore()
 
     def _draw_robot(self, painter: QPainter, center: QPointF, yaw: float) -> None:
         heading = yaw - self._origin[2]

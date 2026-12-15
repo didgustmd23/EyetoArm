@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from collections import OrderedDict, deque
 import json
+import os
 import socket
 import struct
 import threading
@@ -20,6 +21,14 @@ DEFAULT_PORT = 47092
 DEFAULT_CENTER_TOPIC = "/b/center_overlay"
 CAMERAS = {"link": "/link_cam/image", "gripper": "/gripper_cam/image", "fixed": "/overview_cam/image"}
 LINK_VARIANTS = {"raw", "detect", "center"}
+# 이동 로봇 카메라(A 결정 12-16): 대시보드가 고른 차량 한 대·영상 하나만 받아 amr 채널로 보낸다
+AMR_CHANNEL = "amr"
+AMR_SOURCE_ID = "gz_amr"
+AMR_VIEW_REQUEST = "SET_AMR_VIEW"
+AMR_STREAMS = {"color": "image", "depth": "depth_image"}   # 고를 수 있는 영상 → 카메라 토픽 아래 이름
+AMR_CAMERAS_ENV = "ETV_AMR_CAMERAS"                        # launch가 넘기는 표(명령줄이 비었을 때 기본값)
+DEPTH_RANGE_M = (0.05, 5.0)                                # 깊이를 칠하는 범위(scripts/amr_sdf.py DEPTH_RANGE_M와 같음)
+COUNT_CHANNELS = (*CAMERAS, AMR_CHANNEL)
 
 
 def recv_exact(sock, size):
@@ -387,6 +396,114 @@ class AuxCameraSubscriptions:
             self._unsubscribe(handle)
 
 
+def parse_amr_cameras(text):
+    """이동 로봇 카메라 표 "amr_1=/amr1/camera,amr_2=/amr2/camera"를 {일련번호: 카메라 토픽}으로 읽는다.
+
+    빈 글이면 빈 표(이동 로봇 영상 없음 = 예전 중계). 형식이 틀리거나 일련번호가 겹치면 ValueError로 시작을 멈춘다.
+    """
+    table = {}
+    for item in (text or "").split(","):
+        item = item.strip()
+        if not item:
+            continue
+
+        serial, sep, topic = item.partition("=")
+        serial, topic = serial.strip(), topic.strip()
+        if not sep or not serial or not topic.startswith("/") or topic.endswith("/") or " " in topic:
+            raise ValueError(f"bad AMR camera entry: {item!r}")
+        if serial in table:
+            raise ValueError(f"duplicate AMR camera serial: {serial!r}")
+
+        table[serial] = topic
+    return table
+
+
+def amr_stream_topic(camera_topic, stream):
+    """카메라 토픽과 고른 영상으로 ROS 영상 토픽 이름을 만든다(예: /amr1/camera + depth → /amr1/camera/depth_image)."""
+    return f"{camera_topic}/{AMR_STREAMS[stream]}"
+
+
+def depth_closeness(depth, near_m=DEPTH_RANGE_M[0], far_m=DEPTH_RANGE_M[1]):
+    """깊이 영상(m, 실수 2차원)을 가까울수록 큰 0~255 밝기(uint8)로 바꾼다. numpy만 쓴다.
+
+    near 이하(-inf 포함)는 255, far 이상(+inf 포함)은 0, 값이 없는 칸(NaN)은 0(가장 먼 색)으로 칠한다.
+    16비트 정수 깊이(mm)는 m로 바꿔 쓴다.
+    """
+    import numpy as np
+
+    if not 0 <= near_m < far_m:
+        raise ValueError(f"bad depth range: {near_m}..{far_m}")
+
+    values = np.asarray(depth)
+    if values.ndim != 2:
+        raise ValueError(f"depth image must be 2-D, got shape {values.shape}")
+    meters = values.astype(np.float64) / 1000.0 if values.dtype == np.uint16 else values.astype(np.float64)
+
+    # 0(먼 쪽)~1(가까운 쪽) 비율. NaN은 먼저 먼 쪽으로 바꿔 경고 없이 자른다
+    ratio = (far_m - np.nan_to_num(meters, nan=far_m, posinf=far_m, neginf=near_m)) / (far_m - near_m)
+    return np.rint(np.clip(ratio, 0.0, 1.0) * 255.0).astype(np.uint8)
+
+
+class AmrViewSubscriptions:
+    """이동 로봇 카메라 ROS 구독을 대시보드 선택(SET_AMR_VIEW)에 맞춘다. 구독은 늘 0개 또는 1개다.
+
+    ``update(선택)``의 선택은 (일련번호, 영상) 또는 None(끔)이다. 선택이 바뀌면 이전 구독을 먼저 지우고
+    ``on_unsubscribed(이전 선택)``(중계기 표시 캐시 지우기)을 부른 뒤 새 구독을 만든다. 표에 없는 일련번호나
+    모르는 영상은 끈 것으로 본다(요청 검사는 중계기가 먼저 한다).
+    ``subscribe(일련번호, 영상, 토픽)``은 구독 손잡이를, ``unsubscribe(손잡이)``는 지우기를 맡는다(ROS에서는
+    create_subscription·destroy_subscription, 시험에서는 가짜). update()는 ROS 실행기 타이머 스레드가 부르고
+    active()는 영상 콜백·시험 스레드도 읽으므로 상태는 락 하나로 지킨다.
+    """
+
+    def __init__(self, cameras, subscribe, unsubscribe, on_unsubscribed=None):
+        self.cameras = dict(cameras)
+        self._subscribe = subscribe
+        self._unsubscribe = unsubscribe
+        self._on_unsubscribed = on_unsubscribed
+        self._lock = threading.Lock()
+        self._active = None
+        self._handle = None
+
+    def update(self, wanted):
+        """구독을 선택에 맞추고 바뀐 것을 [((일련번호, 영상), "subscribe" 또는 "unsubscribe")]로 돌려준다."""
+        if wanted is not None and (wanted[0] not in self.cameras or wanted[1] not in AMR_STREAMS):
+            wanted = None
+        changes = []
+
+        with self._lock:
+            if wanted == self._active:
+                return changes
+
+            if self._handle is not None:
+                old, handle = self._active, self._handle
+                self._active, self._handle = None, None
+                self._unsubscribe(handle)
+                if self._on_unsubscribed is not None:
+                    self._on_unsubscribed(old)
+                changes.append((old, "unsubscribe"))
+
+            if wanted is not None:
+                serial, stream = wanted
+                self._handle = self._subscribe(serial, stream, amr_stream_topic(self.cameras[serial], stream))
+                self._active = wanted
+                changes.append((wanted, "subscribe"))
+
+        return changes
+
+    def active(self):
+        """지금 구독 중인 (일련번호, 영상) 또는 None."""
+        with self._lock:
+            return self._active
+
+    def close(self):
+        """종료 정리: 남은 구독을 지운다(표시 캐시는 중계기가 함께 닫히므로 건드리지 않는다)."""
+        with self._lock:
+            handle, self._handle, self._active = self._handle, None, None
+
+        if handle is not None:
+            self._unsubscribe(handle)
+
+
 def fallback_period_s(every_frame=False):
     """Fallback timer period: 0.1 s (one substitute per tick, #379), or 0.02 s with every_frame (#426) so each
     A-numbered link image (about 25 per real second in Gazebo) can go out."""
@@ -410,8 +527,11 @@ def fallback_metadata(run_id, numbers, stamp_sec, stamp_nanosec, frame_id):
 class LatestFrameServer:
     """Keep only each channel/variant's newest packet; accept D's link-variant request."""
 
-    def __init__(self, host, port, run_id=None, fallback=None):
+    def __init__(self, host, port, run_id=None, fallback=None, amr_serials=()):
         self.fallback = fallback or CenterFallback(0.0)
+        # 이동 로봇 카메라: 아는 일련번호(빈 값이면 SET_AMR_VIEW를 모두 무시)와 지금 접속한 D의 선택
+        self._amr_serials = frozenset(amr_serials)
+        self._amr_view = None
         self._lock = threading.Lock()
         self._latest: dict[tuple[str, str], bytes] = {}
         self._revision: dict[tuple[str, str], int] = {}
@@ -423,11 +543,11 @@ class LatestFrameServer:
         self._center_source = None
         self._center_order = None
         self._retired_center_runs = deque(maxlen=32)
-        self._rx_count = {name: 0 for name in CAMERAS}
+        self._rx_count = {name: 0 for name in COUNT_CHANNELS}
         self._center_rx_count = 0
         self._handoff_rx_count = 0
         self._handoff_selected_count = 0
-        self._tx_count = {name: 0 for name in CAMERAS}
+        self._tx_count = {name: 0 for name in COUNT_CHANNELS}
         self._listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self._listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self._listener.bind((host, port))
@@ -437,7 +557,7 @@ class LatestFrameServer:
         threading.Thread(target=self._send, daemon=True).start()
 
     def offer(self, channel, packet, variant="raw"):
-        if channel not in CAMERAS:
+        if channel not in CAMERAS and channel != AMR_CHANNEL:
             raise ValueError(f"unknown camera channel: {channel}")
         if channel != "link" and variant != "raw":
             raise ValueError("only the link channel supports detect/center variants")
@@ -566,11 +686,58 @@ class LatestFrameServer:
         with self._lock:
             return self._client is not None
 
+    def amr_view(self):
+        """지금 접속한 D가 고른 이동 로봇 영상 (일련번호, 영상) 또는 None(끔·접속 없음)."""
+        with self._lock:
+            return self._amr_view
+
+    def select_amr_view(self, view):
+        """이동 로봇 영상 선택을 바꾼다. 바뀌면 이전 영상 캐시를 바로 지워 새 선택에 옛 영상이 가지 않게 한다."""
+        with self._lock:
+            changed = view != self._amr_view
+            self._amr_view = view
+            if changed:
+                self._drop_amr_frame_locked()
+
+        state = "끔" if view is None else f"serial={view[0]} stream={view[1]}"
+        print(f"[C 영상] 이동 로봇 영상 선택 적용 {state}", flush=True)
+        return changed
+
+    def _drop_amr_frame_locked(self):
+        """이동 로봇 영상 캐시를 지운다(락을 잡은 채 부른다). 끄기·바꾸기·D 교대 뒤 옛 영상을 다시 보내지 않게."""
+        key = (AMR_CHANNEL, "raw")
+        if self._latest.pop(key, None) is not None:
+            self._revision[key] = self._revision.get(key, 0) + 1
+
+    def _parse_amr_view(self, request):
+        """SET_AMR_VIEW 요청을 검사해 (True, 선택)을 돌려준다. 받지 않을 요청이면 (False, None).
+
+        켜기: {"type","serial","stream"} 키만, serial은 아는 일련번호, stream은 color·depth.
+        끄기: {"type","serial"} 키만, serial은 null. 그 밖(모르는 일련번호·영상, 여분 키)은 받지 않는다.
+        """
+        keys = set(request)
+        serial = request.get("serial")
+
+        if keys == {"type", "serial"} and serial is None:
+            return True, None
+        if (keys == {"type", "serial", "stream"} and isinstance(serial, str) and serial in self._amr_serials
+                and isinstance(request.get("stream"), str) and request["stream"] in AMR_STREAMS):
+            return True, (serial, request["stream"])
+        return False, None
+
     def _handle_request(self, line, address):
         try:
             request = json.loads(line.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError):
             print(f"[C 영상] 잘못된 표시 요청 무시 address={address}", flush=True)
+            return
+        if isinstance(request, dict) and request.get("type") == AMR_VIEW_REQUEST:
+            ok, view = self._parse_amr_view(request)
+            if not ok:
+                print(f"[C 영상] 지원하지 않는 이동 로봇 영상 요청 무시 address={address} "
+                      f"serial={str(request.get('serial'))[:40]!r} stream={str(request.get('stream'))[:16]!r}", flush=True)
+                return
+            self.select_amr_view(view)
             return
         if (not isinstance(request, dict)
                 or request.get("type") != "SET_DISPLAY_VARIANT"
@@ -609,8 +776,11 @@ class LatestFrameServer:
             pass
         finally:
             with self._lock:
+                # 지금 D가 끊겼을 때만 이동 로봇 영상도 끈다(밀려난 예전 D의 끝은 새 D 선택을 건드리지 않는다)
                 if self._client is client:
                     self._client = None
+                    self._amr_view = None
+                    self._drop_amr_frame_locked()
             try:
                 client.close()
             except OSError:
@@ -624,12 +794,14 @@ class LatestFrameServer:
             elapsed = now - previous
             previous = now
             with self._lock:
-                rx, self._rx_count = self._rx_count, {name: 0 for name in CAMERAS}
+                rx, self._rx_count = self._rx_count, {name: 0 for name in COUNT_CHANNELS}
                 center_rx, self._center_rx_count = self._center_rx_count, 0
                 handoff_rx, self._handoff_rx_count = self._handoff_rx_count, 0
                 handoff_selected, self._handoff_selected_count = self._handoff_selected_count, 0
-                tx, self._tx_count = self._tx_count, {name: 0 for name in CAMERAS}
-            rates = " ".join(f"{name}:rx={rx[name]/elapsed:.1f},tx={tx[name]/elapsed:.1f}" for name in CAMERAS)
+                tx, self._tx_count = self._tx_count, {name: 0 for name in COUNT_CHANNELS}
+            # 이동 로봇 카메라 표가 있을 때만 amr 칸을 붙인다(없으면 예전 줄 그대로)
+            shown = COUNT_CHANNELS if self._amr_serials else tuple(CAMERAS)
+            rates = " ".join(f"{name}:rx={rx[name]/elapsed:.1f},tx={tx[name]/elapsed:.1f}" for name in shown)
             fb = self.fallback.take_counts()
             fb_tx = fb["fallback_tx"] - fallback_prev
             fallback_prev = fb["fallback_tx"]
@@ -653,7 +825,10 @@ class LatestFrameServer:
                 return
             client.settimeout(1.0)
             with self._lock:
+                # 새 D는 이동 로봇 영상 끈 상태로 시작한다(밀려난 D의 선택을 물려받지 않음)
                 old, self._client = self._client, client
+                self._amr_view = None
+                self._drop_amr_frame_locked()
             if old:
                 try:
                     old.shutdown(socket.SHUT_RDWR)
@@ -669,7 +844,7 @@ class LatestFrameServer:
         while not self._stop.wait(0.01):
             with self._lock:
                 client = self._client
-                keys = [("link", self._selected_link_variant), ("gripper", "raw"), ("fixed", "raw")]
+                keys = [("link", self._selected_link_variant), ("gripper", "raw"), ("fixed", "raw"), (AMR_CHANNEL, "raw")]
                 packets = [(key, self._latest[key], self._revision[key]) for key in keys
                            if key in self._latest and self._revision[key] != sent_revision.get(key, 0)]
             if client is None:
@@ -680,7 +855,7 @@ class LatestFrameServer:
                 active_client = client
                 sent_revision.clear()
                 with self._lock:
-                    keys = [("link", self._selected_link_variant), ("gripper", "raw"), ("fixed", "raw")]
+                    keys = [("link", self._selected_link_variant), ("gripper", "raw"), ("fixed", "raw"), (AMR_CHANNEL, "raw")]
                     packets = [(key, self._latest[key], self._revision[key]) for key in keys if key in self._latest]
             for key, packet, revision in packets:
                 try:
@@ -740,6 +915,9 @@ def build_parser():
     parser.add_argument("--aux-cameras", choices=AUX_CAMERA_MODES, default="on-demand",
                         help="#747: on-demand(default) subscribes the gripper/fixed cameras only while D is connected; "
                              "always keeps them subscribed from start (previous behaviour)")
+    parser.add_argument("--amr-cameras", default=None,
+                        help="이동 로봇 카메라 표 serial=/camera_topic[,…] (예: amr_1=/amr1/camera). 주지 않으면 환경 변수 "
+                             f"{AMR_CAMERAS_ENV}, 그것도 비면 이동 로봇 영상 없음(예전 동작)")
     parser.add_argument("--center-fallback-legacy", action="store_true",
                         help=f"#426: the #379 substitute ({LEGACY_FALLBACK_STALE_S} s wait, one per 0.1 s, newest A "
                              "numbers); an explicit --center-fallback-s / --[no-]center-fallback-every-frame still wins")
@@ -769,6 +947,11 @@ def main():
         parser.error("--quality must be between 1 and 100")
     if not args.center_fallback_s >= 0:
         parser.error("--center-fallback-s must be >= 0")
+    try:
+        amr_table = parse_amr_cameras(args.amr_cameras if args.amr_cameras is not None
+                                      else os.environ.get(AMR_CAMERAS_ENV, ""))
+    except ValueError as exc:
+        parser.error(f"--amr-cameras: {exc}")
     import cv2
     import rclpy
     from cv_bridge import CvBridge
@@ -779,7 +962,8 @@ def main():
 
     run_id = str(uuid.uuid4())
     relay = LatestFrameServer(args.host, args.port, run_id,
-                              fallback=CenterFallback(args.center_fallback_s, every_frame=args.center_fallback_every_frame))
+                              fallback=CenterFallback(args.center_fallback_s, every_frame=args.center_fallback_every_frame),
+                              amr_serials=amr_table)
     try:
         handoff_ingress = HandoffIngress(relay, args.handoff_host, args.handoff_port)
     except OSError:
@@ -787,7 +971,7 @@ def main():
         raise
     threading.Thread(target=relay.report_rates, daemon=True).start()
     bridge = CvBridge()
-    sequences = {channel: 0 for channel in CAMERAS}
+    sequences = {channel: 0 for channel in COUNT_CHANNELS}
     # /b/results and CenterOverlay use separate ROS topics. Join them by the complete
     # B frame identity and retain only a small bounded set while the topics race.
     center_result_cache = {}
@@ -886,6 +1070,35 @@ def main():
                 node.get_logger().warning(f"{channel} frame dropped: {exc}")
         return node.create_subscription(Image, topic, on_image, qos_profile_sensor_data)
 
+    def subscribe_amr(serial, stream, topic):
+        """이동 로봇 영상 하나를 구독한다. 깊이는 가까울수록 밝게 칠해 JPEG로 보낸다(범위는 메타에 싣는다)."""
+        def on_amr_image(message):
+            # 선택을 바꾼 뒤 이미 꺼낸 예전 영상이 새 선택 자리에 들어가지 않게 한다
+            if relay.amr_view() != (serial, stream):
+                return
+            relay.note_received(AMR_CHANNEL)
+            try:
+                if stream == "depth":
+                    depth = bridge.imgmsg_to_cv2(message, desired_encoding="passthrough")
+                    image = cv2.applyColorMap(depth_closeness(depth), cv2.COLORMAP_MAGMA)
+                else:
+                    image = bridge.imgmsg_to_cv2(message, desired_encoding="bgr8")
+                ok, encoded = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, args.quality])
+                if not ok:
+                    return
+                sequences[AMR_CHANNEL] += 1
+                seq = sequences[AMR_CHANNEL]
+                meta = {"channel": AMR_CHANNEL, "variant": "raw", "source_id": AMR_SOURCE_ID, "image_seq": seq,
+                        "generation": 0, "calibration_id": None, "run_id": run_id, "capture_generation": 0,
+                        "detector_config_id": "raw-camera-v1", "job_seq": seq, "serial": serial, "stream": stream,
+                        "stamp_sec": int(message.header.stamp.sec), "stamp_nanosec": int(message.header.stamp.nanosec)}
+                if stream == "depth":
+                    meta["depth_near_m"], meta["depth_far_m"] = DEPTH_RANGE_M
+                relay.offer(AMR_CHANNEL, pack_packet(meta, encoded.tobytes()), variant="raw")
+            except Exception as exc:
+                node.get_logger().warning(f"{AMR_CHANNEL} {serial} {stream} frame dropped: {exc}")
+        return node.create_subscription(Image, topic, on_amr_image, qos_profile_sensor_data)
+
     def on_center_overlay(message):
         # CenterOverlay carries the annotated image and the B frame identity in one ROS message.
         # Only accepted frame messages have a displayable image; status/end markers have no frame.
@@ -969,6 +1182,9 @@ def main():
                                          mode=args.aux_cameras,
                                          on_unsubscribed=lambda channel: relay.clear_cached_frame(channel, "raw"))
     aux_cameras.update(relay.client_connected())
+    # 이동 로봇 카메라: D가 고른 차량·영상 하나만 구독한다(끄면·D가 끊기면 구독과 표시 캐시를 지움)
+    amr_views = AmrViewSubscriptions(amr_table, subscribe_amr, node.destroy_subscription,
+                                     on_unsubscribed=lambda _view: relay.clear_cached_frame(AMR_CHANNEL, "raw"))
 
     def update_link_input_subscription():
         selected = relay.selected_link_variant()
@@ -1026,6 +1242,10 @@ def main():
             state = "재개" if change == "subscribe" else "중지(표시 캐시 지움)"
             print(f"[C 영상] {channel} 입력 구독 {state}: D 접속={relay.client_connected()}", flush=True)
 
+        for (serial, stream), change in amr_views.update(relay.amr_view()):
+            state = "시작" if change == "subscribe" else "중지(표시 캐시 지움)"
+            print(f"[C 영상] 이동 로봇 영상 구독 {state}: serial={serial} stream={stream}", flush=True)
+
     def send_center_fallback():
         """center 대체(#379): 기한이 지났고 새 A 번호와 링크 원본이 있으면 원본을 center 이름표로 보낸다.
 
@@ -1059,7 +1279,8 @@ def main():
     subscription_control_timer = node.create_timer(0.1, update_input_subscriptions)
     fallback_timer = node.create_timer(fallback_period_s(args.center_fallback_every_frame), send_center_fallback)
     print(f"[C 영상] {CAMERAS} + B center={args.center_topic} -> {args.host}:{args.port} 대기 중 · "
-          f"link variant 기본값=raw · 보조 카메라 구독={args.aux_cameras}", flush=True)
+          f"link variant 기본값=raw · 보조 카메라 구독={args.aux_cameras}"
+          + (f" · 이동 로봇 카메라={amr_table}" if amr_table else ""), flush=True)
     try:
         rclpy.spin(node)
     except (KeyboardInterrupt, ExternalShutdownException):
@@ -1074,6 +1295,7 @@ def main():
         handoff_ingress.close()
         relay.close()
         aux_cameras.close()
+        amr_views.close()
         subscriptions.clear()
         node.destroy_node()
         rclpy.try_shutdown()

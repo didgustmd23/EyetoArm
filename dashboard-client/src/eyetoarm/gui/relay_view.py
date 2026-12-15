@@ -8,6 +8,10 @@
 │   {"type":"SET_DISPLAY_VARIANT","channel":"link","variant":...} + LF 를    │
 │   보낸다(임시 형식, C 와 합의 전). 해당 영상 수신으로 확인한다: 고른 종류의│
 │   ETV1 JPEG 프레임이 와야 화면에 보인다(다른 종류 링크 프레임 무시).        │
+│ [이동 로봇 카메라] 영상 창이 열려 있을 때만 차량 한 대·영상 하나를 고른다. │
+│   {"type":"SET_AMR_VIEW","serial":...,"stream":"color"|"depth"} + LF,     │
+│   끌 때 {"type":"SET_AMR_VIEW","serial":null}. 재접속하면 다시 보낸다.     │
+│   amr 채널 패킷은 메타 serial·stream(깊이는 칠한 범위)을 함께 넘긴다.       │
 │ [B 결과] C 가 center 프레임 메타에 B 선택 결과(result)를 실어 보낼 때만    │
 │   그 프레임과 키가 같은 결과를 넘긴다(C 시제품, 2026-11-23). 무효화 사건은  │
 │   아직 받지 않는다. 결과·무효화를 지어내지 않는다.                           │
@@ -26,6 +30,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import math
 import struct
 import time
 from collections import deque
@@ -41,7 +46,10 @@ MAX_PACKET = 8 * 1024 * 1024          # C display_relay.MAX_PACKET 과 같다
 MAX_META = 16 * 1024                  # 메타 JSON 상한. C 현재 메타는 300바이트 안팎
 MAX_PIXELS = 4096 * 4096              # 해독 전에 그림 크기를 확인해 큰 할당을 막는다
 DEFAULT_PORT = 47092
-CHANNELS = {"link": "gz_link", "gripper": "gz_gripper", "fixed": "gz_fixed"}
+CHANNELS = {"link": "gz_link", "gripper": "gz_gripper", "fixed": "gz_fixed", "amr": "gz_amr"}
+AMR_CHANNEL = "amr"
+AMR_STREAMS = ("color", "depth")
+AMR_VIEW_REQUEST = "SET_AMR_VIEW"
 LINK_SOURCE = CHANNELS["link"]
 VARIANTS = ("raw", "detect", "center")
 INT_KEYS = ("image_seq", "generation", "capture_generation", "job_seq")
@@ -110,9 +118,36 @@ def parse_metadata(raw: bytes) -> tuple[str, dict]:
     if "capture_stamp_ns" in meta and (type(stamp) is not int or stamp < 0):
         raise PacketError("capture_stamp_ns 가 0 이상 정수가 아님")
     envelope["capture_stamp_ns"] = stamp
+    if channel == AMR_CHANNEL:
+        envelope.update(_amr_metadata(meta))
     if "result" in meta:   # 검사는 수신기(_take_result)가 한다. 결과가 틀려도 영상 패킷은 살린다
         envelope["result"] = meta["result"]
     return channel, envelope
+
+
+def _amr_metadata(meta: dict) -> dict:
+    """amr 채널 추가 키: serial·stream(필수), 촬영 시각 stamp_sec·stamp_nanosec, 깊이 칠한 범위(depth 만, 필수)."""
+    serial, stream = meta.get("serial"), meta.get("stream")
+    if not _text(serial, 64):
+        raise PacketError("amr serial 오류")
+    if not isinstance(stream, str) or stream not in AMR_STREAMS:
+        raise PacketError(f"amr stream {stream!r:.20} 불허")
+    out = {"serial": serial, "stream": stream, "stamp_sec": None, "stamp_nanosec": None,
+           "depth_near_m": None, "depth_far_m": None}
+
+    for key in ("stamp_sec", "stamp_nanosec"):
+        value = meta.get(key)
+        if key in meta and (type(value) is not int or not 0 <= value < 2 ** 53):
+            raise PacketError(f"{key} 가 0 이상 정수가 아님")
+        out[key] = value
+
+    if stream == "depth":
+        near, far = meta.get("depth_near_m"), meta.get("depth_far_m")
+        numbers = all(type(v) in (int, float) and math.isfinite(v) for v in (near, far))
+        if not numbers or not 0 <= near < far:
+            raise PacketError("amr 깊이 범위 오류")
+        out.update(depth_near_m=float(near), depth_far_m=float(far))
+    return out
 
 
 class EtvParser:
@@ -205,6 +240,9 @@ class RelayViewReceiver(QObject):
         self.run_id: str | None = None
         self._selected_variant: str | None = None  # 연결이 끊겨도 마지막 사용자 선택은 유지한다
         self.requested_variant: str | None = None   # 이 연결에서 마지막으로 보낸 링크 요청(송신만, C 적용 미확인)
+        # 이동 로봇 영상 선택 (일련번호, 영상) 또는 None. 연결이 끊겨도 남겨 재접속 때 다시 보낸다
+        self._amr_view: tuple[str, str] | None = None
+        self.amr_view_sent = False   # 이 연결에서 지금 선택을 보냈는지(끄기는 보낼 필요가 없을 때 False)
         self._retired: deque[str] = deque(maxlen=RETIRED_RUNS)
         # 링크 생산자 실행(source_run_id) 추적. 연결·종류·relay run 리셋과 따로 두고 주소 변경에서만 버린다
         self._link_source_run: str | None = None
@@ -312,6 +350,37 @@ class RelayViewReceiver(QObject):
         self.requested_variant = variant
         return True
 
+    @property
+    def amr_view(self) -> tuple[str, str] | None:
+        """지금 고른 이동 로봇 영상 (일련번호, 영상) 또는 None."""
+        return self._amr_view
+
+    def request_amr_view(self, serial: str | None, stream: str | None = None) -> bool:
+        """이동 로봇 영상 선택을 기억하고 연결됐으면 바로 보낸다. serial None 은 끄기. 미연결·쓰기 실패면 False.
+
+        선택은 연결이 끊겨도 남아 재접속 때 다시 보낸다(_on_connected). 끄기는 연결 중일 때만 보낸다:
+        중계는 접속이 끊기거나 새로 붙으면 스스로 끄므로 재접속 때 끄기를 다시 보낼 까닭이 없다."""
+        if serial is None:
+            view, request = None, {"type": AMR_VIEW_REQUEST, "serial": None}
+        else:
+            if not _text(serial, 64) or stream not in AMR_STREAMS:
+                raise ValueError(f"amr 선택 {serial!r:.40}/{stream!r:.20} 불허")
+            view, request = (serial, stream), {"type": AMR_VIEW_REQUEST, "serial": serial, "stream": stream}
+        self._amr_view = view
+        self.amr_view_sent = False
+        if self.state != "connected":
+            return False
+
+        line = json.dumps(request, separators=(",", ":")).encode("utf-8") + b"\n"
+        if self._socket.write(line) != len(line):
+            # 일부만 들어갔다면 다음 줄과 붙지 않게 끊고 재접속한다(재접속 때 선택을 다시 보냄)
+            self._last_error = "이동 로봇 영상 요청 송신 실패"
+            self._parser.last_error = ""
+            self._drop()
+            return False
+        self.amr_view_sent = True
+        return True
+
     def reset_link(self) -> None:
         """링크 표시 종류를 바꿨다: 쌓인 링크 패킷과 링크 순번·확인 기록을 버린다.
 
@@ -335,6 +404,7 @@ class RelayViewReceiver(QObject):
         self._pending.clear()
         self._reset_confirmation()   # 새 연결의 첫 패킷은 C 캐시일 수 있다
         self.requested_variant = None
+        self.amr_view_sent = False
         self._set_state("connecting")
         self._connect_deadline.start()
         self._socket.connectToHost(QHostAddress(self.host), self.port)
@@ -344,6 +414,8 @@ class RelayViewReceiver(QObject):
         self._set_state("connected")
         if self._selected_variant is not None and self.requested_variant is None:
             self.request_variant(self._selected_variant)
+        if self._amr_view is not None and self.state == "connected":   # 링크 요청 실패로 끊겼으면 보내지 않는다
+            self.request_amr_view(*self._amr_view)
 
     def _on_connect_timeout(self) -> None:
         if self.state == "connecting":
