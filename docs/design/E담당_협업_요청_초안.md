@@ -65,6 +65,7 @@
 | 0.2 (담당자 A 회신 EA-15) | 2026-12-14 | 담당자 A가 EA-15에 회신(A 확인 2026-12-14): 1번·2번 모두 E 판단이 맞음. 다리는 라이다 평면에 걸리는 것이 설계이고 기본으로 켜진 다리 지우기 필터로 지움(충돌 감시는 `scan_filtered`, AMCL만 `scan`), 들기 판 높이에 겹치는 것은 라이다 겉모양뿐이고 파레트 밑면과의 틈은 0.017 m. main `d4758f8`에 #464 시험 파일만 넣어 35개 통과. 3번 #464는 A가 머지(A 결정 2026-12-14) |
 | 0.2 (E 회신 E-29~E-31) | 2026-12-15 | §9에 A 요청 E-29(충전소 하나를 두 대가 나눠 쓰기)·E-30(충전 순번 기다리는 곳·양보)·E-31(길 구간 점유) 회신: 12/16 시연본(이동 로봇 한 대)에는 넣지 않고, 두 대를 쓰기로 정해지면 넣음. 넣을 때는 E-31 7번 단순안(물류 구역 전체에 한 대씩)부터 |
 | 0.2 (E 회신 E-28) | 2026-12-15 | §9에 A 요청 E-28(실행 전체 자동 복구 상한에 성공한 것까지 셈) 회신: 1~5번 동의, 6번은 결과를 기다리는 시도를 「쓴 것」으로 잡아 두고 성공하면 되돌림. 12/16 시연본에는 넣지 않고 시연 뒤 고침(시연은 자동 복구 꺼짐이 기본) |
+| 0.2 (E 요청 EA-16·ED-07) | 2026-12-15 | §3에 EA-16(그리퍼 모델 두 벌의 카메라 주기 15·40이 달라 `test_gripper_one_third` 실패), §6에 ED-07(D 시험 실패: 정답 자료 경로 격리 위반, 화면 문구 2건, 150·200 % 확대 잘림, 시험 격리 `VERSION_12`). E가 main `0d01f8f`에서 저장소 시험을 돌려 찾음 |
 
 **표기:** 계획 §3 규칙 2에 따라 글자 A~E는 사람(담당자)을 가리킵니다. 「C 실행 관리자」·「`get_run`」처럼 1~3주차 부품 이름에 붙은 글자는 이름의 일부이며, 4~5주차에 그 부품을 고치는 쪽은 그 기능의 담당자입니다(예: C 실행 관리자 → 로봇 실행 기능 → 담당자 A). 요청 ID는 `E` + 받는 담당자 글자 + 번호입니다.
 
@@ -95,7 +96,7 @@
 
 **우선 회신 요청 (12/2까지, 계획 §8 「계약 미결은 12/2까지」):** EA-01, EA-02, EA-03, EA-06, EC-01, EC-02, ED-01, EX-01, EX-02. 나머지는 12/3~12/6 기능 단독 구현 중에 정해도 됩니다.
 
-## 3. 담당자 A(로봇 실행)에게 요청 (15건)
+## 3. 담당자 A(로봇 실행)에게 요청 (16건)
 
 ### EA-01 `get_run` 조회에 잠금·복구 필드 추가
 
@@ -680,6 +681,24 @@
   - `simulation/models/amr_lowdeck/model.sdf` 72~76행(라이다 겉모양: 높이 0.06 m, 길이 0.016 m), 56행(겉모양만 겹친다는 주석).
 - **영향 담당:** A(#464 머지). E는 시험 결과만 봅니다.
 
+### EA-16 그리퍼 모델 두 벌의 카메라 주기가 달라 시험 1개가 실패 (모델 시험, 2026-12-15)
+
+- **현상:** 12/15 E가 main `0d01f8f`에서 저장소 pytest를 돌리니 `tests/integration/test_gripper_one_third.py::GripperOneThird::test_both_descriptions_expand_identically`가 실패합니다. 이 시험은 시뮬레이션 모델과 MoveIt 설정의 `ur5e_2f85.urdf.xacro`를 펼친 결과가 같아야 한다고 봅니다. 두 벌의 카메라 `update_rate`가 다릅니다.
+
+  | 파일 | `update_rate` |
+  |---|---|
+  | `simulation/models/ur5e_2f85/link_camera.urdf.xacro` 30행, `gripper_rgbd_camera.urdf.xacro` 35행 | 15 |
+  | `robot_ws/src/ur5e_moveit_config/config/link_camera.urdf.xacro` 30행, `gripper_rgbd_camera.urdf.xacro` 35행 | 40 |
+
+- **원인(E 추정):** 커밋 `370b7e2`(12/12, 통합 실행 부하 줄이기 묶음 #741·#747·#752·#754)가 시뮬레이션 쪽만 15로 바꾸고 MoveIt 설정 쪽은 40으로 남았습니다. 12/15 전체 통합시험 보고서 §2의 「카메라 15 Hz」가 지금 기본값입니다.
+- **요청:** 둘 중 하나를 정해 주세요.
+  1. MoveIt 설정 쪽 두 파일도 15로 맞춘다.
+  2. 두 벌이 달라도 되면, 시험에서 카메라 주기를 비교 대상에서 뺀다.
+- **재현:** ROS 환경(`source /opt/ros/jazzy/setup.bash`, `source robot_ws/install/setup.bash`)에서 `PYTHONPATH=src python3 -m pytest tests/integration/test_gripper_one_third.py -q`.
+- **제안 기한:** 시연 뒤. 시연 동작에는 영향이 없고 시험 결과만 바뀝니다.
+- **미회신 영향:** 저장소 pytest에 실패 1건이 남아 새 결함과 구별하기 어렵습니다.
+- **영향 담당:** A(모델). E는 시험 결과만 봅니다.
+
 ## 4. 담당자 B(인식·주행)에게 요청 (6건)
 
 ### EB-01 놓을 상자 표에 맞춘 색 상자 관측
@@ -1031,7 +1050,7 @@ E가 공유한 예제 기준으로 새 최대 개수가 현재 개수 이하이�
 
 최종 통합시험에서 복구 뒤 첫 동작의 추종 오차와 실패 재현 여부, C의 `~/recover_run` 요청 접수·응답 시각, E의 수락 결과를 함께 확인한 뒤 오차 한도와 재복구 허용 여부를 다시 회신하겠습니다. 이번 회신은 시험 전 임시 판단이며 결함 해결이나 통합 검증 완료를 뜻하지 않습니다.
 
-## 6. 담당자 D(지도·좌표)에게 요청 (6건)
+## 6. 담당자 D(지도·좌표)에게 요청 (7건)
 
 ### ED-01 자리 목록과 예비(`STAGE`) 자리
 
@@ -1196,6 +1215,28 @@ E가 D `layout.yaml` v0을 직접 읽도록 코드를 바꾸면서 D의 질문([
 
 - **판정:** 선택지 1(전체 `tests/unit` 실행에서도 `dashboard-client/src` 모듈을 쓰도록 격리)로 수정 완료했습니다.
 - **구체안:** `tests/support/d_dashboard_path.py`(`use_dashboard_src`)를 추가하고 `eyetoarm.tcp.protocol`을 쓰는 D 단위 시험(`test_d_client_day1~3.py`)이 `eyetoarm.*` import 전에 이를 호출하도록 고쳤습니다. `PYTHONPATH=src` 환경에서 다른 시험이 `src/eyetoarm/tcp/protocol.py`를 먼저 로드해도, `eyetoarm.tcp.protocol`과 오염된 `eyetoarm.gui*` 캐시를 비워 `dashboard-client/src`의 `VERSION_12` 모듈을 불러옵니다. `tests/unit/test_d_dashboard_path_isolation.py` 회귀 시험으로 검증했습니다.
+
+### ED-07 D 시험 실패: 정답 자료 경로, 화면 문구, 확대 잘림, 시험 격리 (2026-12-15)
+
+- **배경:** 12/15 E가 main `0d01f8f`에서 저장소 pytest를 돌렸습니다. D 시험은 저장소 밖 venv(`PySide6-Essentials` 6.12.0, requirements.txt와 같은 판)에서 `QT_QPA_PLATFORM=offscreen`으로 돌렸습니다. Windows conda 환경이 아니므로 글꼴·화면 크기에 따라 3번은 결과가 다를 수 있습니다.
+- **현상:**
+  1. **정답 자료 경로(PySide6 없이도 실패):** `tests/unit/test_ground_truth_isolation.py::test_runtime_has_no_ground_truth_paths`가 `dashboard-client/src/eyetoarm/gui/window.py` 3039행 `DEFAULT_LAYOUT_PATH = "evaluation/logistics/map_coords/warehouse_slam_v1/nav2/candidate_layout.yaml"`(#847, 커밋 `93de8b6` 12/15)을 「실행 코드가 `evaluation/`을 참조함」으로 잡습니다.
+  2. **화면 문구 2건:** `tests/integration/test_d_gui.py`
+     - `test_operate_cards_fit_minimum_and_default_window_and_real_mode_stays_unknown`: 시험은 「C 팔 진행 대기 · 너트 도착은 E 수량 기준」을 기대하는데 화면은 「분류 진행 계약 미승인 · 실제 C 미확인」입니다.
+     - `test_operate_stage_card_shows_source_part_arrival_and_failure`: 설명에 「도착 확인과 팔 복귀는 별개」가 없습니다.
+  3. **확대 잘림:** `tests/integration/test_d_gui_accessibility.py::GuiAccessibilityScale::test_150_and_200_percent_keep_text_unclipped_and_status_not_color_only`. 1180×760 창에서 「C가 확인한 단계만 강조…」 `QLabel`이 잘립니다.
+  4. **시험 격리(ED-06과 같은 종류):** `test_d_client.py`·`test_d_gui.py`·`test_d_gui_accessibility.py`를 한 번에 돌리면 `test_d_gui_accessibility.py`의 `GuiAccessibilityWindow` 3건이 `AttributeError: module 'eyetoarm.tcp.protocol' has no attribute 'VERSION_12'`(`client.py` 206행)로 실패합니다. 파일 하나씩 돌리면 통과합니다. `tests/integration`의 D 시험은 ED-06에서 만든 `use_dashboard_src`를 쓰지 않습니다.
+     - 저장소 `tests/` 전체(PySide6 없음)에서는 `test_d_client.py::Readiness::test_callback_exceptions_do_not_stop_rx_or_reconnect`가 「`eyetoarm.tcp` ERROR 로그 없음」으로 한 번 실패했고, 혼자 돌리면 통과했습니다. 같은 원인인지는 확인하지 않았습니다.
+- **요청:**
+  - 1번: 기본 배치 파일 경로를 `client.json`(`map.layout_path`)으로만 받거나, 정답 자료가 아닌 곳으로 옮기거나, 이 파일이 정답 자료가 아니면 시험 규칙에 예외로 적어 주세요.
+  - 2·3번: 화면과 시험 중 어느 쪽이 맞는지 정해 한쪽을 맞춰 주세요. 3번은 D Windows 환경에서도 실패하는지 확인해 주세요.
+  - 4번: `tests/integration`의 D 시험도 `use_dashboard_src`로 격리해 주세요.
+- **재현:**
+  - 1번: `PYTHONPATH=src python3 -m pytest tests/unit/test_ground_truth_isolation.py -q`
+  - 2~4번: `QT_QPA_PLATFORM=offscreen PYTHONPATH=src python -m pytest tests/integration/test_d_client.py tests/integration/test_d_gui.py tests/integration/test_d_gui_accessibility.py -q` → 6건 실패. 파일 하나씩 돌리면 2·3번의 3건만 실패.
+- **제안 기한:** 시연 뒤. 2·3번은 시연 화면 문구·확대와 관련되므로, 시연 전에 보실 수 있으면 봐 주세요.
+- **미회신 영향:** 저장소 pytest에 실패가 남아 새 결함과 구별하기 어렵습니다.
+- **영향 담당:** D(화면·시험). E는 시험 결과만 봅니다.
 
 ## 7. 공통 (여러 담당) 요청 (2건)
 
