@@ -7,14 +7,16 @@ SimpleNonChargingDock). 그래서 마지막 방향은 제어기(k_phi)가 얼마
 줄 spin 한도(heading_tolerance_rad 2°)만큼 어긋날 수 있다.
 
 하는 일: 내려놓기 바로 전(도킹·칸 들어가기 뒤, drop 전) 로봇이 멈춘 뒤 방향 차를 재고, 한도를 넘으면 그 차만큼
-제자리 spin으로 되돌린다. 돈 뒤 다시 재서 한도 안이면 끝, 아니면 정한 횟수까지 다시 돈다.
+제자리 spin으로 되돌린다. 돈 뒤 다시 재서 설명에 남긴다. 기본은 한 번만 돈다(#854): 다시 돌면 잰 값 흔들림과
+spin 넘침 안의 차를 쫓아 반대로 돌아 오락가락했다(Gazebo 12-15).
 
 - 방향 차 = 로봇 방향 − 자리 방향(라디안, ±π로 감음). spin 각 = −방향 차.
 - 잴 곳: 셀이면 레일 인식기(b_rail_dock_detector.py)가 낸 자리 자세의 방향(로봇 기준이라 AMCL 방향 오차가 없음)을
   먼저 쓰고, 없으면 멈춘 뒤 AMCL 방향과 자리 θ의 차. 출하장은 레일이 없어 AMCL만.
 - 바로잡기는 내려놓기를 막지 않는다(전에는 바로잡지 않고 내렸으므로). 잴 수 없음·상한 넘음·spin 실패는 설명에 남기고
   그대로 내린다. 상한(max_correction_rad)을 넘는 차는 잰 값이 의심스러워 돌지 않는다.
-- 같은 방향으로만 줄여 가므로 들린 파레트 귀퉁이가 레일 쪽으로 더 나가지 않는다(어긋난 각이 줄수록 귀퉁이 x가 줄어듦).
+- 들린 파레트 귀퉁이가 레일 쪽으로 더 나가지 않는다: 어긋난 각이 줄수록 귀퉁이 x가 줄어든다. spin이 넘쳐 반대쪽으로
+  넘어가도 넘친 각(Gazebo 0.4~1.1°)이 처음 각보다 작으면 귀퉁이 x는 처음보다 작다.
 """
 from __future__ import annotations
 
@@ -33,13 +35,16 @@ SOURCE_AMCL = 'AMCL'
 
 @dataclass(frozen=True)
 class AlignConfig:
-    """방향 바로잡기 기준(가안, Gazebo 확인 전)."""
+    """방향 바로잡기 기준(#854에서 Gazebo 12-15 결과로 한도·횟수 조정)."""
 
-    # 이 안이면 돌지 않음. 목표 1° 이하에서 spin 넘침(모의 계산 약 0.2°, B-24)을 빼고 남긴 값
-    tolerance_rad: float = math.radians(0.5)
+    # 이 안이면 돌지 않음. 잰 값 흔들림(레일은 멈춰도 약 0.8° 간격으로 뜀, AMCL은 참과 최대 0.5° 차)보다 커야
+    # 한다. 0.5°였을 때는 흔들림 안의 차를 쫓아 반대로 다시 돌았다(Gazebo 12-15, #854)
+    tolerance_rad: float = math.radians(1.0)
     # 이보다 크면 잰 값이 의심스러워 돌지 않음(도킹 결과 실측 최대 4.4°, amr_nav2_params.yaml k_phi 주석)
     max_correction_rad: float = math.radians(5.0)
-    tries: int = 2                     # 최대 spin 횟수(처음 한 번 + 다시 한 번). 0이면 재기만 함
+    # 최대 spin 횟수. 1이면 한 번 돌고 다시 재서 설명만 남김(#854: 작은 각 spin이 0.4~1.1° 더 돌아 두 번째 spin은
+    # 부호를 바꿔 돌았음). 0이면 재기만 함
+    tries: int = 1
     spin_time_allowance_s: float = 10.0
 
     def __post_init__(self):

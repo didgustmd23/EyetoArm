@@ -1,7 +1,8 @@
 """내려놓기 전 방향 바로잡기 시험(#850).
 
 셀 내려놓기 도킹은 거리만 보고 끝나 방향이 남고(시뮬 3.8°·1.3°), 파레트는 로봇 방향을 따라 놓인다. 도킹·칸 들어가기 뒤,
-drop 전에 방향 차를 재(셀은 레일 인식 → AMCL, 출하 칸은 AMCL) 한도(0.5°) 밖이면 그만큼 제자리 spin으로 되돌린다.
+drop 전에 방향 차를 재(셀은 레일 인식 → AMCL, 출하 칸은 AMCL) 한도(1.0°, #854) 밖이면 그만큼 제자리 spin으로 한 번
+되돌린다.
 바로잡기는 내려놓기를 막지 않는다(못 재거나 못 돌아도 설명만 남기고 전처럼 내림).
 """
 import math
@@ -27,11 +28,12 @@ CFG = AlignConfig()
 class Turntable:
     """방향만 있는 가짜 로봇: measure는 (방향 − 목표), spin은 방향을 돌린다(넘침 비율 overshoot)."""
 
-    def __init__(self, heading_deg, target_deg=0.0, overshoot=0.0, spin_ok=True):
-        """처음 방향·목표 방향(도), spin 넘침 비율(0.1 = 10% 더 돎), spin 결과."""
+    def __init__(self, heading_deg, target_deg=0.0, overshoot=0.0, spin_ok=True, extra_deg=0.0):
+        """처음 방향·목표 방향(도), spin 넘침 비율(0.1 = 10% 더 돎), spin 결과, 각에 상관없이 더 도는 각(도)."""
         self.heading = DEG(heading_deg)
         self.target = DEG(target_deg)
         self.overshoot = overshoot
+        self.extra = DEG(extra_deg)
         self.spin_ok = spin_ok
         self.spins = []
         self.measures = 0
@@ -46,17 +48,17 @@ class Turntable:
         self.spins.append((round(math.degrees(angle), 3), allowance))
         if not self.spin_ok:
             return Outcome(False, 'spin 실패: error_code=711')
-        self.heading += angle * (1.0 + self.overshoot)
+        self.heading += angle * (1.0 + self.overshoot) + math.copysign(self.extra, angle)
         return Outcome(True, 'spin 성공')
 
 
 # ---------------------------------------------------------------- 설정
 
 def test_default_config_values():
-    """기본 한도 0.5°, 상한 5°, spin 2회까지, spin 시간 여유 10 s."""
-    assert math.isclose(CFG.tolerance_rad, DEG(0.5))
+    """기본 한도 1.0°, 상한 5°, spin 1회까지, spin 시간 여유 10 s(#854)."""
+    assert math.isclose(CFG.tolerance_rad, DEG(1.0))
     assert math.isclose(CFG.max_correction_rad, DEG(5.0))
-    assert CFG.tries == 2 and CFG.spin_time_allowance_s == 10.0
+    assert CFG.tries == 1 and CFG.spin_time_allowance_s == 10.0
 
 
 @pytest.mark.parametrize('kwargs', [
@@ -71,15 +73,16 @@ def test_bad_config_rejected(kwargs):
 
 # ---------------------------------------------------------------- align_heading
 
-def test_within_tolerance_does_not_spin():
-    """방향 차가 한도(0.5°) 안이면 돌지 않고 한 번만 잰다."""
-    robot = Turntable(0.4)
+@pytest.mark.parametrize('heading', [0.4, 0.6, -0.7, 0.95, -1.0])
+def test_within_tolerance_does_not_spin(heading):
+    """방향 차가 한도(1.0°, 경계 포함) 안이면 돌지 않고 한 번만 잰다(Gazebo SHIP_1 AMCL −0.6°, CELL_2 레일 −0.1° 등)."""
+    robot = Turntable(heading)
     note = align_heading(robot.measure, robot.spin, CFG)
     assert robot.spins == [] and robot.measures == 1
-    assert '한도 안' in note and '+0.4°' in note
+    assert '한도 안' in note and f'{heading:+.1f}°' in note
 
 
-@pytest.mark.parametrize('heading', [3.8, 1.3, -2.6, 0.6])
+@pytest.mark.parametrize('heading', [3.8, 1.3, -2.6, -1.2])
 def test_observed_errors_are_corrected_with_one_spin(heading):
     """시뮬에서 본 3.8°·1.3° 등은 그 차만큼 반대로 한 번 돌아 0으로 맞추고, 다시 재서 끝낸다."""
     robot = Turntable(heading)
@@ -99,9 +102,9 @@ def test_overshoot_within_tolerance_stops_after_one_spin():
 
 
 def test_large_overshoot_retries_with_smaller_spins_and_converges():
-    """spin이 크게 넘쳐도(30%) 남은 차가 줄어드는 방향이라 두 번째 spin은 더 작고 한도 안으로 들어온다."""
+    """횟수를 2로 올린 설정이면: spin이 크게 넘쳐도(30%) 두 번째 spin은 더 작고 한도(0.5°) 안으로 들어온다."""
     robot = Turntable(4.0, overshoot=0.30)
-    note = align_heading(robot.measure, robot.spin, CFG)
+    note = align_heading(robot.measure, robot.spin, AlignConfig(tolerance_rad=DEG(0.5), tries=2))
     assert len(robot.spins) == 2
     assert abs(robot.spins[1][0]) < abs(robot.spins[0][0])
     assert abs(math.degrees(robot.heading)) <= 0.5
@@ -109,11 +112,36 @@ def test_large_overshoot_retries_with_smaller_spins_and_converges():
 
 
 def test_stops_after_tries_even_if_still_outside():
-    """spin이 늘 두 배로 넘쳐 계속 반대쪽으로 벗어나도 정한 횟수(2회)만 돌고 그대로 내린다(끝없이 오락가락하지 않음)."""
+    """spin이 두 배로 넘쳐 반대쪽 한도 밖으로 벗어나도 정한 횟수(기본 1회)만 돌고 그대로 내린다(오락가락하지 않음)."""
     robot = Turntable(2.0, overshoot=1.0)
     note = align_heading(robot.measure, robot.spin, CFG)
-    assert len(robot.spins) == 2 and robot.measures == 3
-    assert '한도' in note and '밖' in note and '그대로 내림' in note
+    assert len(robot.spins) == 1 and robot.measures == 2
+    assert 'spin 1회 뒤에도' in note and '밖' in note and '그대로 내림' in note
+
+
+@pytest.mark.parametrize('heading, extra, after', [
+    (-1.72, 0.65, 0.65),     # Gazebo SHIP_2: −1.72°에서 +1.15° 요청이 +1.80° 돎
+    (1.87, 0.33, -0.33),     # Gazebo CELL_1: +1.87°에서 레일 +1.97°, 돈 뒤 −0.33°
+    (-1.04, 1.1, 1.1),       # Gazebo SHIP_1: +0.6° 요청이 +1.65° 돎(1.1° 더)
+])
+def test_small_angle_overshoot_spins_once_and_stops(heading, extra, after):
+    """작은 각 spin이 0.3~1.1° 더 돌아 반대 부호로 넘어가도 한 번만 돌고 멈춘다(Gazebo 12-15에서 두 번째 spin이 부호를 바꿔 돌던 것)."""
+    robot = Turntable(heading, extra_deg=extra)
+    note = align_heading(robot.measure, robot.spin, CFG)
+    assert robot.spins == [(-heading, 10.0)] and robot.measures == 2
+    assert math.isclose(math.degrees(robot.heading), after, abs_tol=1e-9)
+    if abs(after) <= 1.0:
+        assert note.endswith('spin 1회') and f'{after:+.1f}°' in note
+    else:
+        assert 'spin 1회 뒤에도' in note and '그대로 내림' in note
+
+
+def test_overshoot_never_spins_back_with_defaults():
+    """기본값이면 넘침이 커도(1.5°) 반대 방향 spin은 없다: 요청한 spin의 부호가 모두 같다."""
+    for heading in (1.2, -1.2, 2.5, -4.0):
+        robot = Turntable(heading, extra_deg=1.5)
+        align_heading(robot.measure, robot.spin, CFG)
+        assert len(robot.spins) == 1 and robot.spins[0][0] == -heading
 
 
 def test_above_max_correction_does_not_spin():
@@ -159,11 +187,11 @@ def test_spin_failure_or_exception_stops_and_reports():
 
 
 def test_error_is_wrapped_before_comparing():
-    """방향 차가 ±π 근처로 들어와도(359°) 감아서 −1°로 본다."""
+    """방향 차가 ±π 근처로 들어와도(358°) 감아서 −2°로 본다."""
     spins = []
-    align_heading(lambda: Measurement(DEG(359.0), SOURCE_AMCL),
+    align_heading(lambda: Measurement(DEG(358.0), SOURCE_AMCL),
                   lambda a, s: spins.append(round(math.degrees(a), 3)) or Outcome(False, '끝'), CFG)
-    assert spins == [1.0]
+    assert spins == [2.0]
 
 
 # ---------------------------------------------------------------- make_measure
