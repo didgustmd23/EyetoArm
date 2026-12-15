@@ -48,6 +48,53 @@ def label(text: str, role: str = "Dim", wrap: bool = False) -> QLabel:
     return widget
 
 
+class LinesLabel(QLabel):
+    """줄 수가 정해진 안내 글. 높이는 lines 줄로 고정하고 줄바꿈하지 않는다.
+
+    글이 바뀌어 줄 수가 달라져도 위젯 높이가 그대로라 위아래 칸(지도 등)의 크기가 흔들리지 않는다.
+    줄이 칸보다 길면 끝을 「…」로 줄이고, 전체 글은 풍선 도움말로 보인다. 넘치는 줄은 그리지 않는다.
+    text()는 줄이기 전 전체 글을 돌려준다.
+    """
+
+    def __init__(self, text: str, lines: int, role: str = "Caption") -> None:
+        super().__init__(text)
+        self.setObjectName(role)
+        self.setWordWrap(False)
+        self._lines = lines
+        self.setToolTip(text)
+        # 가로는 글 길이와 무관하게 칸 폭을 따른다(긴 글이 창을 넓히지 않게)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self._fit_height()
+
+    def setText(self, text: str) -> None:  # noqa: N802
+        """글을 바꾸고 전체 글을 풍선 도움말에도 둔다. 높이는 바꾸지 않는다."""
+        super().setText(text)
+        self.setToolTip(text)
+
+    def changeEvent(self, event) -> None:  # noqa: N802
+        """글꼴(테마 QSS)이 바뀌면 줄 높이를 다시 맞춘다."""
+        super().changeEvent(event)
+        if event.type() in (event.Type.FontChange, event.Type.StyleChange):
+            self._fit_height()
+
+    def _fit_height(self) -> None:
+        """lines 줄 높이 + 위아래 여백으로 높이를 고정한다."""
+        margins = self.contentsMargins()
+        self.setFixedHeight(self._lines * self.fontMetrics().lineSpacing() + margins.top() + margins.bottom())
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        """줄마다 칸 폭에 맞춰 끝을 줄여 그린다."""
+        area = self.contentsRect()
+        metrics = self.fontMetrics()
+        with QPainter(self) as painter:
+            painter.setFont(self.font())
+            painter.setPen(self.palette().color(self.foregroundRole()))
+            for index, line in enumerate(self.text().split("\n")[:self._lines]):
+                row = QRect(area.left(), area.top() + index * metrics.lineSpacing(), area.width(), metrics.lineSpacing())
+                elided = metrics.elidedText(line, Qt.TextElideMode.ElideRight, area.width())
+                painter.drawText(row, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), elided)
+
+
 class FeedbackPill(QPushButton):
     """알약 버튼 + 누름·응답 대기·결과 표시. 화면 장식일 뿐 송신 여부·C 상태 판단과 무관하다(motion 규칙 1~4).
 

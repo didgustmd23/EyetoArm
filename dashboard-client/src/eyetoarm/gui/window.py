@@ -59,21 +59,27 @@ if not __package__:
     from pathlib import Path
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from PySide6.QtCore import QIODevice, QPoint, QPointF, QRect, QSaveFile, QSettings, Qt, QTimer
-from PySide6.QtGui import QImage, QKeySequence, QShortcut
+from PySide6.QtCore import QIODevice, QPoint, QPointF, QRect, QRectF, QSaveFile, QSettings, Qt, QTimer
+from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QPolygonF, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox, QPushButton, QScrollArea, QStackedWidget,
+    QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QSizePolicy, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox, QPushButton, QScrollArea, QStackedWidget,
     QVBoxLayout, QWidget,
 )
 
 from eyetoarm.gui import motion, theme
 from eyetoarm.gui.client import ACK_METRIC_BOUNDARY
 from eyetoarm.gui.gz_view_relay import DEFAULT_PORT as VIEW_PORT
-from eyetoarm.gui.logistics import SCENES, LogisticsDisplay, OrderRoute, load_example_status, map_robot_poses
-from eyetoarm.gui.map_view import StaticMap
+from eyetoarm.gui.logistics import (
+    SCENES, LogisticsDisplay, OrderRoute, PalletCard, RobotCard, load_example_status, map_robot_poses,
+)
+from eyetoarm.gui.map_overlay import LayoutTable, RobotColors, build_overlay, load_layout, robot_color, split_route_segments
+from eyetoarm.gui.map_view import PALLET_LEVEL_COLOR, StaticMap
 from eyetoarm.gui.relay_view import DEFAULT_PORT as RELAY_PORT
+from eyetoarm.gui.status_view import (
+    AlertTracker, FinishedTasks, open_task_rows, ready_chip_text, run_state_view, task_selector_text,
+)
 from eyetoarm.gui.widgets import (
-    Card, DisplayStage, KeyHint, NavRail, PageZoom, RingProgress, StageStrip, StatusChip, ThemeWipe, TrafficTable, label, pill,
+    Card, DisplayStage, KeyHint, LinesLabel, NavRail, PageZoom, RingProgress, StageStrip, StatusChip, ThemeWipe, TrafficTable, label, pill,
 )
 from eyetoarm.tcp.protocol import MoveTarget
 
@@ -108,6 +114,668 @@ ARM_REASON_LABELS = {
 }
 
 
+# ── 이동 로봇 칩(#844) ─────────────────────────────────────────────────────
+# 배터리 단계별 색(theme 이름). warn은 주황 강조색, 값 없음·오래된 상태는 회색
+ROBOT_LEVEL_COLOR = {"ok": "OK", "warn": "NEAR_INK", "low": "FAIL", "unknown": "IDLE"}
+
+
+def _ink_on(face: str) -> str:
+    """색 면 위 글자 색: 밝은 면이면 검정, 어두운 면이면 흰색."""
+    color = QColor(face)
+    luminance = 0.299 * color.red() + 0.587 * color.green() + 0.114 * color.blue()
+    return "#111318" if luminance > 150 else "#FFFFFF"
+
+
+def _robot_level_color(level: str) -> str:
+    """배터리 단계를 현재 테마 색으로 바꾼다. 모르는 단계는 회색."""
+    return getattr(theme, ROBOT_LEVEL_COLOR.get(level, "IDLE"))
+
+
+class BatteryIcon(QWidget):
+    """작은 배터리 그림. 잔량만큼 단계 색으로 채운다. 값이 없으면 빈 몸통만 그린다."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._pct: float | None = None
+        self._level = "unknown"
+        self.setFixedSize(30, 16)
+
+    def set_value(self, pct: float | None, level: str) -> None:
+        """잔량(0~100 또는 None)과 색 단계를 바꾸고 다시 그린다."""
+        self._pct, self._level = pct, level
+        self.update()
+
+    def paintEvent(self, _event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        # 몸통 테두리와 오른쪽 꼭지
+        body = QRectF(0.75, 0.75, self.width() - 5.5, self.height() - 1.5)
+        painter.setPen(QPen(QColor(theme.DIM), 1.5))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRoundedRect(body, 3.0, 3.0)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(theme.DIM))
+        painter.drawRoundedRect(QRectF(body.right() + 1.0, body.center().y() - 3.0, 2.5, 6.0), 1.0, 1.0)
+
+        # 잔량 채움. 0보다 크면 최소 한 줄은 보이게 한다
+        if self._pct is not None and self._pct > 0.0:
+            inner = body.adjusted(2.5, 2.5, -2.5, -2.5)
+            width = max(1.5, inner.width() * min(self._pct, 100.0) / 100.0)
+            painter.setBrush(QColor(_robot_level_color(self._level)))
+            painter.drawRoundedRect(QRectF(inner.left(), inner.top(), width, inner.height()), 1.5, 1.5)
+
+
+class RobotChip(QFrame):
+    """로봇 한 대의 세 줄 칩: (1) 점·이름·주행·주문 (2) 배터리 그림·잔량·충전 (3) 위치."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setObjectName("RobotChip")
+        self._card: RobotCard | None = None
+        self._color_index: int | None = None   # 로봇 고유 색 번호(#848). 없으면 옛 회색 테두리
+
+        # 첫 줄: 점 · 이름 · 주행·주문 · (연결 글) · (비상정지)
+        self.dot = QLabel("●")
+        self.name = QLabel()
+        self.status = QLabel()
+        self.estop = QLabel("비상정지")
+        first = QHBoxLayout()
+        first.setSpacing(6)
+        for widget in (self.dot, self.name, self.status, self.estop):
+            first.addWidget(widget)
+        first.addStretch(1)
+
+        # 둘째 줄: 배터리 그림 · 잔량 % · 충전
+        self.battery = BatteryIcon()
+        self.percent = QLabel()
+        self.charge = QLabel()
+        second = QHBoxLayout()
+        second.setSpacing(8)
+        second.addWidget(self.battery, 0, Qt.AlignmentFlag.AlignVCenter)
+        second.addWidget(self.percent, 0, Qt.AlignmentFlag.AlignVCenter)
+        second.addWidget(self.charge, 0, Qt.AlignmentFlag.AlignVCenter)
+        second.addStretch(1)
+
+        # 셋째 줄: 위치
+        self.position = QLabel()
+
+        for widget in (self.dot, self.name, self.status, self.estop, self.percent, self.charge, self.position):
+            widget.setTextFormat(Qt.TextFormat.PlainText)
+        column = QVBoxLayout(self)
+        column.setContentsMargins(12, 8, 14, 9)
+        column.setSpacing(3)
+        column.addLayout(first)
+        column.addLayout(second)
+        column.addWidget(self.position)
+
+    def set_card(self, card: RobotCard, color_index: int | None = None) -> None:
+        """칩 값을 바꾼다. 접근성 이름·풍선 도움말에는 기존 한 줄 요약 글(로봇 이름 포함)을 넣는다."""
+        self._card = card
+        self._color_index = color_index
+        self.name.setText(card.serial)
+        status_parts = [card.connection] if card.connection else []
+        self.status.setText(" · ".join(["", *status_parts, card.motion, card.order]))
+        self.estop.setVisible(card.estop)
+
+        self.battery.set_value(card.battery_pct, card.level)
+        self.percent.setText("배터리 미확인" if card.battery_pct is None else f"{card.battery_pct:.0f}%")
+        if card.stale or card.connection:
+            self.charge.setText("충전 미확인")
+        else:
+            self.charge.setText("충전 중" if card.charging else "충전 안 함")
+        self.position.setText(f"위치 {card.position}" if card.position else card.position_note)
+
+        self.setAccessibleName(card.summary)
+        self.setToolTip(card.summary)
+        self.refresh_theme()
+
+    def refresh_theme(self) -> None:
+        """현재 테마 색으로 칩 테두리·글자 색을 다시 건다. 오래된 상태면 칩 전체를 회색으로 낮춘다."""
+        card = self._card
+        stale = card is None or card.stale
+        level_color = _robot_level_color(card.level if card else "unknown")
+        text = theme.IDLE if stale else theme.TEXT
+        dim = theme.IDLE if stale else theme.DIM
+
+        # 로봇 고유 색(#848): 왼쪽 굵은 막대·테두리·이름표 바탕. 오래된·끊긴 로봇은 왼쪽 막대만 원래 색
+        robot = robot_color(self._color_index, theme.name) if self._color_index is not None else None
+        offline = stale or bool(card is not None and card.connection)
+        if robot is None:
+            self.setStyleSheet(f"QFrame#RobotChip {{ background: {theme.SURFACE_2}; border: 1px solid {theme.LINE};"
+                               f" border-radius: {theme.RADIUS_SMALL}px; }}")
+            self.name.setStyleSheet(f"color: {text}; font-size: 13px; font-weight: 800;")
+        else:
+            edge = theme.LINE if offline else robot
+            self.setStyleSheet(f"QFrame#RobotChip {{ background: {theme.SURFACE_2}; border: 1px solid {edge};"
+                               f" border-left: 5px solid {robot}; border-radius: {theme.RADIUS_SMALL}px; }}")
+            if offline:
+                self.name.setStyleSheet(f"color: {text}; background: {theme.SURFACE}; border: 1px solid {theme.LINE};"
+                                        " border-radius: 9px; padding: 0px 7px; font-size: 13px; font-weight: 800;")
+            else:
+                ink = _ink_on(robot)
+                self.name.setStyleSheet(f"color: {ink}; background: {robot}; border: 1px solid {robot};"
+                                        " border-radius: 9px; padding: 0px 7px; font-size: 13px; font-weight: 800;")
+        self.dot.setStyleSheet(f"color: {level_color}; font-size: 11px;")
+        self.dot.setVisible(robot is None)   # 색 이름표가 있으면 점은 겹치는 표시라 숨긴다
+        self.status.setStyleSheet(f"color: {dim}; font-size: 12px; font-weight: 600;")
+        self.estop.setStyleSheet(f"color: {theme.FAIL}; font-size: 12px; font-weight: 800;")
+        if card is not None and card.battery_pct is None:
+            self.percent.setStyleSheet(f"color: {dim}; font-size: 13px; font-weight: 700;")
+        else:
+            self.percent.setStyleSheet(f"color: {level_color}; font-size: 22px; font-weight: 800;")
+        self.charge.setStyleSheet(f"color: {dim}; font-size: 12px; font-weight: 600;")
+        self.position.setStyleSheet(f"color: {dim}; font-size: 11px; font-weight: 600;")
+        self.battery.update()
+
+
+class RobotChipRow(QWidget):
+    """E 서버 연결 칸의 로봇 칩 줄. 칩은 가로로 놓고, 대수가 바뀔 때만 칩을 더하거나 뺀다."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.chips: list[RobotChip] = []
+        self._row = QHBoxLayout(self)
+        self._row.setContentsMargins(0, 2, 0, 0)
+        self._row.setSpacing(8)
+        self._row.addStretch(1)
+
+    def set_cards(self, cards: tuple[RobotCard, ...], colors: dict[str, int | None] | None = None) -> None:
+        """칩 수를 cards 수에 맞추고 각 칩 값을 바꾼다. 빈 튜플이면 칩을 모두 뺀다. colors는 로봇 이름 → 색 번호."""
+        while len(self.chips) > len(cards):
+            chip = self.chips.pop()
+            self._row.removeWidget(chip)
+            # deleteLater는 이벤트 루프가 돌 때 지우므로, 그 전까지 옛 칩이 남아 보이지 않게 바로 숨긴다
+            chip.hide()
+            chip.deleteLater()
+        while len(self.chips) < len(cards):
+            chip = RobotChip()
+            self._row.insertWidget(len(self.chips), chip)
+            self.chips.append(chip)
+
+        for chip, card in zip(self.chips, cards):
+            chip.set_card(card, (colors or {}).get(card.serial))
+        self.setVisible(bool(cards))
+
+
+# ── 적재함 파레트 칸(#845) ─────────────────────────────────────────────────
+# 파레트 상태 배지 색과 상자 막대 색(theme 이름)
+PALLET_BADGE_COLOR = PALLET_LEVEL_COLOR   # 지도 파레트 네모(#847)와 같은 표를 쓴다
+BIN_BAR_COLOR = {"ok": "OK", "warn": "NEAR", "full": "FAIL", "unknown": "IDLE"}
+BIN_COUNT_COLOR = {"ok": "TEXT", "warn": "NEAR_INK", "full": "FAIL", "unknown": "TEXT"}   # 개수 글자 색
+BIN_LEGEND = "막대 색: 초록 여유 · 주황 80% 이상 · 빨강 가득 참"
+
+
+def _theme_color(table: dict[str, str], level: str) -> str:
+    """등급을 표의 theme 이름으로 찾아 현재 테마 색으로 돌려준다. 모르는 등급은 회색."""
+    return getattr(theme, table.get(level, "IDLE"))
+
+
+def _badge_style(level: str) -> str:
+    """상태 배지(알약) 스타일. 회색 배지는 옅은 면에 보조 글자, 나머지는 색 면에 대비 글자."""
+    if level == "idle":
+        return (f"background: {theme.SURFACE_2}; color: {theme.DIM}; border: 1px solid {theme.LINE};"
+                " border-radius: 9px; padding: 1px 8px; font-size: 11px; font-weight: 700;")
+    ink = "#FFFFFF" if theme.name == "light" else theme.BG   # 라이트는 진한 색 면, 다크는 밝은 색 면
+    if level == "warn":
+        ink = theme.ON_ACCENT   # 주황 면은 밝아서 흰 글자 대비가 모자라므로 두 테마 모두 어두운 글자
+    face = _theme_color(PALLET_BADGE_COLOR, level)
+    # 테두리를 면과 같은 색으로 둔다. border: none이면 Qt가 둥근 모서리 없이 면을 칠한다
+    return (f"background: {face}; color: {ink}; border: 1px solid {face};"
+            " border-radius: 9px; padding: 1px 8px; font-size: 11px; font-weight: 700;")
+
+
+class BinBar(QWidget):
+    """상자 하나의 진행 막대. 바탕 홈 위에 count/max 만큼 등급 색으로 채운다. 값 이상이면 홈만 그린다."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._ratio: float | None = None
+        self._level = "unknown"
+        self._dim = False
+        self.setFixedHeight(10)
+        self.setMinimumWidth(60)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    def set_value(self, count, max_count, level: str, dim: bool) -> None:
+        """막대 값을 바꾼다. 등급이 unknown이면 채우지 않는다. dim이면 채움을 흐리게 그린다."""
+        self._ratio = None if level == "unknown" else min(count / max_count, 1.0)
+        self._level, self._dim = level, dim
+        self.update()
+
+    def paintEvent(self, _event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        radius = self.height() / 2.0
+
+        # 바탕 홈
+        painter.setBrush(QColor(theme.LINE))
+        painter.drawRoundedRect(QRectF(self.rect()), radius, radius)
+
+        # 채움. 운반 중 파레트는 흐리게
+        if self._ratio:
+            fill = QColor(_theme_color(BIN_BAR_COLOR, self._level))
+            if self._dim:
+                fill.setAlphaF(0.45)
+            painter.setBrush(fill)
+            width = max(self.height(), self.width() * self._ratio)
+            painter.drawRoundedRect(QRectF(0, 0, width, self.height()), radius, radius)
+
+
+class PalletPanel(QFrame):
+    """파레트 한 칸: 머리(이름·자리·상태 배지·가득 참 또는 거의 참 배지)와 상자마다 줄(부품·막대·n / max)."""
+
+    def __init__(self, bin_count: int) -> None:
+        super().__init__()
+        self.setObjectName("PalletPanel")
+        self._card: PalletCard | None = None
+
+        # 머리 줄
+        self.name = QLabel()
+        self.place = QLabel()
+        self.state_badge = QLabel()
+        self.full_badge = QLabel("가득 참")
+        self.near_full_badge = QLabel("거의 참")
+        header = QHBoxLayout()
+        header.setSpacing(8)
+        for widget in (self.name, self.place, self.state_badge, self.full_badge, self.near_full_badge):
+            header.addWidget(widget, 0, Qt.AlignmentFlag.AlignVCenter)
+        header.addStretch(1)
+
+        # 상자 줄: 부품 이름 · 막대 · 개수
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(6)
+        grid.setColumnStretch(1, 1)
+        self.parts: list[QLabel] = []
+        self.bars: list[BinBar] = []
+        self.counts: list[QLabel] = []
+        for row in range(bin_count):
+            part, bar, count = QLabel(), BinBar(), QLabel()
+            part.setMinimumWidth(52)
+            count.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            count.setMinimumWidth(56)
+            grid.addWidget(part, row, 0)
+            grid.addWidget(bar, row, 1, Qt.AlignmentFlag.AlignVCenter)
+            grid.addWidget(count, row, 2)
+            self.parts.append(part)
+            self.bars.append(bar)
+            self.counts.append(count)
+
+        for widget in (self.name, self.place, self.state_badge, self.full_badge, self.near_full_badge,
+                       *self.parts, *self.counts):
+            widget.setTextFormat(Qt.TextFormat.PlainText)
+        column = QVBoxLayout(self)
+        column.setContentsMargins(12, 9, 12, 10)
+        column.setSpacing(8)
+        column.addLayout(header)
+        column.addLayout(grid)
+
+    def set_card(self, card: PalletCard) -> None:
+        """칸 값을 바꾼다. 상자 수는 만들 때 정해지므로 같아야 한다. 접근성 이름에는 기존 상자 글을 넣는다."""
+        self._card = card
+        self.name.setText(f"파레트 {card.pallet_id}")
+        self.place.setText(card.on_robot or card.slot)
+        self.state_badge.setText(card.state_label)
+        self.full_badge.setVisible(card.full)
+        self.near_full_badge.setVisible(card.near_full)
+        for part, count, row in zip(self.parts, self.counts, card.bins):
+            part.setText(row.part)
+            count.setText(f"{row.count} / {row.max_count}")
+
+        self.setAccessibleName(card.summary or f"파레트 {card.pallet_id}")
+        self.setToolTip(card.summary)
+        self.refresh_theme()
+
+    def refresh_theme(self) -> None:
+        """현재 테마 색으로 칸을 다시 칠한다. 운반 중 파레트는 이름·부품·개수를 흐리게 한다."""
+        card = self._card
+        dim = card is not None and card.on_robot is not None
+        text = theme.IDLE if dim else theme.TEXT
+
+        self.setStyleSheet(f"QFrame#PalletPanel {{ background: {theme.SURFACE_2}; border: 1px solid {theme.LINE};"
+                           f" border-radius: {theme.RADIUS_SMALL}px; }}")
+        self.name.setStyleSheet(f"color: {text}; font-size: 14px; font-weight: 800;")
+        self.place.setStyleSheet(f"color: {theme.IDLE if dim else theme.DIM}; font-size: 11px; font-weight: 600;")
+        self.state_badge.setStyleSheet(_badge_style(card.state_level if card else "idle"))
+        self.full_badge.setStyleSheet(_badge_style("fail"))
+        self.near_full_badge.setStyleSheet(_badge_style("warn"))
+        if card is None:
+            return
+
+        for part, bar, count, row in zip(self.parts, self.bars, self.counts, card.bins):
+            part.setStyleSheet(f"color: {text}; font-size: 12px; font-weight: 600;")
+            number = text if dim else _theme_color(BIN_COUNT_COLOR, row.level)
+            count.setStyleSheet(f"color: {number}; font-size: 13px; font-weight: 800;")
+            bar.set_value(row.count, row.max_count, row.level, dim)
+
+
+class PalletPanelList(QWidget):
+    """적재함 현황 칸의 파레트 칸 목록과 막대 색 범례. 파레트 구성이 바뀔 때만 칸을 새로 만든다."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.panels: list[PalletPanel] = []
+        self._shape: tuple = ()
+        self._column = QVBoxLayout(self)
+        self._column.setContentsMargins(0, 0, 0, 0)
+        self._column.setSpacing(8)
+        self.legend = QLabel(BIN_LEGEND)
+        self.legend.setObjectName("Caption")
+        self._column.addWidget(self.legend)
+
+    def set_cards(self, cards: tuple[PalletCard, ...]) -> None:
+        """파레트 칸을 cards에 맞춘다. 파레트 이름·상자 수가 같으면 값만 바꾸고, 다르면 칸을 다시 만든다."""
+        shape = tuple((card.pallet_id, len(card.bins)) for card in cards)
+        if shape != self._shape:
+            for panel in self.panels:
+                self._column.removeWidget(panel)
+                # deleteLater 전까지 옛 칸이 남아 보이지 않게 바로 숨긴다
+                panel.hide()
+                panel.deleteLater()
+            self.panels = []
+            for index, card in enumerate(cards):
+                panel = PalletPanel(len(card.bins))
+                self._column.insertWidget(index, panel)
+                self.panels.append(panel)
+            self._shape = shape
+
+        for panel, card in zip(self.panels, cards):
+            panel.set_card(card)
+        self.setVisible(bool(cards))
+
+
+# ── 물류 관제 재배치(#846) ─────────────────────────────────────────────────
+
+# 운영 상태 큰 글 색(theme 이름). 회색은 큰 글이 읽히도록 보조 글자색(DIM)을 쓴다
+RUN_LEVEL_COLOR = {"ok": "OK", "warn": "ACCENT_INK", "fail": "FAIL", "idle": "DIM"}
+ALERT_BLINKS = 3            # 새 알림이 오면 테두리를 깜빡이는 횟수
+ALERT_BLINK_MS = 260        # 깜빡임 반 주기
+
+
+class LevelValue(QLabel):
+    """등급 색을 입힌 큰 값(#Value). 테마가 바뀌면 같은 등급의 새 색으로 다시 칠한다."""
+
+    def __init__(self, text: str) -> None:
+        super().__init__(text)
+        self.setObjectName("Value")
+        self.level = "idle"
+        self.refresh_theme()
+
+    def set_level(self, level: str) -> None:
+        """색 등급(ok·warn·fail·idle)을 바꾼다. 모르는 등급은 회색."""
+        if level != self.level:
+            self.level = level
+            self.refresh_theme()
+
+    def refresh_theme(self) -> None:
+        """현재 테마 색으로 글자색을 다시 건다."""
+        self.setStyleSheet(f"color: {_theme_color(RUN_LEVEL_COLOR, self.level)};")
+
+
+class AlertBanner(QFrame):
+    """헤더 아래 전체 폭 알림 띠. 상태는 alert(빨강) · none(알림 없음) · unknown(물류 상태 없음).
+
+    alert: 빨강 기운 바탕·테두리·왼쪽 막대, 경고 삼각형, 「알림 N건」, 줄마다 「내용 — 할 일」과 지난 시간.
+    none: 얇은 회색 띠, 초록 점, 「알림 없음」과 마지막 알림(있을 때만).
+    새 알림이 오면 blink()로 테두리를 ALERT_BLINKS번 깜빡이고 멈춘다(모션 줄이기면 깜빡이지 않는다).
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setObjectName("AlertBanner")
+        self.state = "unknown"
+        self._flash_left = 0          # 남은 깜빡임 반 주기 수
+        self._dim_border = False      # 깜빡임 중 테두리를 옅게 그리는 반 주기
+        self._blink_timer = QTimer(self, interval=ALERT_BLINK_MS)
+        self._blink_timer.timeout.connect(self._blink_step)
+
+        row = QHBoxLayout(self)
+        row.setContentsMargins(18, 6, 14, 6)
+        row.setSpacing(10)
+        self._mark = QWidget()        # 삼각형·점은 paintEvent가 이 자리에 그린다
+        self._mark.setFixedWidth(30)
+        row.addWidget(self._mark)
+
+        column = QVBoxLayout()
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(2)
+        head = QHBoxLayout()
+        head.setSpacing(10)
+        self.title = QLabel("")
+        self.title.setTextFormat(Qt.TextFormat.PlainText)
+        head.addWidget(self.title)
+        self.last = QLabel("")        # 알림 없음 때 「마지막 알림: …」
+        self.last.setObjectName("Caption")
+        self.last.setTextFormat(Qt.TextFormat.PlainText)
+        head.addWidget(self.last, 1)
+        column.addLayout(head)
+        self._rows = QGridLayout()
+        self._rows.setContentsMargins(0, 0, 0, 0)
+        self._rows.setHorizontalSpacing(16)
+        self._rows.setVerticalSpacing(2)
+        self._rows.setColumnStretch(0, 1)
+        column.addLayout(self._rows)
+        row.addLayout(column, 1)
+        self.lines: list[QLabel] = []
+        self.ages: list[QLabel] = []
+        self.set_unknown("물류 상태 수신 전 · 알림 확인 불가")
+
+    def set_alerts(self, rows: list[tuple[str, str]]) -> None:
+        """알림 줄 (내용 — 할 일, 지난 시간)을 보인다. rows가 비면 부르지 않는다(set_quiet 사용)."""
+        restyle = self.state != "alert" or len(rows) > len(self.lines)
+        self.state = "alert"
+        self.title.setText(f"알림 {len(rows)}건")
+        self.last.hide()
+        while len(self.lines) < len(rows):
+            line, age = QLabel(""), QLabel("")
+            line.setTextFormat(Qt.TextFormat.PlainText)
+            line.setWordWrap(True)
+            age.setObjectName("Caption")
+            age.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            self._rows.addWidget(line, len(self.lines), 0)
+            self._rows.addWidget(age, len(self.ages), 1)
+            self.lines.append(line)
+            self.ages.append(age)
+
+        for index, (line, age) in enumerate(zip(self.lines, self.ages)):
+            shown = index < len(rows)
+            line.setVisible(shown)
+            age.setVisible(shown)
+            if shown:
+                line.setText(rows[index][0])
+                age.setText(rows[index][1])
+        self.setAccessibleName(f"알림 {len(rows)}건: " + "; ".join(text for text, _age in rows))
+        if restyle:   # 250 ms마다 불리므로 상태·줄 수가 바뀔 때만 스타일을 다시 건다
+            self.refresh_theme()
+
+    def set_quiet(self, last_text: str) -> None:
+        """알림 없음. last_text는 「마지막 알림: … (n분 전 해결)」 또는 빈 글(본 적 없음)."""
+        self._show_single("none", "알림 없음", last_text)
+
+    def set_unknown(self, text: str) -> None:
+        """물류 상태가 없어 알림을 알 수 없다(알림 없음과 구분한다)."""
+        self._show_single("unknown", text, "")
+
+    def _show_single(self, state: str, title: str, last_text: str) -> None:
+        """한 줄 띠(알림 없음·확인 불가)로 바꾼다."""
+        if (self.state, self.title.text(), self.last.text()) == (state, title, last_text):
+            return   # 250 ms마다 불리므로 바뀐 것이 없으면 그대로 둔다
+        self.state = state
+        self._stop_blink()
+        self.title.setText(title)
+        self.last.setText(last_text)
+        self.last.setVisible(bool(last_text))
+        for widget in (*self.lines, *self.ages):
+            widget.hide()
+        self.setAccessibleName(f"{title}. {last_text}" if last_text else title)
+        self.refresh_theme()
+
+    def blink(self) -> None:
+        """새 알림 표시: 테두리를 몇 번 깜빡이고 멈춘다. 모션 줄이기면 테두리를 그대로 둔다."""
+        if motion.is_reduced() or self.state != "alert":
+            return
+        self._flash_left = ALERT_BLINKS * 2
+        self._dim_border = True
+        self._blink_timer.start()
+        self.update()
+
+    @property
+    def blinking(self) -> bool:
+        """깜빡이는 중인지(시험용)."""
+        return self._blink_timer.isActive()
+
+    def _blink_step(self) -> None:
+        """반 주기마다 테두리 진하기를 바꾼다. 다 깜빡이면 진한 테두리로 멈춘다."""
+        self._flash_left -= 1
+        self._dim_border = not self._dim_border and self._flash_left > 0
+        if self._flash_left <= 0:
+            self._stop_blink()
+        self.update()
+
+    def _stop_blink(self) -> None:
+        """깜빡임을 멈추고 진한 테두리로 둔다."""
+        self._blink_timer.stop()
+        self._flash_left = 0
+        self._dim_border = False
+
+    def refresh_theme(self) -> None:
+        """상태와 테마에 맞춰 글자 색·크기와 띠 높이를 다시 건다."""
+        alert = self.state == "alert"
+        color = theme.FAIL if alert else theme.TEXT if self.state == "none" else theme.DIM
+        size = 17 if alert else 13
+        self.title.setStyleSheet(f"color: {color}; font-size: {size}px; font-weight: 700;")
+        for line in self.lines:
+            line.setStyleSheet(f"color: {theme.TEXT}; font-size: 13px; font-weight: 600;")
+        self.layout().setContentsMargins(18, 8 if alert else 4, 14, 8 if alert else 4)
+        self._mark.setFixedHeight(30 if alert else 14)
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        """바탕·테두리·왼쪽 막대와 삼각형·점을 그린다."""
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+
+        if self.state == "alert":
+            fail = QColor(theme.FAIL)
+            face = QColor(fail)
+            face.setAlpha(46 if theme.name == "dark" else 26)
+            edge = QColor(fail)
+            if self._dim_border:
+                edge.setAlpha(60)
+            painter.setPen(QPen(edge, 2))
+            painter.setBrush(face)
+            painter.drawRoundedRect(rect, 10, 10)
+            # 왼쪽 막대
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(fail)
+            painter.drawRoundedRect(QRectF(rect.left(), rect.top(), 6, rect.height()), 3, 3)
+            # 경고 삼각형과 느낌표
+            mark = QRectF(self._mark.geometry())
+            side = min(mark.width(), mark.height(), 28.0)
+            center = mark.center()
+            top = QPointF(center.x(), center.y() - side / 2)
+            painter.drawPolygon(QPolygonF([top, QPointF(center.x() + side / 2, center.y() + side / 2),
+                                           QPointF(center.x() - side / 2, center.y() + side / 2)]))
+            painter.setPen(QPen(QColor("#FFFFFF"), 2.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.drawLine(QPointF(center.x(), center.y() - side * 0.12), QPointF(center.x(), center.y() + side * 0.2))
+            painter.drawPoint(QPointF(center.x(), center.y() + side * 0.36))
+        else:
+            painter.setPen(QPen(QColor(theme.LINE), 1))
+            painter.setBrush(QColor(theme.SURFACE_2))
+            painter.drawRoundedRect(rect, 8, 8)
+            mark = QRectF(self._mark.geometry())
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(theme.OK if self.state == "none" else theme.IDLE))
+            painter.drawEllipse(mark.center(), 5, 5)
+        painter.end()
+
+
+class TaskListView(QWidget):
+    """작업 목록: 위 「진행 중」(끝나지 않은 작업), 아래 「끝난 작업 (최근 순)」. 내용이 바뀔 때만 줄을 다시 만든다."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._column = QVBoxLayout(self)
+        self._column.setContentsMargins(0, 0, 4, 0)
+        self._column.setSpacing(4)
+        self.open_title = label("진행 중", "Caption")
+        self.done_title = label("끝난 작업 (최근 순)", "Caption")
+        self.open_rows: list[QFrame] = []
+        self.done_rows: list[QFrame] = []
+        self._badges: list[tuple[QLabel, str]] = []
+        self._shown: tuple = (None, None)
+        self._open_note = label("", "Caption", wrap=True)
+        self._done_note = label("", "Caption", wrap=True)
+        for widget in (self.open_title, self._open_note, self.done_title, self._done_note):
+            self._column.addWidget(widget)
+        self._column.addStretch(1)
+
+    def set_rows(self, open_rows: tuple | None, done_rows: tuple) -> None:
+        """open_rows가 None이면 지금 작업을 모른다(물류 상태 없음). done_rows는 대시보드가 쌓은 끝난 작업."""
+        if (open_rows, done_rows) == self._shown:
+            return
+        self._shown = (open_rows, done_rows)
+        for row in (*self.open_rows, *self.done_rows):
+            self._column.removeWidget(row)
+            row.hide()
+            row.deleteLater()
+        self._badges = []
+
+        self.open_rows = [self._make_row(item, True) for item in open_rows or ()]
+        self.done_rows = [self._make_row(item, False) for item in done_rows]
+        start = self._column.indexOf(self._open_note)
+        for offset, row in enumerate(self.open_rows):
+            self._column.insertWidget(start + 1 + offset, row)
+        start = self._column.indexOf(self._done_note)
+        for offset, row in enumerate(self.done_rows):
+            self._column.insertWidget(start + 1 + offset, row)
+
+        self._open_note.setText("물류 상태 없음 · 지금 작업 확인 불가" if open_rows is None else "진행 중인 작업 없음")
+        self._open_note.setVisible(not self.open_rows)
+        self._done_note.setText("대시보드를 켠 뒤 끝난 작업 없음")
+        self._done_note.setVisible(not self.done_rows)
+        lines = [item.line for item in (*(open_rows or ()), *done_rows)]
+        self.setAccessibleName("작업 목록: " + ("; ".join(lines) if lines else "작업 없음"))
+
+    def _make_row(self, item, current: bool) -> QFrame:
+        """한 줄: 상태 배지 · 작업 번호 · 이름 · 출발 → 도착 · 로봇 · 걸린 시간 또는 사유."""
+        row = QFrame()
+        row.setObjectName("TaskRowOpen" if current else "TaskRow")
+        line = QHBoxLayout(row)
+        line.setContentsMargins(8 if current else 2, 4 if current else 1, 8, 4 if current else 1)
+        line.setSpacing(8)
+        badge = QLabel(item.badge)
+        badge.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self._badges.append((badge, item.level))
+        line.addWidget(badge)
+        title = QLabel(f"{item.task_id}  {item.name}")
+        title.setTextFormat(Qt.TextFormat.PlainText)
+        title.setStyleSheet("font-weight: 700;" if current else "")
+        line.addWidget(title)
+        detail = label(" · ".join(part for part in (item.route, item.robot, item.detail) if part), "Caption")
+        detail.setTextFormat(Qt.TextFormat.PlainText)
+        line.addWidget(detail, 1)
+        row.setToolTip(item.line)
+        row.setAccessibleName(item.line)
+        self._paint_row(row, badge, item.level)
+        return row
+
+    def _paint_row(self, row: QFrame, badge: QLabel, level: str) -> None:
+        """배지 색과 진행 중 줄 바탕을 현재 테마로 칠한다."""
+        badge.setStyleSheet(_badge_style(level))
+        if row.objectName() == "TaskRowOpen":
+            row.setStyleSheet(f"QFrame#TaskRowOpen {{ background: {theme.SURFACE_2}; border: 1px solid {theme.LINE};"
+                              " border-radius: 8px; }")
+
+    def refresh_theme(self) -> None:
+        """배지·줄 바탕을 새 테마 색으로."""
+        for badge, level in self._badges:
+            self._paint_row(badge.parentWidget(), badge, level)
+
+
 class MainWindow(QMainWindow):
     def __init__(self, link, view, demo: bool = False, store=None, agent_status=None) -> None:
         super().__init__()
@@ -124,6 +792,15 @@ class MainWindow(QMainWindow):
         self._agent_max_dirty = False
         self._agent_auto_dirty = False
         self._agent_auto_target: bool | None = None
+        # 알림 띠·작업 목록(#846). 대시보드가 켜진 동안만 기억한다(GUI 스레드 전용)
+        self._alert_tracker = AlertTracker()
+        self._alert_items: tuple = ()
+        self._alerts_known = False          # 지금 알림 목록을 아는지(물류 상태가 있는지)
+        self._finished_tasks = FinishedTasks(20)
+        # 로봇 고유 색(#848). 한 번 붙은 색은 대시보드가 켜진 동안 유지한다(GUI 스레드 전용)
+        self._robot_colors = RobotColors()
+        self._map_layout = LayoutTable(reason="배치 파일 미사용")
+        self._logistics_active = agent_status is not None or demo   # 물류 관제 화면에 자료가 오는 실행인지
         self.store = None if demo else store   # 적용한 서버 주소 저장소(QSettings). 없으면 저장하지 않는다
         self.display = None
         # 3채널 표시 모델: 모의 영상(--demo) 또는 C 3채널 중계(--view relay, RelayViewReceiver)
@@ -204,6 +881,10 @@ class MainWindow(QMainWindow):
         self.next_note.setMinimumWidth(0)
         right.addWidget(self.next_note)
         self.next_note.setVisible(self.live_run)
+        # 알림 띠(#846): 물류 관제 화면에서는 늘 보이고, 다른 화면에서는 알림이 있을 때만 보인다
+        self.alert_banner = AlertBanner()
+        self.alert_banner.hide()
+        right.addWidget(self.alert_banner)
         right.addLayout(self._build_status_strip())
 
         self.traffic_full = TrafficTable()      # 평가·기록 화면의 전체 기록
@@ -588,25 +1269,40 @@ class MainWindow(QMainWindow):
         summary.setSpacing(10)
         data_tag = "MQTT" if mqtt_enabled else "모의" if local_demo else "연동 전"
         run_card = Card("물류 작업 상태", data_tag)
-        self.logistics_run_value = label("—", "Value")
+        self.logistics_run_value = LevelValue("—")
         self.logistics_run_value.setAccessibleName("물류 작업 상태 값")
         run_card.body.addWidget(self.logistics_run_value)
+        # 상태별 한 줄 안내(#846): 운영 중이면 자동 복구·상태 순번, 멈춤·정지 중이면 실제 동작, 끊기면 지난 시간
+        self.logistics_run_hint = label("", "Caption", wrap=True)
+        self.logistics_run_hint.setAccessibleName("물류 작업 상태 안내")
+        self.logistics_run_hint.hide()
+        run_card.body.addWidget(self.logistics_run_hint)
         self.logistics_status_note = label("작업 상태 데이터 연결 후 표시됩니다.", "Caption", wrap=True)
         run_card.body.addWidget(self.logistics_status_note)
+        run_card.body.addStretch(1)
 
-        connection_card = Card("E 서버 연결")
+        # 로봇 칸(#844 칩). 서버 연결 글은 칸 머리 오른쪽 작은 글과 툴팁으로 옮긴다(#846)
+        connection_card = Card("로봇", data_tag)
         self.logistics_connection_value = label(
-            "브로커 접속 중" if mqtt_enabled else "미연결" if local_demo else "연동 전", "Value", wrap=True)
+            "브로커 접속 중" if mqtt_enabled else "미연결" if local_demo else "연동 전", "Caption")
         self.logistics_connection_value.setAccessibleName("E 서버 연결 상태")
         self.logistics_connection_value.setTextFormat(Qt.TextFormat.PlainText)
-        connection_card.body.addWidget(self.logistics_connection_value)
+        head = connection_card.body.itemAt(0).layout()
+        head.insertWidget(head.count() - 1, self.logistics_connection_value, 0, Qt.AlignmentFlag.AlignVCenter)
         self.logistics_robot_status = label("이동 로봇 상태 수신 대기", "Caption", wrap=True)
         self.logistics_robot_status.setAccessibleName("이동 로봇 상태")
         connection_card.body.addWidget(self.logistics_robot_status)
+        # 로봇별 세 줄 칩(#844). 로봇이 있으면 칩을 보이고 위 글은 숨긴다. 없거나 대기 중이면 위 글만 보인다
+        self.logistics_robot_chips = RobotChipRow()
+        self.logistics_robot_chips.setAccessibleName("이동 로봇 칩")
+        self.logistics_robot_chips.hide()
+        connection_card.body.addWidget(self.logistics_robot_chips)
         if local_demo:
             connection_card.body.addWidget(label("로컬 JSON 예제 사용", "Caption"))
+        connection_card.body.addStretch(1)
+        self._set_connection_text(self.logistics_connection_value.text())
         summary.addWidget(run_card, 1)
-        summary.addWidget(connection_card, 1)
+        summary.addWidget(connection_card, 2)
         column.addLayout(summary)
 
         content = QGridLayout()
@@ -621,19 +1317,41 @@ class MainWindow(QMainWindow):
             self.logistics_map = StaticMap(map_path)
             map_card.body.addWidget(self.logistics_map, 1)
             if mqtt_enabled:
-                self.order_route_note = label("주문 경로 수신 대기", "Caption", wrap=True)
+                # 자리 좌표(#847). 읽지 못하면 빈 표와 사유를 지도 아래 안내에 보인다
+                self._map_layout = load_layout(_configured_layout_path())
+                # 안내는 늘 두 줄 높이(1줄 범례, 2줄 경로 유무·사유). 글이 바뀌어도 지도 높이가 흔들리지 않는다
+                self.order_route_note = LinesLabel("주문 경로 수신 대기", lines=2)
                 map_card.body.addWidget(self.order_route_note)
 
+        # 작업 목록(#846): 진행 중 위, 끝난 작업(대시보드가 쌓은 최근 20개) 아래. 넘치면 칸 안에서 스크롤
         tasks_card = Card("작업 목록", data_tag)
         self.logistics_tasks = label("작업 정보 연결 후 목록을 표시합니다.", "Caption", wrap=True)
         tasks_card.body.addWidget(self.logistics_tasks)
+        self.logistics_task_list = TaskListView()
+        self.logistics_task_list.hide()
+        task_scroll = QScrollArea()
+        task_scroll.setWidget(self.logistics_task_list)
+        task_scroll.setWidgetResizable(True)
+        task_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        task_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        task_scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
+        task_scroll.setMinimumHeight(150)
+        self.logistics_task_scroll = task_scroll
+        task_scroll.hide()
+        tasks_card.body.addWidget(task_scroll, 1)
         tasks_card.body.addStretch(1)
 
         bins_card = Card("적재함 현황", data_tag)
-        bins_card.body.addWidget(label("자리 · 상태 · 운반 로봇 · 현재 개수 / 상한", "Caption", wrap=True))
+        self.logistics_bin_caption = label("자리 · 상태 · 운반 로봇 · 현재 개수 / 상한", "Caption", wrap=True)
+        bins_card.body.addWidget(self.logistics_bin_caption)
         self.logistics_bin_count = label("— / —", "Caption", wrap=True)
         self.logistics_bin_count.setAccessibleName("현재 적재량과 최대 적재량")
         bins_card.body.addWidget(self.logistics_bin_count)
+        # 파레트별 칸(#845). 파레트가 있으면 칸과 범례를 보이고 위 글 두 개는 숨긴다
+        self.logistics_pallets = PalletPanelList()
+        self.logistics_pallets.setAccessibleName("파레트별 적재함")
+        self.logistics_pallets.hide()
+        bins_card.body.addWidget(self.logistics_pallets)
         bins_card.body.addStretch(1)
 
         content.addWidget(map_card, 0, 0, 2, 1)
@@ -645,26 +1363,34 @@ class MainWindow(QMainWindow):
         content.setRowStretch(1, 1)
         column.addLayout(content, 1)
 
-        alerts_card = Card("알림", data_tag)
-        self.logistics_alerts = label("알림 데이터 연결 후 표시합니다.", "Caption", wrap=True)
-        alerts_card.body.addWidget(self.logistics_alerts)
-        alerts_card.body.addStretch(1)
-        alerts_card.setMinimumHeight(110)
-        column.addWidget(alerts_card)
+        # 알림은 아래 칸 대신 헤더 아래 알림 띠(#846, self.alert_banner)에 보인다
 
         extra_cards = []
         if mqtt_enabled:
-            controls_card = Card("E 중앙 에이전트 명령", "MQTT")
+            controls_card = Card("중앙 에이전트 명령", "MQTT")
+            groups = QHBoxLayout()
+            groups.setSpacing(16)
+            left = QVBoxLayout()
+            left.setSpacing(6)
+            right_group = QVBoxLayout()
+            right_group.setSpacing(6)
+
+            # 운영: 시작·일시정지·재개·정지. 지금 상태에서 권하는 단추는 테두리로 강조한다
+            left.addWidget(label("운영", "Caption"))
             self.logistics_mode_buttons = {}
             mode_row = QHBoxLayout()
             for command, title in (("START", "시작"), ("PAUSE", "일시정지"),
                                    ("RESUME", "재개"), ("STOP", "정지")):
                 button = QPushButton(title)
+                button.setObjectName("AgentButton")
+                button.setAccessibleName(f"물류 운영 {title}")
                 button.clicked.connect(lambda _checked=False, cmd=command: self._send_agent_command(cmd))
                 self.logistics_mode_buttons[command] = button
                 mode_row.addWidget(button)
-            controls_card.body.addLayout(mode_row)
+            left.addLayout(mode_row)
 
+            # 설정: 자동 복구, 부품별 최대 개수
+            left.addWidget(label("설정", "Caption"))
             recovery_row = QHBoxLayout()
             self.agent_auto_recovery = QCheckBox("자동 복구 허용")
             self.agent_auto_recovery.clicked.connect(
@@ -673,11 +1399,35 @@ class MainWindow(QMainWindow):
             self.agent_auto_recovery_button = QPushButton("자동 복구 설정 적용")
             self.agent_auto_recovery_button.clicked.connect(self._apply_auto_recovery)
             recovery_row.addWidget(self.agent_auto_recovery_button)
-            controls_card.body.addLayout(recovery_row)
+            recovery_row.addStretch(1)
+            left.addLayout(recovery_row)
 
+            count_row = QHBoxLayout()
+            self.agent_part_selector = QComboBox()
+            self.agent_part_selector.setAccessibleName("최대 개수를 정할 부품")
+            for part_class, title in (("BOLT_A", "볼트 A"), ("BOLT_B", "볼트 B"), ("NUT", "너트")):
+                self.agent_part_selector.addItem(title, part_class)
+            self.agent_max_count = QDoubleSpinBox()
+            self.agent_max_count.setAccessibleName("상자 최대 개수")
+            self.agent_max_count.setDecimals(0)
+            self.agent_max_count.setRange(1, (1 << 32) - 1)
+            self.agent_max_count.setValue(10)
+            self.agent_max_count.valueChanged.connect(lambda _value: setattr(self, "_agent_max_dirty", True))
+            self.agent_part_selector.currentIndexChanged.connect(self._select_agent_part)
+            self.agent_set_max_button = QPushButton("최대 개수 설정")
+            self.agent_set_max_button.clicked.connect(self._apply_max_count)
+            count_row.addWidget(self.agent_part_selector)
+            count_row.addWidget(self.agent_max_count)
+            count_row.addWidget(self.agent_set_max_button)
+            count_row.addStretch(1)
+            left.addLayout(count_row)
+
+            # 작업: 고른 작업(상태·사유 표시) 재시도·취소, 너트 상자 비움 확인
+            right_group.addWidget(label("작업", "Caption"))
             task_row = QHBoxLayout()
             self.agent_task_selector = QComboBox()
-            self.agent_task_selector.setMinimumWidth(100)
+            self.agent_task_selector.setAccessibleName("재시도·취소할 작업")
+            self.agent_task_selector.setMinimumWidth(180)
             self.agent_retry_button = QPushButton("작업 재시도")
             self.agent_cancel_button = QPushButton("작업 취소")
             self.agent_retry_button.clicked.connect(
@@ -687,28 +1437,28 @@ class MainWindow(QMainWindow):
             task_row.addWidget(self.agent_task_selector, 1)
             task_row.addWidget(self.agent_retry_button)
             task_row.addWidget(self.agent_cancel_button)
-            controls_card.body.addLayout(task_row)
-
-            count_row = QHBoxLayout()
-            self.agent_part_selector = QComboBox()
-            for part_class, title in (("BOLT_A", "볼트 A"), ("BOLT_B", "볼트 B"), ("NUT", "너트")):
-                self.agent_part_selector.addItem(title, part_class)
-            self.agent_max_count = QDoubleSpinBox()
-            self.agent_max_count.setDecimals(0)
-            self.agent_max_count.setRange(1, (1 << 32) - 1)
-            self.agent_max_count.setValue(10)
-            self.agent_max_count.valueChanged.connect(lambda _value: setattr(self, "_agent_max_dirty", True))
-            self.agent_part_selector.currentIndexChanged.connect(self._select_agent_part)
-            self.agent_set_max_button = QPushButton("최대 개수 설정")
-            self.agent_set_max_button.clicked.connect(self._apply_max_count)
+            right_group.addLayout(task_row)
+            nut_row = QHBoxLayout()
             self.agent_empty_nut_button = QPushButton("너트 상자 비움 확인")
             self.agent_empty_nut_button.clicked.connect(
                 lambda: self._send_agent_command("EMPTY_BIN", part_class="NUT"))
-            count_row.addWidget(self.agent_part_selector)
-            count_row.addWidget(self.agent_max_count)
-            count_row.addWidget(self.agent_set_max_button)
-            count_row.addWidget(self.agent_empty_nut_button)
-            controls_card.body.addLayout(count_row)
+            nut_row.addWidget(self.agent_empty_nut_button)
+            nut_row.addStretch(1)
+            right_group.addLayout(nut_row)
+            right_group.addStretch(1)
+            for button in (self.agent_auto_recovery_button, self.agent_set_max_button, self.agent_retry_button,
+                           self.agent_cancel_button, self.agent_empty_nut_button):
+                button.setObjectName("AgentButton")
+            for field in (self.agent_task_selector, self.agent_part_selector, self.agent_max_count):
+                field.setObjectName("AgentField")
+
+            divider = QFrame()
+            divider.setFrameShape(QFrame.Shape.VLine)
+            divider.setObjectName("Divider")
+            groups.addLayout(left, 1)
+            groups.addWidget(divider)
+            groups.addLayout(right_group, 1)
+            controls_card.body.addLayout(groups)
 
             self.logistics_command_note = label(
                 "상태를 수신하면 명령 조건을 확인해 사용할 수 있습니다. 명령 접수 응답은 실제 동작 완료를 뜻하지 않습니다.",
@@ -720,7 +1470,7 @@ class MainWindow(QMainWindow):
 
         for value in (self.logistics_run_value, self.logistics_status_note, self.logistics_robot_status,
                       self.logistics_tasks,
-                      self.logistics_bin_count, self.logistics_alerts):
+                      self.logistics_bin_count):
             value.setTextFormat(Qt.TextFormat.PlainText)
         if local_demo:
             self.logistics_scene.currentIndexChanged.connect(self._show_logistics_example)
@@ -732,7 +1482,7 @@ class MainWindow(QMainWindow):
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
-        return scroll, [run_card, connection_card, map_card, tasks_card, bins_card, alerts_card, *extra_cards]
+        return scroll, [run_card, connection_card, map_card, tasks_card, bins_card, *extra_cards]
 
     def _show_logistics_example(self) -> None:
         filename = self.logistics_scene.currentData()
@@ -745,7 +1495,10 @@ class MainWindow(QMainWindow):
             self._clear_logistics_data()
             return
         self.logistics_status_note.hide()
-        self._render_logistics(display)
+        self._render_logistics(display, status.get("robots", []))
+        self._render_run_state(status)
+        self._finished_tasks = FinishedTasks(20)   # 장면마다 따로 본다(다른 장면의 끝난 작업을 섞지 않는다)
+        self._render_task_list(status)
         self._render_agent_sort_counts(status)
         self._render_agent_nut_stage(status)
 
@@ -756,7 +1509,7 @@ class MainWindow(QMainWindow):
         self._agent_status_seq = -1
         self._agent_run_id = None
         self._agent_status_received_at = 0.0
-        self.logistics_connection_value.setText(message)
+        self._set_connection_text(message)
         self.logistics_status_note.setText("새 상태 수신 대기" if subscribed else "물류 상태 미확인")
         self.logistics_status_note.show()
         self._clear_logistics_data()
@@ -774,10 +1527,11 @@ class MainWindow(QMainWindow):
         self._render_order_routes()
 
     def _render_order_routes(self) -> None:
+        """지도 겹침 표시를 다시 그린다: 로봇별 색 주문 경로(#848)와 로봇·파레트·빈 자리(#847)."""
         if self.logistics_map is None or not hasattr(self, "order_route_note"):
             return
         status = self._agent_snapshot if self._agent_status_is_fresh() else None
-        segments = []
+        by_serial: dict[str, tuple] = {}
         if status:
             active_orders = {(task.get("robot_serial"), task.get("order_id")) for task in status["tasks"]
                              if task.get("state") in {"RUNNING", "DISPATCHED"}}
@@ -789,11 +1543,22 @@ class MainWindow(QMainWindow):
                         and route.map_id == robot.get("map_id") == self.logistics_map.map_id
                         and (serial, route.order_id) in active_orders and route.order_id == robot.get("order_id")
                         and route.order_update_id == robot.get("order_update_id")):
-                    segments.extend(route.segments)
-        self.logistics_map.set_order_segments(tuple(segments))
-        self.order_route_note.setText(
-            "주문 경로 · 회색은 지난 구간 · 점선은 통로의 대략 경로" if segments
-            else "표시할 주문 경로 없음")
+                    by_serial[serial] = route.segments
+        overlay = build_overlay(status, self._map_layout, self.logistics_map.map_id, self._robot_colors)
+        segments, colors = split_route_segments(by_serial, self._robot_colors)
+        self.logistics_map.set_order_segments(segments, colors)
+        self.logistics_map.set_robot_markers(overlay.robots)
+        self.logistics_map.set_pallet_markers(overlay.pallets, overlay.empty_slots)
+        self.logistics_map.set_site_markers(overlay.park_slots, overlay.chargers)
+
+        legend = "점 색 = 로봇(칩 색과 같음) · 네모 = 파레트(색은 적재함 상태) · 진한 선 남은 경로 · 흐린 선 지난 구간"
+        if any(segment[2] for segment in segments):
+            legend += " · 점선 통로 대략 경로"
+        # 둘째 줄: 경로 유무와 파레트 사유를 한 줄에 둔다(줄 수가 바뀌지 않게)
+        second = [] if segments else ["표시할 주문 경로 없음"]
+        if overlay.note:
+            second.append(overlay.note)
+        self.order_route_note.setText(f"{legend}\n{' · '.join(second)}")
 
     def _show_agent_status(self, payload: bytes, retained: bool) -> None:
         if not self._agent_subscribed:
@@ -836,10 +1601,12 @@ class MainWindow(QMainWindow):
         if (self._agent_auto_dirty and self._agent_auto_target is not None
                 and status.get("auto_recovery") is self._agent_auto_target):
             self._agent_auto_dirty = False
-        self.logistics_connection_value.setText("브로커 연결됨 · 상태 수신 이력 있음")
+        self._set_connection_text("브로커 연결됨 · 상태 수신 이력 있음")
         self.logistics_status_note.setText(f"AgentStatus 수신 · 순번 {sequence}")
         self.logistics_status_note.show()
-        self._render_logistics(display)
+        self._render_logistics(display, status.get("robots", []))
+        self._render_run_state(status)
+        self._render_task_list(status)
         self._render_agent_sort_counts(status)
         self._render_agent_nut_stage(status)
         if self.logistics_map is not None:
@@ -850,8 +1617,14 @@ class MainWindow(QMainWindow):
 
     def _clear_logistics_data(self) -> None:
         for value in (self.logistics_run_value, self.logistics_tasks,
-                      self.logistics_robot_status, self.logistics_bin_count, self.logistics_alerts):
+                      self.logistics_robot_status, self.logistics_bin_count):
             value.setText(NO_VALUE)
+        self._render_run_state(None)
+        self._render_task_list(None)
+        self._render_alerts((), known=False)
+        self.logistics_robot_chips.set_cards(())
+        self.logistics_robot_status.show()
+        self._show_pallets(())
         if not self.demo:
             for part in ("BOLT_A", "BOLT_B", "NUT"):
                 self.count_values[part].setText("수량 확인 불가")
@@ -863,12 +1636,78 @@ class MainWindow(QMainWindow):
             self.logistics_map.set_robot_poses(())
         self._render_order_routes()
 
-    def _render_logistics(self, display: LogisticsDisplay) -> None:
+    def _render_logistics(self, display: LogisticsDisplay, robots=()) -> None:
+        """물류 상태 글·칩·적재함·알림을 채운다. robots(상태의 robots[])로 로봇 고유 색을 붙인다(#848)."""
+        self._robot_colors.assign(robot.get("serial") for robot in robots if isinstance(robot, dict))
         self.logistics_run_value.setText(display.mode)
         self.logistics_robot_status.setText("\n".join(display.robots) or "이동 로봇 상태가 없습니다.")
+        # 칩이 있으면 한 줄 글은 숨긴다(글은 그대로 채워 두어 기존 쓰임을 지킨다)
+        self.logistics_robot_chips.set_cards(display.robot_cards,
+                                             {card.serial: self._robot_colors.index(card.serial)
+                                              for card in display.robot_cards})
+        self.logistics_robot_status.setVisible(not display.robot_cards)
         self.logistics_tasks.setText("\n".join(display.tasks) or "표시할 작업이 없습니다.")
         self.logistics_bin_count.setText("\n".join(display.bins) or "표시할 적재함이 없습니다.")
-        self.logistics_alerts.setText("\n".join(display.alerts) or "표시할 알림이 없습니다.")
+        self._show_pallets(display.pallet_cards)
+        self._render_alerts(display.alert_items)
+
+    def _set_connection_text(self, text: str) -> None:
+        """로봇 칸 머리 오른쪽 작은 글(E 서버 연결). 잘리지 않은 전체 글은 툴팁에 둔다."""
+        self.logistics_connection_value.setText(text)
+        self.logistics_connection_value.setToolTip(f"E 서버 연결: {text}")
+
+    def _place_alert_banner(self) -> None:
+        """알림 띠는 물류 관제 화면에서는 늘, 다른 화면에서는 알림이 있을 때만 보인다."""
+        on_page = self.pages.currentIndex() == PAGES.index("물류 관제") and self._logistics_active
+        self.alert_banner.setVisible(on_page or bool(self._alert_items))
+
+    def _render_alerts(self, items, known: bool = True) -> None:
+        """새 알림 목록을 받는다. known=False면 물류 상태가 없어 알림을 모른다(해결로 보지 않는다)."""
+        new_keys = ()
+        if known:
+            new_keys = self._alert_tracker.update([item.text for item in items], time.monotonic()).new_keys
+        self._alert_items = tuple(items) if known else ()
+        self._alerts_known = known
+        self._refresh_alert_banner()
+        if new_keys:
+            self.alert_banner.blink()
+
+    def _refresh_alert_banner(self) -> None:
+        """지난 시간 글을 다시 쓴다. 250 ms마다와 알림 목록이 바뀔 때 부른다."""
+        now = time.monotonic()
+        if self._alert_items:
+            self.alert_banner.set_alerts(
+                [(item.line, self._alert_tracker.age_text(item.text, now)) for item in self._alert_items])
+        elif self._alerts_known:
+            self.alert_banner.set_quiet(self._alert_tracker.last_resolved_text(now))
+        else:
+            self.alert_banner.set_unknown("물류 상태 없음 · 알림 확인 불가")
+        self._place_alert_banner()
+
+    def _render_run_state(self, status: dict | None, last_age_s: float | None = None) -> None:
+        """물류 작업 상태 칸의 큰 글·색·한 줄 안내. status가 없고 last_age_s가 있으면 수신 끊김."""
+        view = run_state_view(status, last_age_s)
+        self.logistics_run_value.setText(view.text)
+        self.logistics_run_value.set_level(view.level)
+        self.logistics_run_hint.setText(view.hint)
+        self.logistics_run_hint.setVisible(bool(view.hint))
+
+    def _render_task_list(self, status: dict | None) -> None:
+        """작업 목록을 그린다. status가 없으면 진행 중은 모름, 끝난 작업은 쌓아 둔 것을 그대로 보인다."""
+        if status is not None:
+            self._finished_tasks.update(status, time.monotonic())
+        done = self._finished_tasks.rows()
+        self.logistics_task_list.set_rows(None if status is None else open_task_rows(status), done)
+        shown = status is not None or bool(done)
+        self.logistics_task_list.setVisible(shown)
+        self.logistics_task_scroll.setVisible(shown)
+        self.logistics_tasks.setVisible(not shown)
+
+    def _show_pallets(self, cards: tuple[PalletCard, ...]) -> None:
+        """파레트 칸이 있으면 칸을 보이고 기존 글(머리말·상자 글)을 숨긴다. 없으면 기존 글로 돌아간다."""
+        self.logistics_pallets.set_cards(cards)
+        self.logistics_bin_caption.setVisible(not cards)
+        self.logistics_bin_count.setVisible(not cards)
 
     def _render_agent_sort_counts(self, status: dict) -> None:
         """현재 상자 수와 AgentStatus에 등록된 모든 상자의 합계를 같이 표시한다."""
@@ -953,6 +1792,10 @@ class MainWindow(QMainWindow):
             self._clear_logistics_data()
             self.logistics_status_note.setText(
                 f"물류 상태 갱신 중단 · {AGENT_STATUS_TIMEOUT_S:g}초 넘게 새 상태 없음")
+        if not fresh and self._agent_subscribed and self._agent_status_received_at > 0:
+            # 수신 끊김: 마지막으로 받은 때부터 지난 시간을 계속 고쳐 쓴다
+            self._render_run_state(None, time.monotonic() - self._agent_status_received_at)
+        suggested = run_state_view(status).suggested if fresh else None
         pending = {command for command, _sent_at in self._agent_pending_commands.values()}
         mode = status.get("mode") if fresh else None
         for command, button in self.logistics_mode_buttons.items():
@@ -962,6 +1805,11 @@ class MainWindow(QMainWindow):
                 or (command == "RESUME" and mode == "PAUSED")
                 or (command == "STOP" and mode in {"RUNNING", "PAUSED"}))
             button.setEnabled(bool(enabled))
+            mark = bool(enabled) and command == suggested
+            if button.property("suggested") != mark:   # 권하는 명령 강조(#846): OFF → 시작, PAUSED → 재개
+                button.setProperty("suggested", mark)
+                button.style().unpolish(button)
+                button.style().polish(button)
         self.agent_auto_recovery.setEnabled(fresh and "SET_AUTO_RECOVERY" not in pending)
         self.agent_auto_recovery_button.setEnabled(fresh and "SET_AUTO_RECOVERY" not in pending)
         if fresh and "SET_AUTO_RECOVERY" not in pending and not self._agent_auto_dirty:
@@ -976,7 +1824,8 @@ class MainWindow(QMainWindow):
                 task_id = task.get("task_id")
                 if isinstance(task_id, str) and task_id:
                     self.agent_task_selector.addItem(
-                        f"{task_id} · {task.get('state')}", (task_id, task.get("state")))
+                        task_selector_text(task_id, task.get("state"), task.get("fail_reason")),
+                        (task_id, task.get("state")))
         if previous:
             for index in range(self.agent_task_selector.count()):
                 item = self.agent_task_selector.itemData(index)
@@ -1493,6 +2342,7 @@ class MainWindow(QMainWindow):
         if snapshot is not None:
             self.page_zoom.play(snapshot, forward=index > previous)
         self.title.setText(PAGES[index])
+        self._place_alert_banner()
         self.nav.select(index, animate)
         if animate:
             motion.stagger(self._page_cards[index], theme.MS_PAGE, theme.MS_STAGGER)
@@ -2079,6 +2929,7 @@ class MainWindow(QMainWindow):
     def _update_status(self) -> None:
         """250 ms 마다와 값 수신 때 부른다. 오래된 값은 현재값처럼 남기지 않는다."""
         self._refresh_agent_controls()
+        self._refresh_alert_banner()   # 알림 지난 시간 글
         link, view = self.link, self.view
         if ((link.state != "connected" or getattr(link, "arm_status", None) is None)
                 and self._arm_status_available is not None):
@@ -2106,8 +2957,10 @@ class MainWindow(QMainWindow):
             if self._status["robot_ready"]:
                 self.chip_ready.set_state("ok", "준비됨")
             else:
-                reasons = ", ".join(self._status["not_ready_reasons"])
-                self.chip_ready.set_state("warn", f"미준비 · {reasons}" if reasons else "미준비")
+                codes = self._status["not_ready_reasons"]
+                self.chip_ready.set_state("warn", ready_chip_text(codes))
+                if codes:   # 툴팁에는 한국어 글과 원래 코드를 함께 둔다
+                    self.chip_ready.setToolTip(f"로봇 준비: {ready_chip_text(codes)} ({', '.join(codes)})")
         age = link.status_age_ms()
         age_text = NO_VALUE if age is None else ("정상 · 단절 감시" if not link.is_stale() else f"{age // 1000}초 전")
         self.chip_age.set_state("idle" if age is None else "accent", age_text)
@@ -2166,15 +3019,30 @@ class MainWindow(QMainWindow):
 
 def _configured_map_path() -> Path:
     """client.json의 저장소 루트 기준 지도 YAML 경로를 읽는다."""
+    return _configured_repo_path("yaml_path") or Path("__missing_map_yaml__")
+
+
+# 자리 좌표 배치 파일 기본값(#847). client.json map.layout_path가 없을 때 쓴다(저장소 루트 기준)
+DEFAULT_LAYOUT_PATH = "evaluation/logistics/map_coords/warehouse_slam_v1/nav2/candidate_layout.yaml"
+
+
+def _configured_layout_path() -> Path:
+    """client.json의 저장소 루트 기준 배치 파일(map.layout_path) 경로. 키가 없으면 후보 배치 파일."""
+    return _configured_repo_path("layout_path") or (Path(__file__).resolve().parents[4] / DEFAULT_LAYOUT_PATH).resolve()
+
+
+def _configured_repo_path(key: str) -> Path | None:
+    """client.json map 절의 key를 저장소 루트 기준 경로로 읽는다. 설정 파일·키가 없으면 None."""
     config_path = Path(__file__).resolve().parents[3] / "config" / "gui" / "client.json"
     try:
         config = json.loads(config_path.read_text(encoding="utf-8"))
-        relative = config.get("map", {}).get("yaml_path", "")
+        relative = config.get("map", {}).get(key, "")
         if isinstance(relative, str) and relative.strip():
             return (Path(__file__).resolve().parents[4] / relative).resolve()
     except (OSError, ValueError, AttributeError):
+        # 설정 파일이 없거나 깨졌으면 기본값으로 간다(지도·배치 파일 쪽이 읽기 실패 사유를 화면에 보인다)
         pass
-    return Path("__missing_map_yaml__")
+    return None
 
 
 def settings() -> QSettings:

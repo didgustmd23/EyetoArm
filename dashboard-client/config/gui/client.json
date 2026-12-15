@@ -14,6 +14,7 @@
     "two_stage_results": false
   },
   "map": {
-    "yaml_path": "evaluation/logistics/map_coords/warehouse_slam_v1/map/sort_warehouse_racks_v1.yaml"
+    "yaml_path": "evaluation/logistics/map_coords/warehouse_slam_v1/map/sort_warehouse_racks_v1.yaml",
+    "layout_path": "evaluation/logistics/map_coords/warehouse_slam_v1/nav2/candidate_layout.yaml"
   }
 }

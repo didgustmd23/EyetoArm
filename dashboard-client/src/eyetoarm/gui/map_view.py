@@ -1,4 +1,4 @@
-"""Nav2 점유 지도에 로봇 자세와 계획 경로를 표시한다."""
+"""Nav2 점유 지도에 로봇 자세와 계획 경로, 파레트·빈 자리(#847), 로봇별 색(#848)을 표시한다."""
 
 from __future__ import annotations
 
@@ -7,10 +7,25 @@ from math import cos, sin
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPolygonF
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
 from eyetoarm.gui import theme
+from eyetoarm.gui.map_overlay import (ChargerMarker, PalletMarker, RobotMarker, SlotMarker, circle_hits_square,
+                                       label_candidates, occupied_count,
+                                      pick_label_side, robot_color)
+
+# 파레트 네모 색: #845 적재함 상태 배지와 같은 등급 → theme 이름
+PALLET_LEVEL_COLOR = {"ok": "OK", "info": "INFO", "idle": "IDLE", "fail": "FAIL", "warn": "NEAR"}
+MARK_OUTLINE = "#1F2329"   # 흰 지도 위 표시의 바깥 선(밝은 색도 흰 바탕에서 보이게)
+SLOT_GREY = "#8A8F99"      # 빈 자리 점선·자리 이름
+ROBOT_DOT_RADIUS = 8       # 로봇 점 반지름(px)
+
+
+def _ink(color: QColor) -> QColor:
+    """색 면 위 글자 색: 밝은 면이면 검정, 어두운 면이면 흰색."""
+    luminance = 0.299 * color.red() + 0.587 * color.green() + 0.114 * color.blue()
+    return QColor("#111318" if luminance > 150 else "#FFFFFF")
 
 
 def load_map(yaml_path: Path) -> tuple[QImage | None, str]:
@@ -56,14 +71,24 @@ def _load_map(yaml_path: Path) -> tuple[QImage | None, str, float, tuple[float, 
 
 
 class StaticMap(QWidget):
+    """창고 지도 한 장. 지도 이미지 위에 경로·빈 자리·파레트·로봇을 차례로 겹쳐 그린다."""
+
     def __init__(self, yaml_path: Path, parent=None, *, preview_pose: tuple[float, float, float] | None = None) -> None:
         """preview_pose는 지도 좌표(m·rad)를 사용한 모의 렌더 확인용이다."""
         super().__init__(parent)
         self.image, self.description, self._resolution, self._origin = _load_map(yaml_path)
         self.map_id = yaml_path.stem
+        # 빈 자리 이름 글자 자리를 고를 때 읽는 지도 회색 값(한 줄 bytesPerLine 바이트)
+        self._occupancy = bytes(self.image.constBits()) if self.image is not None else b""
         self._robot_poses = (preview_pose,) if preview_pose is not None else ()
         self._path: tuple[tuple[float, float], ...] = ()
         self._order_segments = ()
+        self._segment_colors: tuple[int, ...] = ()
+        self._robot_markers: tuple[RobotMarker, ...] = ()
+        self._pallet_markers: tuple[PalletMarker, ...] = ()
+        self._slot_markers: tuple[SlotMarker, ...] = ()
+        self._park_markers: tuple[SlotMarker, ...] = ()
+        self._charger_markers: tuple[ChargerMarker, ...] = ()
         self.setMinimumHeight(300)
         self.setAccessibleName("창고 후보 지도")
 
@@ -77,10 +102,39 @@ class StaticMap(QWidget):
             self._path = points
             self.update()
 
-    def set_order_segments(self, segments) -> None:
-        if segments != self._order_segments:
-            self._order_segments = segments
+    def set_order_segments(self, segments, colors: tuple[int, ...] = ()) -> None:
+        """주문 경로 구간 (시작, 끝, 대략 경로, 남은 구간) 묶음. colors는 구간별 로봇 색 번호(#848, 없으면 옛 색)."""
+        colors = tuple(colors) if len(colors) == len(segments) else ()
+        if (segments, colors) != (self._order_segments, self._segment_colors):
+            self._order_segments, self._segment_colors = segments, colors
             self.update()
+
+    def set_robot_markers(self, robots: tuple[RobotMarker, ...]) -> None:
+        """로봇별 색으로 그릴 로봇(#848). 운반 중이면 로봇 점 대신 파레트 네모를 그린다."""
+        if robots != self._robot_markers:
+            self._robot_markers = robots
+            self._describe()
+            self.update()
+
+    def set_pallet_markers(self, pallets: tuple[PalletMarker, ...], empty_slots: tuple[SlotMarker, ...] = ()) -> None:
+        """자리에 놓인 파레트(상태 색 네모)와 빈 자리(회색 점선 네모)(#847)."""
+        if (pallets, empty_slots) != (self._pallet_markers, self._slot_markers):
+            self._pallet_markers, self._slot_markers = pallets, empty_slots
+            self._describe()
+            self.update()
+
+    def set_site_markers(self, park_slots: tuple[SlotMarker, ...] = (), chargers: tuple[ChargerMarker, ...] = ()) -> None:
+        """로봇이 서는 자리: 대기 자리(빈 자리처럼 점선 네모)와 충전소(번개 표시)."""
+        if (park_slots, chargers) != (self._park_markers, self._charger_markers):
+            self._park_markers, self._charger_markers = park_slots, chargers
+            self.update()
+
+    def _describe(self) -> None:
+        """색에 기대지 않는 글(로봇 이름·파레트 이름·자리·상태)을 접근성 설명에 둔다."""
+        parts = [f"로봇 {robot.serial}" + (f" {robot.carried} 운반 중" if robot.carried else "")
+                 for robot in self._robot_markers]
+        parts += [f"파레트 {pallet.pallet_id} {pallet.slot_id} {pallet.state_text}" for pallet in self._pallet_markers]
+        self.setAccessibleDescription(" · ".join(parts))
 
     def paintEvent(self, event) -> None:  # noqa: N802
         with QPainter(self) as painter:
@@ -97,8 +151,16 @@ class StaticMap(QWidget):
             target.moveCenter(area.center())
             painter.drawImage(target, self.image)
             painter.setClipRect(target)
-            for start, end, approximate, remaining in self._order_segments:
-                pen = QPen(QColor("#a63e00" if remaining else "#666666"), 3)
+            colors = self._segment_colors or (None,) * len(self._order_segments)
+            for (start, end, approximate, remaining), color_index in zip(self._order_segments, colors):
+                if color_index is not None:
+                    # 로봇 색(#848): 남은 구간은 진하게, 지난 구간은 같은 색을 흐리게
+                    color = QColor(robot_color(color_index, theme.name))
+                    if not remaining:
+                        color.setAlpha(90)
+                    pen = QPen(color, 4 if remaining else 3)
+                else:
+                    pen = QPen(QColor("#a63e00" if remaining else "#666666"), 3)
                 if approximate:
                     pen.setStyle(Qt.PenStyle.DashLine)
                 painter.setPen(pen)
@@ -111,7 +173,37 @@ class StaticMap(QWidget):
                 painter.drawEllipse(vertices[0], 4, 4)
                 painter.setBrush(QColor(theme.BG))
                 painter.drawEllipse(vertices[-1], 5, 5)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            side = self._pallet_side(target)
+            for slot in self._slot_markers + self._park_markers:
+                self._draw_empty_slot(painter, self._map_point(slot.x, slot.y, target), side, slot.slot_id, target)
+            for charger in self._charger_markers:
+                self._draw_charger(painter, self._map_point(charger.x, charger.y, target), side, charger, target)
+            pallet_centers = []
+            for pallet in self._pallet_markers:
+                center = self._map_point(pallet.x, pallet.y, target) + QPointF(8, 8) * pallet.stack
+                face = QColor(getattr(theme, PALLET_LEVEL_COLOR.get(pallet.level, "IDLE")))
+                self._draw_pallet(painter, center, side, face, QColor(MARK_OUTLINE), 1.5, pallet.pallet_id)
+                pallet_centers.append((pallet, center))
+            robot_dots = []
+            for robot in self._robot_markers:
+                center = self._map_point(robot.x, robot.y, target)
+                if target.contains(center):
+                    self._draw_colored_robot(painter, center, side, robot)
+                    if not robot.carried:
+                        robot_dots.append((center, robot.yaw - self._origin[2]))
+            # 운반 전 로봇 점이 파레트 네모와 겹치면 가려진 파레트 이름을 네모 밖 이름표로 다시 보인다
+            for pallet, center in pallet_centers:
+                hits = [heading for dot, heading in robot_dots
+                        if circle_hits_square(dot.x(), dot.y(), ROBOT_DOT_RADIUS, center.x(), center.y(), side / 2)]
+                if hits:
+                    self._draw_pallet_tag(painter, center, side, pallet.pallet_id, above=sin(hits[0]) <= 0)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+            # 색 표시가 있는 로봇은 옛 파랑 표시를 겹쳐 그리지 않는다(이름 없는 로봇은 옛 표시로 남는다)
+            colored = {(robot.x, robot.y, robot.yaw) for robot in self._robot_markers}
             for x, y, yaw in self._robot_poses:
+                if (x, y, yaw) in colored:
+                    continue
                 center = self._map_point(x, y, target)
                 if target.contains(center):
                     self._draw_robot(painter, center, yaw)
@@ -124,6 +216,139 @@ class StaticMap(QWidget):
         row_from_bottom = (-s * dx + c * dy) / self._resolution
         return QPointF(target.left() + column * target.width() / self.image.width(),
                        target.bottom() - row_from_bottom * target.height() / self.image.height())
+
+    def _pallet_side(self, target: QRectF) -> float:
+        """파레트 네모 한 변(px). 실제 파레트 0.48 m를 화면 크기로 바꾸되 18~30 px 안에 둔다."""
+        pixels_per_m = target.width() / self.image.width() / self._resolution
+        return max(18.0, min(30.0, 0.48 * pixels_per_m))
+
+    @staticmethod
+    def _small_font(painter: QPainter, size: int, bold: bool = True) -> QFontMetricsF:
+        """작은 표시 글꼴을 걸고 글자 크기 재기를 돌려준다."""
+        font = QFont(painter.font())
+        font.setPixelSize(size)
+        font.setBold(bold)
+        painter.setFont(font)
+        return QFontMetricsF(font)
+
+    def _draw_empty_slot(self, painter: QPainter, center: QPointF, side: float, name: str, target: QRectF) -> None:
+        """빈 자리·대기 자리: 회색 점선 네모 + 작은 자리 이름(자리는 _draw_site_label이 고른다)."""
+        rect = QRectF(0, 0, side, side)
+        rect.moveCenter(center)
+        painter.setPen(QPen(QColor(SLOT_GREY), 1.2, Qt.PenStyle.DashLine))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRect(rect)
+        self._draw_site_label(painter, center, side, name, target, QColor(SLOT_GREY))
+
+    def _draw_charger(self, painter: QPainter, center: QPointF, side: float, charger: ChargerMarker,
+                      target: QRectF) -> None:
+        """충전소: 실선 둥근 네모 안 번개 표시 + 「충전소」 이름. 충전 중 로봇이 곁에 있으면 초록으로 강조한다."""
+        color = QColor(theme.OK) if charger.charging else QColor(SLOT_GREY)
+        rect = QRectF(0, 0, side, side)
+        rect.moveCenter(center)
+        face = QColor(color)
+        face.setAlpha(60 if charger.charging else 0)
+        painter.setPen(QPen(color, 2.0 if charger.charging else 1.2))
+        painter.setBrush(face)
+        painter.drawRoundedRect(rect, 4, 4)
+
+        # 번개: 네모 크기에 맞춘 여섯 꼭짓점 다각형(위 오른쪽 → 가운데 → 아래 왼쪽)
+        unit = side / 2 * 0.75
+        bolt = [(0.25, -1.0), (-0.45, 0.1), (-0.02, 0.1), (-0.25, 1.0), (0.45, -0.1), (0.02, -0.1)]
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(color)
+        painter.drawPolygon(QPolygonF([center + QPointF(x * unit, y * unit) for x, y in bolt]))
+        self._draw_site_label(painter, center, side, charger.label, target, color)
+
+    def _draw_site_label(self, painter: QPainter, center: QPointF, side: float, name: str, target: QRectF,
+                         color: QColor) -> None:
+        """자리 이름. 네모 둘레 네 곳 중 지도 점유 칸(벽·벨트 검은 선)과 가장 덜 겹치는 쪽에 두고,
+        지도 바탕색 반투명 바탕을 깔아 선 위에 걸쳐도 읽히게 한다."""
+        metrics = self._small_font(painter, 9, bold=False)
+        width, height = metrics.horizontalAdvance(name) + 4, metrics.height()
+        candidates = dict(label_candidates(center.x(), center.y(), side / 2, width, height))
+
+        # 글자 칸 후보를 영상 px로 바꿔 점유 칸 수를 세고 가장 적은 쪽을 고른다
+        scale_x, scale_y = self.image.width() / target.width(), self.image.height() / target.height()
+        scores = {
+            label_side: occupied_count(self._occupancy, self.image.width(), self.image.height(),
+                                       self.image.bytesPerLine(),
+                                       ((left - target.left()) * scale_x, (top - target.top()) * scale_y,
+                                        box_width * scale_x, box_height * scale_y))
+            for label_side, (left, top, box_width, box_height) in candidates.items()
+        }
+        left, top, box_width, box_height = candidates[pick_label_side(scores)]
+        label = QRectF(left, top, box_width, box_height)
+
+        # 지도 빈 칸 색(흰색) 반투명 바탕 위에 글자
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(255, 255, 255, 215))
+        painter.drawRoundedRect(label, 3, 3)
+        painter.setPen(color)
+        painter.drawText(label, Qt.AlignmentFlag.AlignCenter, name)
+
+    def _draw_pallet_tag(self, painter: QPainter, center: QPointF, side: float, name: str, above: bool) -> None:
+        """로봇 점에 가린 파레트 이름을 네모 바로 위(로봇이 위를 보면 아래)에 흰 이름표로 보인다."""
+        metrics = self._small_font(painter, 9)
+        width, height = metrics.horizontalAdvance(name) + 8, metrics.height() + 2
+        top = center.y() - side / 2 - 2 - height if above else center.y() + side / 2 + 2
+        rect = QRectF(center.x() - width / 2, top, width, height)
+        painter.setPen(QPen(QColor(MARK_OUTLINE), 1))
+        painter.setBrush(QColor(255, 255, 255, 235))
+        painter.drawRoundedRect(rect, 3, 3)
+        painter.setPen(QColor(MARK_OUTLINE))
+        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, name)
+
+    def _draw_pallet(self, painter: QPainter, center: QPointF, side: float, face: QColor,
+                     border: QColor, border_width: float, name: str) -> QRectF:
+        """둥근 파레트 네모 + 가운데 이름."""
+        rect = QRectF(0, 0, side, side)
+        rect.moveCenter(center)
+        painter.setPen(QPen(border, border_width))
+        painter.setBrush(face)
+        painter.drawRoundedRect(rect, 3, 3)
+        painter.setPen(_ink(face))
+        self._small_font(painter, 10 if len(name) <= 3 else 8)
+        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, name)
+        return rect
+
+    def _draw_label(self, painter: QPainter, anchor: QPointF, text: str, face: QColor) -> None:
+        """로봇 색 알약 이름표. anchor는 이름표 왼쪽 아래 모서리."""
+        metrics = self._small_font(painter, 10)
+        rect = QRectF(anchor.x(), anchor.y() - metrics.height() - 2, metrics.horizontalAdvance(text) + 10,
+                      metrics.height() + 2)
+        painter.setPen(QPen(QColor(MARK_OUTLINE), 1))
+        painter.setBrush(face)
+        painter.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
+        painter.setPen(_ink(face))
+        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
+
+    def _draw_colored_robot(self, painter: QPainter, center: QPointF, side: float, robot: RobotMarker) -> None:
+        """로봇 색 점·화살촉·이름표. 운반 중이면 점 대신 로봇 색 굵은 테두리의 파랑 파레트 네모."""
+        color = QColor(robot_color(robot.color_index, theme.name))
+        heading = robot.yaw - self._origin[2]
+        direction = QPointF(cos(heading), -sin(heading))
+        normal = QPointF(-direction.y(), direction.x())
+
+        if robot.carried:
+            rect = self._draw_pallet(painter, center, side + 4, QColor(theme.INFO), color, 3.5, robot.carried)
+            reach = (side + 4) / 2 + 2
+        else:
+            painter.setPen(QPen(QColor(MARK_OUTLINE), 1.5))
+            painter.setBrush(color)
+            painter.drawEllipse(center, ROBOT_DOT_RADIUS, ROBOT_DOT_RADIUS)
+            rect = QRectF(center.x() - ROBOT_DOT_RADIUS, center.y() - ROBOT_DOT_RADIUS,
+                          2 * ROBOT_DOT_RADIUS, 2 * ROBOT_DOT_RADIUS)
+            reach = 9
+
+        # 진행 방향 화살촉(로봇 색)
+        base = center + reach * direction
+        tip = center + (reach + 8) * direction
+        painter.setPen(QPen(QColor(MARK_OUTLINE), 1))
+        painter.setBrush(color)
+        painter.drawPolygon(QPolygonF([tip, base + 5 * normal, base - 5 * normal]))
+
+        self._draw_label(painter, QPointF(rect.right() + 4, rect.top() + 2), robot.label, color)
 
     def _draw_robot(self, painter: QPainter, center: QPointF, yaw: float) -> None:
         heading = yaw - self._origin[2]
