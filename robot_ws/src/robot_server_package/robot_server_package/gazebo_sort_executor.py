@@ -455,6 +455,20 @@ class GazeboSortExecutor:
         """Fingertip point (tool minus FINGER_REACH) at the current joints."""
         return self.demo.forward(self.chain, self.arm.joints())[:3, 3] - [0., 0., self.demo.FINGER_REACH]
 
+    def held_part_at_home(self):
+        """#858 고침 1: HOME에서 손끝 STUCK_NEAR_M 안에 시뮬 부품이 있으면 쥔 것으로 보고 (이름, 거리 m)를
+        돌려준다. 이때 쥠 판단도 참으로 두어 ~/recover가 그 자리에서 놓게 한다(거짓이면 놓지 않고 HOME으로
+        가 PART_STILL_IN_GRIPPER로 실패함). HOME 손끝은 벨트 윗면보다 약 0.32 m 위라 손끝 가까운 부품은 쥔
+        부품뿐이다. 시뮬 정답 위치가 없으면(실기) 늘 None."""
+        if self.sim_poses is None:
+            return None
+        held = self.stuck_part()
+        if held is not None:
+            self.holding_object = True
+            self.node.get_logger().error(f"SortPart part at the fingertips at home part={held[0]} "
+                                         f"distance_mm={held[1] * 1000.:.1f}: holding")
+        return held
+
     def stuck_part(self, radius=STUCK_NEAR_M):
         """(name, distance m) of the simulation part nearest the fingertips within `radius`, else None.
         Simulation truth only (#503); None as well when no part poses are known (sim mode outside a goal)."""
