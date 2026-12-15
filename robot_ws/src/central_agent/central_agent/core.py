@@ -339,6 +339,7 @@ class AgentCore:
         for e in vda.update_tasks(w, now_ns, self.accept_timeout_ns, self.offline_grace_ns,
                                   frozenset(self._reconcile) | frozenset(self._cancels)):
             out.events.append(f'작업 {e.task_id} {e.kind} {e.reason}'.rstrip())
+            self._log_detached(e, now_ns)
         self._send_cancel_orders(out, now_ns, ts)
         self._log_tasks(now_ns, 'ROBOT_STATE')
         decisions = planner.decide(w, now_ns, self.params, self.advisor)
@@ -508,6 +509,7 @@ class AgentCore:
                 phase = 'finished'
                 for e in vda.finish_cancel(self.world, serial, order_id, now_ns):
                     out.events.append(f'작업 {e.task_id} {e.kind} {e.reason}'.rstrip())
+                    self._log_detached(e, now_ns)
             elif status == 'FAILED':
                 phase = 'refused'           # NO_ORDER_TO_CANCEL: 그 order는 이미 끝남 → 평소 판정
             elif now_ns - sent_ns > self.cancel_timeout_ns:
@@ -532,8 +534,17 @@ class AgentCore:
                            kind=t.kind, plan_id=t.plan_id, priority=t.priority,
                            reason=t.fail_reason, order_id=t.order_id, attempts=t.attempts,
                            robot=t.robot, pallet_id=t.pallet_id, from_slot=t.from_slot,
-                           to_slot=t.to_slot, attached=t.attached,
+                           to_slot=t.to_slot, attached=t.attached, dropped=t.dropped,
                            created_ns=t.created_ns, dispatched_ns=t.dispatched_ns)
+
+    def _log_detached(self, e, now_ns: int) -> None:
+        """내린 순간(DETACHED)은 작업 상태가 바뀌지 않아 task 줄로 남지 않으므로 따로 한 줄 남긴다."""
+        if e.kind != 'DETACHED':
+            return
+
+        t = self.world.tasks[e.task_id]
+        self.log.write('detached', now_ns, task_id=t.task_id, state=t.state, order_id=t.order_id,
+                       robot=t.robot, pallet_id=t.pallet_id, to_slot=t.to_slot)
 
     def _log_decision(self, d, now_ns: int) -> None:
         if d.kind in (D.ASSIGN, D.DISPATCH):          # 작업 상태 바뀜(task)으로 남음

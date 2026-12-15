@@ -217,6 +217,7 @@ class Task:
     order_id: str = ''              # VDA orderId = task_id#attempt (재시도마다 새로)
     attempts: int = 0
     attached: bool = False          # 파레트를 붙였는지(VDA loads)
+    dropped: bool = False           # 내렸는지(도착 node에서 drop 시작 뒤 loads에서 빠짐). 위치만 자리로, 상태는 끝날 때
     fail_reason: str = ''
     dispatched_ns: int = 0
     finished_ns: int = 0
