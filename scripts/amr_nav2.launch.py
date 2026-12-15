@@ -36,11 +36,11 @@ from pathlib import Path
 import yaml
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import AppendEnvironmentVariable, DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription, OpaqueFunction, TimerAction
+from launch.actions import AppendEnvironmentVariable, DeclareLaunchArgument, ExecuteProcess, GroupAction, IncludeLaunchDescription, OpaqueFunction, SetLaunchConfiguration, TimerAction
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
-from launch_ros.actions import Node
+from launch_ros.actions import Node, SetParameter
 
 ROOT = Path(__file__).resolve().parent.parent
 WH = ROOT / "evaluation" / "logistics" / "map_coords" / "warehouse_slam_v1"   # D 창고 후보(통합 판)
@@ -108,7 +108,8 @@ def nav2(context):
                  namespace=ns, output="screen",
                  parameters=[{"autostart": True, "node_names": ["amcl_map_server"], "use_sim_time": True}]),
         ]
-    return extra + [IncludeLaunchDescription(
+    # Nav2 기본 bond_timeout 4 s는 벽시계라 통합 RTF 0.06(부하 30)에서 heartbeat가 늦어 내비 노드가 모두 꺼짐 → 30 s
+    return [GroupAction(scoped=True, actions=[SetParameter(name="bond_timeout", value=30.0)] + extra + [IncludeLaunchDescription(
         PythonLaunchDescriptionSource(str(bringup)),
         launch_arguments={
             "namespace": lc("namespace"),
@@ -119,7 +120,7 @@ def nav2(context):
             "autostart": "True",
             "use_composition": "False",
         }.items(),
-    )]
+    )])]
 
 
 def generate_launch_description():
@@ -138,6 +139,10 @@ def generate_launch_description():
         condition=IfCondition(LaunchConfiguration("spawn")),
     )
     return LaunchDescription([
+        # 통합 스택은 이 launch를 별도 프로세스로 띄우고 Ctrl+C 5 s 뒤 SIGTERM을 보낸다. SIGTERM 받은 launch는 자식을 두고
+        # 바로 끝나므로(launch_service._on_sigterm), 기본 5+5 s면 종료 중 멈춘 velocity_smoother가 남는다(F15) → 4 s 안에 정리
+        SetLaunchConfiguration("sigterm_timeout", "2.0"),
+        SetLaunchConfiguration("sigkill_timeout", "2.0"),
         # 창고 월드의 랙·벨트 모델(model://conveyor_belt_compact_6m 등) — integration_stack과 같은 경로
         AppendEnvironmentVariable("GZ_SIM_RESOURCE_PATH", str(ROOT / "simulation" / "rack_preview" / "models")),
         DeclareLaunchArgument("namespace", default_value="amr1"),

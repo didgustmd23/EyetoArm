@@ -102,5 +102,46 @@ class ParamsCopyCostmapAndAmclMapTest(unittest.TestCase):
         self.assertEqual(Path(b["image"]), (src.parent / a["image"]).resolve())
 
 
+
+@unittest.skipIf(_launch is None, "ROS launch 없음")
+class BondTimeoutTest(unittest.TestCase):
+    """Nav2 수명 관리자 heartbeat 한도(벽시계)를 낮은 RTF에서도 버티게 30 s로, 묶음 안 노드에만."""
+
+    def test_nav2_group_sets_bond_timeout(self):
+        from launch import LaunchContext
+        from launch.actions import DeclareLaunchArgument, GroupAction
+        from launch_ros.actions import Node, SetParameter
+
+        ctx = LaunchContext()
+        for a in _launch.generate_launch_description().entities:
+            if isinstance(a, DeclareLaunchArgument):
+                ctx.launch_configurations[a.name] = a.default_value[0].perform(ctx)
+        (group,) = _launch.nav2(ctx)
+        self.assertIsInstance(group, GroupAction)
+        self.assertTrue(group._GroupAction__scoped)
+        acts = group.get_sub_entities()
+        sp = [a for a in acts if isinstance(a, SetParameter)]
+        self.assertEqual(len(sp), 1)
+        sp[0].execute(ctx)
+        self.assertIn(("bond_timeout", 30.0), ctx.launch_configurations["global_params"])
+        self.assertLess(acts.index(sp[0]), min(i for i, a in enumerate(acts) if isinstance(a, Node)))   # 노드보다 먼저
+        self.assertTrue(any(isinstance(a, Node) for a in acts))   # amcl_half_cell 기본 true: 관리자도 묶음 안
+
+
+class ShutdownTimeoutTest(unittest.TestCase):
+    """F15: 바깥 launch의 SIGTERM(5 s)보다 먼저 자식을 SIGKILL까지 정리하도록 최상위에서 종료 대기를 줄임."""
+
+    def test_top_level_kill_timeouts_under_outer_sigterm(self):
+        from launch import LaunchContext
+        from launch.actions import SetLaunchConfiguration
+
+        ctx = LaunchContext()
+        for a in _launch.generate_launch_description().entities:
+            if isinstance(a, SetLaunchConfiguration):
+                a.execute(ctx)
+        total = float(ctx.launch_configurations["sigterm_timeout"]) + float(ctx.launch_configurations["sigkill_timeout"])
+        self.assertLess(total, 5.0)   # launch 기본 sigterm_timeout 5 s(바깥이 안쪽 ros2 launch에 SIGTERM 보내는 시각)
+
+
 if __name__ == "__main__":
     unittest.main()
