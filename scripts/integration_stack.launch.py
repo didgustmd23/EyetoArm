@@ -83,6 +83,14 @@ DDS_PROFILE = ROOT / "config" / "dds" / "fastdds_large_image.xml"
 GUI_CMD = ("gz", "sim", "-g", "--force-version", "8")   # sim_sort_cell.launch.py gazebo_gui와 같은 명령
 # #758 이동 로봇 생성 뒤 서버 장면에 들어오기를 기다리는 벽시계 상한(초). 넘기면 오류 줄을 남기고 화면은 띄움
 GUI_WAIT_S = 60
+# BA-25(B 요청, 2026-12-15) 끌 때 `ros2 launch` 하위 프로세스(B Nav2)를 기다리는 시간(초).
+# - Ctrl+C 뒤 SIGTERM까지 15 s, 그 뒤 SIGKILL까지 5 s. launch 기본값(5+5 s)이면 5 s에 SIGTERM이 가고,
+#   SIGTERM을 받은 B launch는 자식 노드를 남겨 둔 채 끝나 고아가 생긴다.
+# - B launch는 안쪽 노드를 8+2 s 기다리므로 바깥(여기)이 10 s보다 길어야 B가 먼저 정리를 끝낸다.
+# - 운반 중에는 Nav2 수명 관리 정리에 약 5.2 s가 걸린다(B 12-15 실행 기록). 15 s면 이를 넉넉히 덮는다.
+# launch 인자는 문자열(substitution)로 받으므로 글자로 둔다.
+SUBLAUNCH_SIGTERM_TIMEOUT_S = "15"
+SUBLAUNCH_SIGKILL_TIMEOUT_S = "5"
 NS = "amr1"            # 이동 로봇 이름공간 = Gazebo 모델 이름 = 월드에서 뺄 include 이름
 # 이동 로봇 대수별 (이름공간, VDA 일련번호). 첫째는 월드 include·E 원본 설정·연결부 원본 설정과 같은 이름
 ROBOTS = ((NS, "amr_1"), ("amr2", "amr_2"))
@@ -266,9 +274,11 @@ def _launch_process(path, args, name):
     묶음(scoped) 안의 인자는 묶음 동작이 끝나면 사라진다. amr_nav2는 TimerAction(nav2_delay_s)으로 Nav2를 늦게
     켜는데, 타이머가 돌 때는 인자가 이미 없어 SubstitutionFailure로 Nav2가 뜨지 않았다(12-09 Gazebo 확인).
     프로세스로 띄우면 인자가 그 launch 안에 남고 바깥으로 흐르지도 않는다.
+    끌 때는 하위 launch가 자기 노드를 다 정리할 때까지 기다린다(SUBLAUNCH_SIGTERM_TIMEOUT_S 설명, BA-25).
     """
     return ExecuteProcess(cmd=["ros2", "launch", str(path), *[f"{k}:={v}" for k, v in args.items()]],
-                          name=name, output="screen")
+                          name=name, output="screen",
+                          sigterm_timeout=SUBLAUNCH_SIGTERM_TIMEOUT_S, sigkill_timeout=SUBLAUNCH_SIGKILL_TIMEOUT_S)
 
 
 def plan(context, run_dir):
