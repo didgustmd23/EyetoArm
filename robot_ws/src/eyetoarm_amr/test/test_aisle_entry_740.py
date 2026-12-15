@@ -31,7 +31,7 @@ LOST = (-2.975, 1.0)
 
 
 def wh_graph():
-    """창고 판 길 그래프(통합 실행과 같은 파일, A 추가 대기 자리 #807 포함)."""
+    """창고 판 길 그래프(통합 실행과 같은 파일, 대기 자리 PARK_A·PARK_B는 D 후보 layout에 있음 — D-21)."""
     return load_layout_graph(str(WH_LAYOUT), WH.aisle_edges, WH.straight_lanes, WH.turn_allowed_nodes, WH.extra_layout)
 
 
@@ -61,14 +61,15 @@ def test_lost_to_cell_1_enters_at_aisle_l_f_via_cell_loop():
 
 def test_lost_to_ship_2_enters_where_straight_plus_route_is_smallest():
     """SHIP_2로 갈 때: 곧은 거리로는 AISLE_L_F(2.98 m)가 가깝지만 합은 AISLE_R_F(4.48 + 4.78 = 9.26 m)가 가장 작다.
-    AISLE_B_L(3.72 + 6.80 = 10.52 m), AISLE_L_F(2.98 + 10.41 = 13.39 m)보다 작다. 목적지 없이는 예전 규칙 그대로 AISLE_L_F."""
+    AISLE_B_L(3.72 + 6.80 = 10.52 m), AISLE_L_F(2.98 + 10.41 = 13.39 m)보다 작다. 목적지 없이는 예전 규칙 그대로 곧은 거리로
+    가장 가까운 통로 node(D-21 갈래 node AISLE_L_P 2.64 m가 AISLE_L_F 2.98 m보다 가까움)."""
     g = wh_graph()
     entry = g.aisle_entry(*LOST, g.destination_of('SHIP_2'))
 
     assert entry.node_id == 'AISLE_R_F' and entry.total_m == pytest.approx(9.26, abs=0.01)
     totals = {name: d + r for name, d, r in entry.candidates}
     assert totals['AISLE_R_F'] < totals['AISLE_B_L'] < totals['AISLE_L_F']
-    assert g.nearest_aisle_node(*LOST) == 'AISLE_L_F'
+    assert g.nearest_aisle_node(*LOST) == 'AISLE_L_P'
 
 
 def test_lost_to_cell_2_enters_at_aisle_l_f():
@@ -79,14 +80,19 @@ def test_lost_to_cell_2_enters_at_aisle_l_f():
 
 
 def test_without_goal_keeps_straight_distance_rule():
-    """목적지를 주지 않으면 그래프 거리를 보지 않고 곧은 거리로 가장 가까운 통로 node(route_m 없음)."""
+    """목적지를 주지 않으면 그래프 거리를 보지 않고 곧은 거리로 가장 가까운 통로 node(route_m 없음).
+
+    D-21(A 반영 2026-12-15) 뒤로는 대기 자리 B 갈래 node AISLE_L_P(2.64 m)가 AISLE_L_F(2.98 m)보다 가깝다.
+    """
     g = wh_graph()
     entry = g.aisle_entry(*LOST)
-    assert entry.node_id == 'AISLE_L_F' and entry.route_m is None and entry.total_m is None
+    assert entry.node_id == 'AISLE_L_P' and entry.route_m is None and entry.total_m is None
+    assert entry.straight_m == pytest.approx(straight(g, 'AISLE_L_P'))
+    assert entry.straight_m < straight(g, 'AISLE_L_F')
     assert all(route is None for _name, _d, route in entry.candidates)
 
 
-@pytest.mark.parametrize('dest', ['CELL_1', 'CELL_2', 'SHIP_1', 'SHIP_2', 'PARK', 'CHARGER_1'])
+@pytest.mark.parametrize('dest', ['CELL_1', 'CELL_2', 'SHIP_1', 'SHIP_2', 'PARK_A', 'PARK_B', 'CHARGER_1'])
 def test_turn_points_stay_excluded_with_goal(dest):
     """목적지 기준이어도 회전 지점(TP_*) 바로 위에서 회전 지점을 고르지 않는다(A 결정 2026-12-11 그대로)."""
     g = wh_graph()

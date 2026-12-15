@@ -111,8 +111,9 @@ def world_expected_slots():
     x, y, yaw = include_pose("charger_1")
     # charging_dock_preview: 원점 = 로봇 서는 곳, 함체 모델 −x, 로봇 앞 = 모델 −x 방향
     th = wrap(yaw + math.pi)
-    for sid in ("CHARGER_1", "PARK"):
-        exp[sid] = (x, y, th, "[월드 충돌] charger_1 include, 로봇 앞 = 모델 −x")
+    # D-21(A 결정 2026-12-13, A 반영 2026-12-15): 옛 PARK(충전소와 같은 자리)를 빼서 충전소 자리만 대조.
+    #   대기 자리 PARK_A·PARK_B 는 바닥 표시(시각 전용 model)라 include 대조 대상이 아님
+    exp["CHARGER_1"] = (x, y, th, "[월드 충돌] charger_1 include, 로봇 앞 = 모델 −x")
     mx, my, myaw = include_pose("ship_mat_red")
     for sid, ly in (("SHIP_1", -0.525), ("SHIP_2", 0.475)):   # shipping_stage_preview 칸 U자 가운데 로컬 (0, ly)
         wx = mx + math.cos(myaw) * 0 - math.sin(myaw) * ly
@@ -245,8 +246,9 @@ def cmd_check(a):
     turn = {n for n in nodes if n.startswith(gt.TURN_PREFIXES)}
     blc.TURN_NODES = turn
     rows, turns, _ = blc.analyse(grid, bounds, nodes, edges=edges_fwd, unchecked=bool(warn))
-    # 「든」 판정은 파레트를 들고 지나가는 edge 만 의미. 충전소 갈래는 빈 로봇만.
-    empty_only = {"PRE_CHARGER_1", "CHARGER_1", "PRE_PARK", "PARK"}
+    # 「든」 판정은 파레트를 들고 지나가는 edge 만 의미. 충전소·대기 자리 갈래는 빈 로봇만
+    #   (D-21: 옛 PRE_PARK·PARK 대신 PARK_A·PARK_B 와 그 접근점, 에이전트는 할 일 없는 로봇만 대기 자리로 보냄)
+    empty_only = {"PRE_CHARGER_1", "CHARGER_1", "PRE_PARK_A", "PARK_A", "PRE_PARK_B", "PARK_B"}
     rail = []
     # #728 D-20: 셀 도킹 edge = 셀 자리 ↔ 그 접근점. 셀을 +x 로 들어가면 접근점 x 가 0.16 이 아니므로 x 대신 이름 쌍으로 가림
     cell_dock_pairs = {frozenset((a["slot_id"], a["node_id"])) for a in lay["approach_points"]
@@ -473,8 +475,11 @@ TOUR = ["AISLE_B_L", "TP_SHIP_1", "PRE_SHIP_1", "TP_SHIP_1", "TP_SHIP_2", "PRE_S
         "TP_SHIP_2", "AISLE_R_F", "TP_CELL_1", "PRE_CELL_1", "TP_CELL_1", "AISLE_R_F",
         "TP_SHIP_2", "TP_SHIP_1", "AISLE_B_L", "AISLE_L_F", "TP_CELL_2", "PRE_CELL_2", "TP_CELL_2",
         "AISLE_L_F", "AISLE_B_L"]
-# 같은 자리(-6.225, 2.95)를 두 ID 로 따로 도착·계측(같은 정지 근거를 두 ID 에 쓰지 않음)
-TOUR_TAIL = ["PRE_CHARGER_1", "AISLE_B_L", "VX_STAGE_B", "PRE_PARK", "AISLE_B_L"]
+# D-21(A 반영 2026-12-15): 옛 PRE_PARK 는 PRE_CHARGER_1 과 같은 점이라 뒤 통로 대기점으로 빠졌다 다시 들어왔지만,
+#   대기 접근점 PRE_PARK_A·PRE_PARK_B 는 북 통로 끝(AISLE_L_F) 쪽 다른 점이라 갈래 통로 node AISLE_L_E·AISLE_L_P 를 거쳐
+#   차례로 도착·계측(그래프 edge 만 따라감)
+TOUR_TAIL = ["PRE_CHARGER_1", "AISLE_B_L", "AISLE_L_F", "AISLE_L_E", "PRE_PARK_A", "AISLE_L_E", "AISLE_L_F",
+             "AISLE_L_P", "PRE_PARK_B", "AISLE_L_P", "AISLE_L_F"]
 
 # Nav2 검증 전용 경유점 — 운영 후보 그래프 node 가 아니고 목적지로 발표하지 않음(STORE 미정 유지).
 # main 2026-12-08 요청: 기존 문서 N4 「양쪽 통로」·사용자 「랙 3열·골목 2개」를 계획·실제 주행으로 확인.
@@ -482,8 +487,6 @@ TOUR_TAIL = ["PRE_CHARGER_1", "AISLE_B_L", "VX_STAGE_B", "PRE_PARK", "AISLE_B_L"
 # 벨트 앞 띠(팔 작업 반경)는 지금 결정대로 좌우로 건너지 않음 → 통로마다 들어갔다 같은 길로 나옴(재배치 없음).
 VERIFY_WP = {"VX_IN_L_B": (-6.15, 1.00), "VX_IN_L_F": (-0.85, 1.00),
              "VX_IN_R_B": (-6.15, -1.00), "VX_IN_R_F": (-0.85, -1.00)}
-# 주차 재진입 확인용 뒤 통로 대기점(검증 전용, main 035024): 충전 접근점에서 확실히 빠졌다가 PRE_PARK 로 다시 들어옴
-VERIFY_WP["VX_STAGE_B"] = (-6.225, 2.50)
 VERIFY_TOUR = ["VX_IN_L_B", "VX_IN_L_F", "VX_IN_L_B", "VX_IN_R_B", "VX_IN_R_F", "VX_IN_R_B", "TP_SHIP_1", "AISLE_B_L"]
 # 계획만 하는 쌍: 안쪽 통로 직선 + 그래프는 바깥 통로로 도는데 Nav2 가 안쪽을 고를 수 있는 쌍(바깥 우회/지름길 기록)
 VERIFY_PLAN = [("VX_IN_L_B", "VX_IN_L_F"), ("VX_IN_L_F", "VX_IN_L_B"), ("VX_IN_R_B", "VX_IN_R_F"),

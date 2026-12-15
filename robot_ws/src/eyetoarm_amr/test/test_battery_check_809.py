@@ -104,16 +104,16 @@ def test_amcl_place_uses_aisle_entry_distance():
     g = wh_graph()
     xy = (-2.975, 1.0)
 
-    est = estimate(plan('g', ('PARK', [])), g, RobotPlace(xy=xy), wh_cfg())
+    est = estimate(plan('g', ('PARK_A', [])), g, RobotPlace(xy=xy), wh_cfg())
 
-    first = g.aisle_entry(xy[0], xy[1], 'PRE_PARK').total_m
-    assert est.drive_m == pytest.approx(first + g.route_length('PRE_PARK', 'PRE_CHARGER_1') + 0.65)
+    first = g.aisle_entry(xy[0], xy[1], 'PRE_PARK_A').total_m
+    assert est.drive_m == pytest.approx(first + g.route_length('PRE_PARK_A', 'PRE_CHARGER_1') + 0.65)
     assert est.start_known
 
 
 def test_unknown_place_skips_first_leg_and_says_so():
     """출발 위치를 모르면 첫 구간을 빼고, 설명에 그렇다고 쓴다."""
-    est = estimate(plan('g', ('PARK', [])), wh_graph(), RobotPlace(), wh_cfg())
+    est = estimate(plan('g', ('PARK_A', [])), wh_graph(), RobotPlace(), wh_cfg())
 
     assert not est.start_known
     assert '출발 위치 모름' in est.describe(50.0)
@@ -146,7 +146,7 @@ def test_is_charge_order():
     """startCharging이 있거나 충전소에서 끝나면 충전 order."""
     assert is_charge_order(plan('c', ('CHARGER_1', ['startCharging'])), 'CHARGER_1')
     assert is_charge_order(plan('g', ('CHARGER_1', [])), 'CHARGER_1')
-    assert not is_charge_order(plan('g', ('PARK', [])), 'CHARGER_1')
+    assert not is_charge_order(plan('g', ('PARK_A', [])), 'CHARGER_1')
     assert not is_charge_order(transport('CELL_1', 'SHIP_1'), 'CHARGER_1')
 
 
@@ -194,7 +194,7 @@ def test_charge_order_accepted_even_when_short():
 
 def test_park_order_is_checked():
     """대기 자리 order는 검사한다(모자라면 거절)."""
-    assert checker(0.1, place=RobotPlace(node='SHIP_2'))(plan('g', ('PARK', []))).startswith('배터리 부족')
+    assert checker(0.1, place=RobotPlace(node='SHIP_2'))(plan('g', ('PARK_A', []))).startswith('배터리 부족')
 
 
 def test_disabled_accepts_without_reading_battery():
@@ -301,7 +301,7 @@ def test_warehouse_rates_match_battery_and_e():
 def worst_transport():
     """창고 판 운반 모든 경우(출발 = 충전소·대기 자리·운반 자리 도킹) 가운데 필요가 가장 큰 것."""
     g, cfg = wh_graph(), wh_cfg()
-    starts = ('CHARGER_1', 'PARK') + TRANSPORT_SLOTS
+    starts = ('CHARGER_1', 'PARK_A', 'PARK_B') + TRANSPORT_SLOTS   # D-21: 옛 PARK 대신 대기 자리 두 개
     cases = []
     for start, (pick, drop) in itertools.product(starts, itertools.permutations(TRANSPORT_SLOTS, 2)):
         est = estimate(transport(pick, drop), g, RobotPlace(node=start), cfg)
