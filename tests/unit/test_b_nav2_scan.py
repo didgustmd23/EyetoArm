@@ -143,5 +143,23 @@ class ShutdownTimeoutTest(unittest.TestCase):
         self.assertLess(total, 5.0)   # launch 기본 sigterm_timeout 5 s(바깥이 안쪽 ros2 launch에 SIGTERM 보내는 시각)
 
 
+@unittest.skipIf(_launch is None, "ROS launch 없음")
+class SpawnWorldTest(unittest.TestCase):
+    """D 창고 월드에 든 amr1을 빼야 B가 이름공간 붙여 만든 로봇과 겹치지 않음(B 단독 실행, 12/15)."""
+
+    def test_warehouse_world_copy_has_no_amr1(self):
+        src = _ROOT / "simulation" / "rack_preview" / "worlds" / "sort_warehouse_racks.sdf"
+        self.assertIn("<name>amr1</name>", src.read_text())
+        out = Path(_launch.spawn_world(str(src), "amr1"))
+        self.assertNotEqual(out, src)
+        text = out.read_text()
+        self.assertNotIn("<name>amr1</name>", text)
+        self.assertIn("<name>pallet_p1</name>", text)   # 다른 모델은 그대로
+
+    def test_world_without_robot_is_unchanged(self):
+        src = str(_ROOT / "simulation" / "worlds" / "amr_empty.sdf")
+        self.assertEqual(_launch.spawn_world(src, "amr1"), src)
+
+
 if __name__ == "__main__":
     unittest.main()
