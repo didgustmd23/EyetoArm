@@ -21,7 +21,7 @@ ROS 없는 순수 로직이다. C 실행기(gazebo_sort_executor.py)는 예전�
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 from pathlib import Path
 
@@ -39,6 +39,12 @@ ARRIVAL_RIM_MARGIN_M = .01
 HELD_ABOVE_FLOOR_M = .08
 RECOVER_SURFACE_ABOVE_FLOOR_M = .004
 
+# #852: 파레트 모델(pallet_bolt_ab) 안 상자 가운데(모델 좌표, m). scripts/pallet_sdf.py AB_DX·AB_DY와 같다.
+# 파레트 실제 자세(gz)에 이 값을 돌려 더하면 실제 상자 가운데가 된다.
+PALLET_BIN_OFFSETS_M = {"BOLT_A": (.075, .15), "BOLT_B": (-.075, .15)}
+REAL_BIN_MAX_SHIFT_M = .03                  # 실제 상자가 표 자리에서 이보다 멀면 표 상자로 판정
+REAL_BIN_MAX_YAW_RAD = math.radians(5.)     # 실제 상자가 이보다 많이 돌았으면 표 상자로 판정
+
 
 def _limit(value):
     """허용 경계를 1 nm로 반올림한다. 반폭 − 여유(0.06 − 0.025 = 0.034999…)가 예전 상수(0.035)와 같은 경계가 되게."""
@@ -54,6 +60,7 @@ class BinSpot:
     """상자 하나. 좌표는 base_link 기준 m, 크기는 월드 축 기준(yaw를 돌린 뒤의 x 폭, y 폭, 높이).
 
     place_margin_m은 놓는 xy 허용 여유(반폭 − 여유까지 받음). 표 파일의 `place_margin_m`이 모든 상자에 들어간다(#764).
+    yaw_rad는 표 자세에서 더 돈 각도다(#852 실제 파레트 자세로 구한 상자만 0이 아님). 「상자 안」 판정을 상자 축에서 한다.
     """
 
     bin_id: str
@@ -62,6 +69,7 @@ class BinSpot:
     floor_z_m: float
     size_xyz_m: tuple[float, float, float]
     place_margin_m: float = PLACE_MARGIN_M
+    yaw_rad: float = 0.
 
     @property
     def half_xy_m(self):
@@ -75,8 +83,14 @@ class BinSpot:
 
     def _within(self, xy, margin):
         hx, hy = self.half_xy_m
-        return bool(abs(xy[0] - self.center_xy_m[0]) < _limit(hx - margin)
-                and abs(xy[1] - self.center_xy_m[1]) < _limit(hy - margin))
+        dx, dy = xy[0] - self.center_xy_m[0], xy[1] - self.center_xy_m[1]
+
+        # #852: 돈 상자는 부품 위치를 상자 회전만큼 되돌려 상자 축에서 본다(yaw 0이면 예전 식 그대로)
+        if self.yaw_rad:
+            c, s = math.cos(self.yaw_rad), math.sin(self.yaw_rad)
+            dx, dy = c * dx + s * dy, -s * dx + c * dy
+
+        return bool(abs(dx) < _limit(hx - margin) and abs(dy) < _limit(hy - margin))
 
     def accepts_place_xy(self, xy):
         """놓는 xy가 이 상자 허용(반폭 − 놓는 여유) 안인지. 여유 0.025면 예전 `|place − bin| <= (0.035, 0.055)`와 같은 경계."""
@@ -109,6 +123,46 @@ class BinSpot:
                 and abs(xy[1] - self.center_xy_m[1]) <= _limit(hy - RECOVER_MARGIN_M)):
             return _limit(self.floor_z_m + RECOVER_SURFACE_ABOVE_FLOOR_M)
         return None
+
+
+def _fold_half_turn(angle):
+    """각도를 (−π/2, π/2]로 접는다. 상자는 180° 돌려도 같은 모양이라 이만큼만 판정에 쓴다."""
+    folded = math.remainder(angle, math.pi)
+    return math.pi / 2 if math.isclose(folded, -math.pi / 2) else folded
+
+
+def real_bin_spot(spot, pallet_poses):
+    """#852: 파레트 실제 자세에서 구한 실제 상자. (판정 상자, 표 상자를 쓴 이유 또는 None)을 돌려준다.
+
+    pallet_poses는 파레트 모델 이름 → (x, y, yaw) 월드 자세다. 셀에 어느 파레트가 있는지는 묻지 않고, 각 파레트의
+    이 종류 상자 자리 가운데 표 자리에 가장 가까운 것을 고른다. 자세가 없거나, 가장 가까운 상자가
+    REAL_BIN_MAX_SHIFT_M보다 멀거나, REAL_BIN_MAX_YAW_RAD보다 돌았으면 표 상자를 그대로 돌려준다(안전장치).
+    """
+    offset = PALLET_BIN_OFFSETS_M.get(spot.part_class)
+    if offset is None:
+        return spot, "no_pallet_bin_for_class"
+
+    # 1) 파레트마다 이 종류 상자의 실제 가운데와 표 자리까지 거리
+    best = None
+    for name, (px, py, yaw) in sorted(pallet_poses.items()):
+        if not all(math.isfinite(v) for v in (px, py, yaw)):
+            continue
+        c, s = math.cos(yaw), math.sin(yaw)
+        center = (px + c * offset[0] - s * offset[1], py + s * offset[0] + c * offset[1])
+        shift = math.hypot(center[0] - spot.center_xy_m[0], center[1] - spot.center_xy_m[1])
+        if best is None or shift < best[0]:
+            best = (shift, name, center, _fold_half_turn(yaw))
+    if best is None:
+        return spot, "no_pallet_pose"
+
+    # 2) 안전장치: 표 자리에서 많이 벗어났으면 표 상자
+    shift, name, center, turn = best
+    if shift > REAL_BIN_MAX_SHIFT_M:
+        return spot, f"shift {shift * 1000.:.1f} mm > {REAL_BIN_MAX_SHIFT_M * 1000.:.0f} mm ({name})"
+    if abs(turn) > REAL_BIN_MAX_YAW_RAD:
+        return spot, f"yaw {math.degrees(turn):.1f} deg > {math.degrees(REAL_BIN_MAX_YAW_RAD):.0f} deg ({name})"
+
+    return replace(spot, center_xy_m=center, yaw_rad=turn), None
 
 
 @dataclass(frozen=True)
