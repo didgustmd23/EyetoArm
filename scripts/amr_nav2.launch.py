@@ -36,7 +36,7 @@ from pathlib import Path
 import yaml
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import AppendEnvironmentVariable, DeclareLaunchArgument, ExecuteProcess, GroupAction, IncludeLaunchDescription, OpaqueFunction, TimerAction
+from launch.actions import AppendEnvironmentVariable, DeclareLaunchArgument, ExecuteProcess, GroupAction, IncludeLaunchDescription, OpaqueFunction, SetLaunchConfiguration, TimerAction
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
@@ -139,6 +139,10 @@ def generate_launch_description():
         condition=IfCondition(LaunchConfiguration("spawn")),
     )
     return LaunchDescription([
+        # 통합 스택은 이 launch를 별도 프로세스로 띄우고 Ctrl+C 5 s 뒤 SIGTERM을 보낸다. SIGTERM 받은 launch는 자식을 두고
+        # 바로 끝나므로(launch_service._on_sigterm), 기본 5+5 s면 종료 중 멈춘 velocity_smoother가 남는다(F15) → 4 s 안에 정리
+        SetLaunchConfiguration("sigterm_timeout", "2.0"),
+        SetLaunchConfiguration("sigkill_timeout", "2.0"),
         # 창고 월드의 랙·벨트 모델(model://conveyor_belt_compact_6m 등) — integration_stack과 같은 경로
         AppendEnvironmentVariable("GZ_SIM_RESOURCE_PATH", str(ROOT / "simulation" / "rack_preview" / "models")),
         DeclareLaunchArgument("namespace", default_value="amr1"),

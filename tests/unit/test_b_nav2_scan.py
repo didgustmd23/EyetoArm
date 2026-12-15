@@ -128,5 +128,20 @@ class BondTimeoutTest(unittest.TestCase):
         self.assertTrue(any(isinstance(a, Node) for a in acts))   # amcl_half_cell 기본 true: 관리자도 묶음 안
 
 
+class ShutdownTimeoutTest(unittest.TestCase):
+    """F15: 바깥 launch의 SIGTERM(5 s)보다 먼저 자식을 SIGKILL까지 정리하도록 최상위에서 종료 대기를 줄임."""
+
+    def test_top_level_kill_timeouts_under_outer_sigterm(self):
+        from launch import LaunchContext
+        from launch.actions import SetLaunchConfiguration
+
+        ctx = LaunchContext()
+        for a in _launch.generate_launch_description().entities:
+            if isinstance(a, SetLaunchConfiguration):
+                a.execute(ctx)
+        total = float(ctx.launch_configurations["sigterm_timeout"]) + float(ctx.launch_configurations["sigkill_timeout"])
+        self.assertLess(total, 5.0)   # launch 기본 sigterm_timeout 5 s(바깥이 안쪽 ros2 launch에 SIGTERM 보내는 시각)
+
+
 if __name__ == "__main__":
     unittest.main()
