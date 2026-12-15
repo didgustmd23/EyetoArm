@@ -22,6 +22,12 @@ Gazebo 확인 대상 — 결과는 로봇 실행 상세설계 §4.3). false면 �
     # 파레트 시험 월드
     ros2 launch scripts/amr_spawn.launch.py world:=simulation/worlds/amr_pallet_test.sdf world_name:=amr_pallet_test \
         pallets:=pallet_bolt_a,pallet_bolt_b,pallet_nut
+
+이동 로봇 카메라(A 결정 12-16): amr_camera:=true면 앞 범퍼에 RGB-D 카메라를 넣고
+    /amr1/camera/image·/amr1/camera/depth_image (sensor_msgs/Image, lazy 다리 amr_camera_bridge)
+    /amr1/tf_static (base_link→amr_cam_optical_frame)
+을 더한다. 다리 설정 YAML 항목마다 lazy: true 라 구독자가 있을 때만 Gazebo가 카메라를 그린다(실행 인자로 항목을 주면
+lazy 매개변수가 무시된다). 기본 false면 생성 SDF·다리·TF가 예전과 같다.
 """
 import sys
 from pathlib import Path
@@ -46,7 +52,14 @@ def robot(context):
     world_name = LaunchConfiguration("world_name").perform(context)
     pallets = [p.strip() for p in LaunchConfiguration("pallets").perform(context).split(",") if p.strip()]
     in_sdf = LaunchConfiguration("pallet_plugins_in_sdf").perform(context).lower() in ("1", "true", "yes")
-    sdf_path = amr_sdf.make_robot_sdf(ns, pallets=pallets if in_sdf else ())
+    # 인자를 선언하지 않은 상위 launch에서도 쓰이게 기본값 false(IfCondition과 같은 규칙, 그 밖의 값은 오류)
+    camera = evaluate_condition_expression(context, [LaunchConfiguration("amr_camera", default="false")])
+
+    # 카메라를 끄면 예전과 똑같은 호출(생성 SDF 글이 바이트 단위로 같다)
+    if camera:
+        sdf_path = amr_sdf.make_robot_sdf(ns, pallets=pallets if in_sdf else (), camera=True)
+    else:
+        sdf_path = amr_sdf.make_robot_sdf(ns, pallets=pallets if in_sdf else ())
     bridge_path = amr_sdf.write_bridge_yaml(ns, pallets)
     remap_tf = [("/tf", "tf"), ("/tf_static", "tf_static")]
 
@@ -68,7 +81,31 @@ def robot(context):
                           parameters=[{"use_sim_time": static_tf_sim_time}],
                           arguments=["--x", str(x), "--y", str(y), "--z", str(z),
                                      "--frame-id", "base_link", "--child-frame-id", frame]))
+
+    if camera:
+        nodes += camera_nodes(ns, remap_tf, bridge_sim_time, static_tf_sim_time)
     return nodes
+
+
+def camera_nodes(ns, remap_tf, bridge_sim_time, static_tf_sim_time):
+    """amr_camera:=true일 때 더하는 노드: 색·깊이 lazy 다리 하나와 광학 프레임 고정 TF 하나.
+
+    다리는 늘 받는 amr_bridge와 따로 둔다. config_file YAML 항목마다 lazy: true 라 parameter_bridge가 ROS 구독자가
+    생길 때만 Gazebo 토픽을 구독한다. 그래서 영상 중계가 구독을 끊으면 Gazebo도 카메라를 그리지 않는다.
+    항목을 실행 인자로 주고 노드 매개변수 lazy 를 붙이면 ros_gz_bridge 1.0.24 가 lazy 를 무시한다(「Lazy 0」, 12-16 재현)."""
+    x, y, z = amr_sdf.CAMERA_POSE
+    roll, pitch, yaw = amr_sdf.CAMERA_OPTICAL_RPY
+    return [
+        Node(package="ros_gz_bridge", executable="parameter_bridge", namespace=ns, name="amr_camera_bridge",
+             output="screen",
+             parameters=[{"config_file": amr_sdf.write_camera_bridge_yaml(ns), "use_sim_time": bridge_sim_time}]),
+        Node(package="tf2_ros", executable="static_transform_publisher", namespace=ns,
+             name=f"{amr_sdf.CAMERA_OPTICAL_FRAME}_tf", output="log", remappings=remap_tf,
+             parameters=[{"use_sim_time": static_tf_sim_time}],
+             arguments=["--x", str(x), "--y", str(y), "--z", str(z),
+                        "--roll", str(roll), "--pitch", str(pitch), "--yaw", str(yaw),
+                        "--frame-id", "base_link", "--child-frame-id", amr_sdf.CAMERA_OPTICAL_FRAME]),
+    ]
 
 
 def clock_actions(context):
@@ -106,6 +143,8 @@ def generate_launch_description():
                                           "상관없이 늘 유효(tf2)하므로 발행 시각이 벽시계여도 됨"),
         DeclareLaunchArgument("pallet_plugins_in_sdf", default_value="false",
                               description="true면 DetachableJoint를 생성 SDF에 넣음"),
+        DeclareLaunchArgument("amr_camera", default_value="false",
+                              description="true면 앞 범퍼 RGB-D 카메라·lazy 영상 다리·광학 프레임 TF를 더함(false = 예전과 같음)"),
         AppendEnvironmentVariable("GZ_SIM_RESOURCE_PATH", str(SIM / "models")),
         SetEnvironmentVariable("ROS_AUTOMATIC_DISCOVERY_RANGE", "SUBNET"),
         ExecuteProcess(cmd=["gz", "sim", "-s", "-r", LaunchConfiguration("world")], output="screen",

@@ -125,6 +125,11 @@ _spec = importlib.util.spec_from_file_location("eyetoarm_gz_clock_relay", SCRIPT
 gz_clock_relay = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(gz_clock_relay)
 
+# 이동 로봇 카메라 토픽 이름(amr_spawn과 같은 모듈): 영상 중계 표를 만든다
+_spec = importlib.util.spec_from_file_location("eyetoarm_amr_sdf", SCRIPTS / "amr_sdf.py")
+amr_sdf = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(amr_sdf)
+
 # (이름, 기본값, 설명). 경로 기본값은 저장소 최상위 기준 상대 경로로 적고, 실행 때 절대 경로로 푼다.
 ARGUMENTS = [
     # 무엇을 띄우나
@@ -179,6 +184,9 @@ ARGUMENTS = [
     ("amr_trim_sim_time", "true",
      "#752b: true면 시뮬 시계가 필요 없는 이동 로봇 노드(다리·센서 고정 TF·들기 서비스 노드)의 /clock 구독을 끔. "
      "기본 켬(#808), false = 예전처럼 모두 구독"),
+    ("amr_camera", "false",
+     "true면 이동 로봇마다 앞 범퍼 RGB-D 카메라(lazy 다리)를 넣고, 영상 중계가 대시보드 요청(SET_AMR_VIEW)에 따라 "
+     "한 대·한 영상만 구독해 amr 채널로 보냄. false = 지금과 같음(카메라·다리·TF·중계 표 없음)"),
     ("pallets", "pallet_p1,pallet_p2", "붙이기 토픽을 만들 파레트 모델 이름(월드 이름과 같아야 함)"),
     ("map", str(D_WH.relative_to(ROOT) / "map" / "sort_warehouse_racks_v1.yaml"), "D 창고 지도"),
     ("keepout_mask", str(D_WH.relative_to(ROOT) / "keepout" / "sort_warehouse_racks_v1_keepout.yaml"),
@@ -298,6 +306,8 @@ def plan(context, run_dir):
     sim_options = (not shadows or step_ms != setup.DEFAULT_SIM_STEP_MS
                    or max_contacts != setup.DEFAULT_SIM_MAX_CONTACTS)
     port = int(_value(context, "mqtt_port"))
+    # 이동 로봇 카메라: 오타면 사본을 만들기 전에 멈춘다(amr:=false여도 검사)
+    amr_camera = _on(context, "amr_camera")
     world_name = _value(context, "world_name")
     world = setup.require_file(_value(context, "world"), ROOT, "월드")
     parts_src = (setup.require_file(_value(context, "start_parts"), ROOT, "시작 부품 월드")
@@ -310,6 +320,8 @@ def plan(context, run_dir):
     robots = _robots(context)
     if not amr:
         robots = []
+    # 영상 중계가 구독할 (일련번호 → 카메라 토픽) 표. 카메라를 켜고 이동 로봇을 띄울 때만, 아니면 빈 값(예전 중계)
+    relay_amr = amr_sdf.camera_relay_table((r[1], r[0]) for r in robots) if amr_camera else ""
     if amr:
         map_yaml = setup.require_file(_value(context, "map"), ROOT, "지도")
         docks = setup.require_file(_value(context, "docks"), ROOT, "도킹 목록")
@@ -373,6 +385,7 @@ def plan(context, run_dir):
             "start_b": _value(context, "start_b"), "a_python": a_python,
             "log_handoff_frames": _value(context, "log_handoff_frames"),
             "aux_camera_lazy": str(aux_lazy).lower(), "relay_aux_cameras": relay_aux, "clock_rate_hz": clock_rate,
+            "relay_amr_cameras": relay_amr,
             "bin_layout": _value(context, "bin_layout"),
             "logistics": str(agent).lower(), "zone_lock": str(agent and _on(context, "zone_lock")).lower(),
             "single_clock": str(agent and _on(context, "c_single_clock")).lower(),
@@ -449,7 +462,8 @@ def _amr_actions(context, run_dir, world, world_name, map_yaml, docks, nav2_src,
         _include(AMR_SPAWN, {"namespace": ns, "start_world": "false", "world": world, "world_name": world_name,
                              "x": x, "y": y, "yaw": yaw, "pallets": ",".join(pallets),
                              "clock_rate_hz": str(gz_clock_relay.parse_rate_arg(_value(context, "clock_rate_hz"))),
-                             "bridge_sim_time": keep_sim, "static_tf_sim_time": keep_sim}),
+                             "bridge_sim_time": keep_sim, "static_tf_sim_time": keep_sim,
+                             "amr_camera": str(_on(context, "amr_camera")).lower()}),
         # Nav2는 타이머로 늦게 켜지므로 별도 프로세스(_launch_process 설명 참고).
         # pallets는 spawn:=false라 쓰이지 않지만, 바깥 값과 같게 명시한다(B가 같은 이름 인자를 선언하므로)
         _launch_process(AMR_NAV2, {"namespace": ns, "spawn": "false", "start_world": "false", "world": world,

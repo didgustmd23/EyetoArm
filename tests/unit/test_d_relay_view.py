@@ -148,6 +148,64 @@ class ParserTest(unittest.TestCase):
             receiver.stop()
             receiver.deleteLater()
 
+    def test_amr_packets_carry_serial_stream_stamp_and_depth_range(self):
+        """이동 로봇 카메라(amr) 패킷은 일련번호·영상·촬영 시각을, 깊이는 칠 범위까지 넘긴다(실제 중계 pack_packet)."""
+        color = meta("amr", 3, serial="amr_1", stream="color")
+        depth = meta("amr", 4, serial="amr_2", stream="depth", depth_near_m=0.05, depth_far_m=5.0)
+        got = EtvParser().feed(pack_packet(color, self.jpeg) + pack_packet(depth, self.jpeg))
+
+        self.assertEqual([channel for channel, _e, _j in got], ["amr", "amr"])
+        first, second = got[0][1], got[1][1]
+        self.assertEqual((first["source_id"], first["variant"], first["serial"], first["stream"]),
+                         ("gz_amr", "raw", "amr_1", "color"))
+        self.assertEqual((first["stamp_sec"], first["stamp_nanosec"]), (12, 345))
+        self.assertIsNone(first["depth_near_m"])
+        self.assertEqual((second["serial"], second["stream"], second["depth_near_m"], second["depth_far_m"]),
+                         ("amr_2", "depth", 0.05, 5.0))
+
+    def test_bad_amr_packets_are_skipped(self):
+        """amr 메타의 일련번호 없음·모르는 영상·깊이 범위 없음/뒤집힘·원본 아닌 종류는 패킷 오류로 버린다."""
+        good = dict(serial="amr_1", stream="depth", depth_near_m=0.05, depth_far_m=5.0)
+        bad = [
+            {k: v for k, v in good.items() if k != "serial"},
+            dict(good, serial=""),
+            dict(good, serial=7),
+            dict(good, stream="infrared"),
+            dict(good, stream=None),
+            {k: v for k, v in good.items() if k != "depth_far_m"},
+            dict(good, depth_near_m=5.0, depth_far_m=0.05),
+            dict(good, depth_near_m=True),
+            dict(good, stamp_sec=-1),
+            dict(good, variant="center"),
+            dict(good, source_id="gz_link"),
+        ]
+        for override in bad:
+            with self.subTest(override=override), self.assertRaises(relay_view.PacketError):
+                parse_metadata(json.dumps(meta("amr", **override)).encode())
+        self.assertEqual(parse_metadata(json.dumps(meta("amr", **good)).encode())[0], "amr")
+
+    def test_old_channels_do_not_gain_amr_keys(self):
+        """세 기존 채널의 넘기는 키는 그대로다(amr 키는 amr 채널에만)."""
+        _channel, envelope = parse_metadata(json.dumps(meta("fixed", serial="amr_1", stream="color")).encode())
+        self.assertNotIn("serial", envelope)
+        self.assertNotIn("stream", envelope)
+
+    def test_request_amr_view_is_remembered_while_disconnected(self):
+        """연결 전 요청은 기억만 하고(False), 끄기는 선택을 지운다. 틀린 선택은 ValueError."""
+        receiver = relay_view.RelayViewReceiver("127.0.0.1", 9)
+        try:
+            self.assertFalse(receiver.request_amr_view("amr_1", "depth"))
+            self.assertEqual((receiver.amr_view, receiver.amr_view_sent), (("amr_1", "depth"), False))
+            self.assertFalse(receiver.request_amr_view(None))
+            self.assertIsNone(receiver.amr_view)
+            for serial, stream in (("amr_1", "infrared"), ("", "color"), ("amr_1", None), (3, "color")):
+                with self.subTest(serial=serial, stream=stream), self.assertRaises(ValueError):
+                    receiver.request_amr_view(serial, stream)
+            self.assertIsNone(receiver.amr_view)   # 거부된 요청은 선택을 바꾸지 않는다
+        finally:
+            receiver.stop()
+            receiver.deleteLater()
+
     def test_decode_checks_size_before_allocation(self):
         self.assertIsNotNone(decode_jpeg(self.jpeg))
         self.assertIsNone(decode_jpeg(b"\xff\xd8 not a jpeg \xff\xd9"))

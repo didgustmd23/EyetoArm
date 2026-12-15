@@ -274,6 +274,9 @@ def generate_launch_description():
                                           "(sim_sort_cell에 그대로 넘김). 기본 0 = 이전과 같은 다리"),
         DeclareLaunchArgument("relay_aux_cameras", default_value="on-demand",
                               description="#747: 영상 중계 그리퍼·고정 카메라 구독. on-demand(D 접속 중에만) / always(이전 동작)"),
+        DeclareLaunchArgument("relay_amr_cameras", default_value="",
+                              description="이동 로봇 카메라 표(일련번호=카메라 토픽, 쉼표). 영상 중계 환경 변수 "
+                                          "ETV_AMR_CAMERAS로 넘김. 비우면 예전 중계(이동 로봇 영상 없음)"),
         DeclareLaunchArgument("logistics", default_value="false",
                               description="true면 중앙 에이전트의 놓을 상자 표로 분류(sort_goal_receiver --logistics)"),
         DeclareLaunchArgument("zone_lock", default_value="false",
@@ -331,7 +334,9 @@ def generate_launch_description():
         )),
         # 서버(init_command_log:=true면 명령 로그가 없을 때만 먼저 초기화한 뒤 서버)
         command_log_launch.tcp_server_action([str(c_executables / "tcp_server")], output="screen"),
+        # 이동 로봇 카메라 표는 명령줄이 아니라 환경 변수로 넘긴다: 비었을 때 명령이 예전과 같게
         ExecuteProcess(cmd=[str(c_executables / "display_relay"), "--aux-cameras", LaunchConfiguration("relay_aux_cameras")],
+                       additional_env={"ETV_AMR_CAMERAS": LaunchConfiguration("relay_amr_cameras")},
                        output="screen"),
         OpaqueFunction(function=lambda context: _live_pipeline_actions(
             context, ROOT, LIVE_CONFIG, ai_log, stamp
