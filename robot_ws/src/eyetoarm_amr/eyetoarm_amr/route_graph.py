@@ -13,6 +13,9 @@ A 로봇 실행 상세설계 §6.2 「길 그래프 따라 달리기」(A 결정
   | 줄 밖 자리 → 접근점(충전소) | 직선 후진 `backup`(자리 → 접근점은 뒤로 직진, §6.2) |
   | 그 밖(통로 node 사이, 회전 허용 접근점) | `navigate_to_pose`(목표 방향 = 다음 edge 방향, 마지막이면 order node 방향) |
   접근점 → 자리(도킹)는 그래프로 달리지 않는다(지금처럼 action의 도킹이 한다).
+  안까지 들어가 서는 자리(설정 `drive_into_slots`, 대기 자리 PARK_A·PARK_B, #849): 도킹 없이 길 찾기 도착이 그 자리이고,
+  접근점 → 자리는 제자리 회전 `spin`(방향 맞추기) → 직선 전진 `drive_on_heading`, 나올 때는 줄 밖 자리처럼 자리 → 접근점
+  직선 후진이다(D 후보 graph: 들어갈 때 앞으로, 나올 때 reverse).
   칸까지 들어가 내려놓는 자리(설정 직선 줄에서 접근점 바로 다음 자리, 출하 칸): 길 찾기 도착은 그대로 접근점이고,
   `drop` 차례에 연결부가 접근점 → 자리 직선 전진, 내린 뒤 자리 → 접근점 직선 후진을 부른다(`drive_in_slots`).
   펼친 단계 가운데 마지막 `navigate_to_pose`에는 `arrival` 표시를 한다(#608, 연결부가 정밀 도착 BT 대상인지 고름).
@@ -133,6 +136,8 @@ class RouteGraph:
     turn_allowed: set[str] = field(default_factory=set)                 # 회전해도 되는 node(회전 지점·통로 + 설정)
     # 칸까지 들어가 내려놓는 자리 → 그 앞 접근점(설정 직선 줄에서 접근점 바로 다음 자리). 셀 줄은 넣지 않음(도킹)
     drive_in_slots: dict[str, str] = field(default_factory=dict)
+    # 주행 도착이 접근점이 아니라 자리 안인 자리(도킹 없음, #849 대기 자리). 접근점 → 자리 회전·전진 edge가 있음
+    drive_into: set[str] = field(default_factory=set)
 
     # ── 만들기 ───────────────────────────────────────────────────────
     def add_node(self, node: GraphNode) -> None:
@@ -162,7 +167,12 @@ class RouteGraph:
         return math.atan2(nb.y - na.y, nb.x - na.x)
 
     def destination_of(self, order_node_id: str) -> str | None:
-        """order node(VDA nodeId) → 그래프에서 달려 갈 node(자리면 그 접근점, 그래프 node면 그대로). 모르면 None."""
+        """order node(VDA nodeId) → 그래프에서 달려 갈 node(자리면 그 접근점, 그래프 node면 그대로). 모르면 None.
+
+        안까지 들어가 서는 자리(drive_into, #849)는 그 자리 자체다.
+        """
+        if order_node_id in self.drive_into:
+            return order_node_id
         if order_node_id in self.approach_of_slot:
             return self.approach_of_slot[order_node_id]
         node = self.nodes.get(order_node_id)
@@ -334,7 +344,8 @@ def _xy(raw, what: str) -> tuple[float, float, float]:
     return values
 
 
-def graph_from_layout(layout: dict, aisle_edges: list, straight_lanes: list = (), turn_allowed: list = ()) -> RouteGraph:
+def graph_from_layout(layout: dict, aisle_edges: list, straight_lanes: list = (), turn_allowed: list = (),
+                      drive_into: list = ()) -> RouteGraph:
     """D layout.yaml v0 내용과 A 설정 표 → 그래프(임시, D graph.yaml이 오면 이 함수만 바꿈).
 
     - 자리: `slots[]` 가운데 `transport: true`(로봇이 가는 자리). node 이름 = `vda_node_id`.
@@ -346,6 +357,8 @@ def graph_from_layout(layout: dict, aisle_edges: list, straight_lanes: list = ()
     - 줄에 들지 않은 자리: 자리 → 접근점 직선 후진.
     - aisle_edges: [[a, b], ...] 양방향 navigate_to_pose edge(layout 109~110행 주석을 옮긴 표).
     - turn_allowed: 회전 지점·통로 말고도 회전해도 되는 node(A 설정).
+    - drive_into: 안까지 들어가 서는 자리(A 설정, #849). 줄 밖 자리이고 그 접근점이 회전 허용 node여야 한다.
+      접근점 → 자리 회전·전진 edge를 더하고, 길 찾기 도착을 그 자리로 한다(나올 때는 6)의 후진 edge).
     """
     graph = RouteGraph()
     slots = layout.get('slots') or []
@@ -413,6 +426,10 @@ def graph_from_layout(layout: dict, aisle_edges: list, straight_lanes: list = ()
         if slot not in in_lane:
             graph.add_edge(GraphEdge(slot, approach, BACKUP))
 
+    # 6-1) 안까지 들어가 서는 자리: 접근점에서 방향을 맞춘 뒤 곧게 전진(#849)
+    for name in drive_into or []:
+        _add_drive_into(graph, str(name), in_lane)
+
     # 7) 통로 edge(양방향)
     for pair in aisle_edges or []:
         if not isinstance(pair, (list, tuple)) or len(pair) != 2:
@@ -421,6 +438,26 @@ def graph_from_layout(layout: dict, aisle_edges: list, straight_lanes: list = ()
         graph.add_edge(GraphEdge(a, b, NAVIGATE))
         graph.add_edge(GraphEdge(b, a, NAVIGATE))
     return graph
+
+
+def _add_drive_into(graph: RouteGraph, slot: str, in_lane: set[str]) -> None:
+    """안까지 들어가 서는 자리 하나(#849): 접근점 → 자리 회전·전진 edge를 더하고 drive_into에 적는다.
+
+    줄 밖 자리여야 하고(줄 안 자리는 줄 규칙을 따름), 접근점이 회전 허용 node여야 한다(spin을 그 접근점에서 함).
+    """
+    node = graph.nodes.get(slot)
+    if node is None or node.kind != SLOT:
+        raise RouteGraphError(f'drive_into_slots: 운반 자리가 아님 {slot}')
+    approach = graph.approach_of_slot.get(slot)
+    if approach is None:
+        raise RouteGraphError(f'drive_into_slots: 자리 {slot}의 접근점이 없음')
+    if slot in in_lane:
+        raise RouteGraphError(f'drive_into_slots: 자리 {slot}가 직선 줄 안에 있음')
+    if approach not in graph.turn_allowed:
+        raise RouteGraphError(f'drive_into_slots: 자리 {slot}의 접근점 {approach}가 회전 허용 node가 아님')
+
+    graph.add_edge(GraphEdge(approach, slot, SPIN_DRIVE, straight=True))
+    graph.drive_into.add(slot)
 
 
 def _add_lane(graph: RouteGraph, lane: list[str], drive_in: bool = False) -> None:
@@ -480,15 +517,16 @@ def merge_layout(layout: dict, extra: dict | None) -> dict:
 
 
 def load_layout_graph(layout_path: str, aisle_edges: list, straight_lanes: list = (),
-                      turn_allowed: list = (), extra_layout: dict | None = None) -> RouteGraph:
-    """layout 파일 경로에서 읽는다. extra_layout이 있으면 D layout에 덧붙인다(#807)."""
+                      turn_allowed: list = (), extra_layout: dict | None = None,
+                      drive_into: list = ()) -> RouteGraph:
+    """layout 파일 경로에서 읽는다. extra_layout이 있으면 D layout에 덧붙인다(#807). drive_into는 #849."""
     import yaml
 
     with open(layout_path, encoding='utf-8') as f:
         data = yaml.safe_load(f)
     if not isinstance(data, dict):
         raise RouteGraphError(f'{layout_path}: 사전이 아님')
-    return graph_from_layout(merge_layout(data, extra_layout), aisle_edges, straight_lanes, turn_allowed)
+    return graph_from_layout(merge_layout(data, extra_layout), aisle_edges, straight_lanes, turn_allowed, drive_into)
 
 
 def wrap_angle(angle: float) -> float:

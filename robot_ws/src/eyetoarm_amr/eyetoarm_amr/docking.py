@@ -57,6 +57,10 @@ B 요청 BA-05(A 결정 2026-12-02, #540): `undock_robot`이 실패하면 한 �
 로봇 추정 자세(DockPorts.drop_pose)로 파레트 바닥면이 구역 안인지 본다(drop_zone.check_drop). 밖이거나 자세를 모르면
 내리지 않고 파레트를 든 채 칸 안에 멈춘다(DROP_OUTSIDE_ZONE, FATAL, clear_under_pallet로 품). 내린 뒤에 보지 않는
 이유: 내린 뒤 밖으로 판정돼도 이미 놓여 있어 되돌릴 수 없다. 내리는 동안 로봇은 움직이지 않으므로 자세는 같다.
+
+내려놓기 전 방향 바로잡기(#850). 셀 내려놓기 도킹 성공 뒤, 칸 들어가기 성공 뒤(바닥 구역 검사 전) DockPorts.align을
+부른다. 도킹은 거리만 보고 끝나 방향이 남고(시뮬 3.8°·1.3°), 파레트는 로봇 방향을 따라 놓이기 때문(drop_align.py).
+바로잡기는 내려놓기를 막지 않는다: 못 재거나 못 돌아도 설명만 남기고 전처럼 내린다.
 """
 from __future__ import annotations
 
@@ -144,6 +148,11 @@ class DockConfig:
     def dock_id_for(self, node_id: str) -> str:
         """그 자리(node)의 dock_id."""
         return self.dock_ids.get(node_id, node_id)
+
+
+def _join(*notes: str) -> str:
+    """빈 설명을 빼고 '; '로 잇는다."""
+    return '; '.join(note for note in notes if note)
 
 
 def _name(value) -> bool:
@@ -299,6 +308,9 @@ class DockPorts:
     # 밀어 넣는 중) 성공을 돌려주므로, 바로 충전 서비스를 부르면 배터리 노드가 「움직이고 있음」으로 거부한다.
     # 넣지 않으면 기다리지 않는다(PoseSettler.wait_stopped, 길 그래프 주행일 때 연결부가 넣음)
     charger_settle: Callable[[], str] = lambda: ''
+    # 내려놓기 바로 전 방향 바로잡기(#850): nodeId → 설명. 셀 도킹·칸 들어가기 뒤, drop 전에 부른다. 내려놓기를 막지
+    # 않는다(못 재거나 못 돌아도 설명만 남기고 내림). 넣지 않으면 하지 않는다(drop_align.align_heading, 연결부가 넣음)
+    align: Callable[[str], str] = lambda _node_id: ''
 
 
 RunAction = Callable[[str, str, dict], Outcome]
@@ -516,6 +528,13 @@ def with_docking(run_action: RunAction, cfg: DockConfig, ports: DockPorts | None
         result = check_drop(zone, pose)
         return (f'바닥 구역 검사: {result.detail}', '') if result.inside else ('', f'바닥 구역 검사: {result.detail}')
 
+    def _align(node_id: str) -> str:
+        """방향 바로잡기 한 번. 예외도 설명으로만 남긴다(내려놓기는 이어 감, 전에도 바로잡지 않고 내렸음)."""
+        try:
+            return ports.align(node_id)
+        except Exception as exc:
+            return f'방향 바로잡기 예외 {type(exc).__name__}: {exc}, 그대로 내림'
+
     def _drop(service: str, action_type: str, params: dict) -> Outcome:
         """(셀 자리면 내려놓기 도킹 →) 들기 drop → 도킹 신호 풂 → undock_robot. drop 실패면 움직이지 않고 파레트 밑 표시(#551).
 
@@ -530,6 +549,9 @@ def with_docking(run_action: RunAction, cfg: DockConfig, ports: DockPorts | None
             if not docked:
                 return Outcome(False, docked_note)
             undock_type = cfg.place_dock_type
+
+            # 0-1) 내려놓기 전 방향 바로잡기(#850): 도킹은 거리만 보고 끝나 방향이 남음
+            docked_note = _join(docked_note, _align(node_id))
         elif node_id:
             # 0') 칸까지 들어가는 자리(길 그래프 주행): 곧게 들어감. 실패면 내리지 않고 파레트를 든 채 멈춤
             entered = _slot_move(ports.enter_slot, node_id, '칸 들어가기')
@@ -541,6 +563,9 @@ def with_docking(run_action: RunAction, cfg: DockConfig, ports: DockPorts | None
                     return Outcome(False, f'drop 안 함(붙인 뒤, 파레트 든 채 멈춤, 사용자 확인, D8): {entered.detail}')
                 ports.slot.set(node_id)
                 drive_in, docked_note = True, entered.detail
+
+                # 0'-1) 내려놓기 전 방향 바로잡기(#850): 바닥 구역 검사보다 먼저(돌면 파레트 바닥면이 조금 바뀜)
+                docked_note = _join(docked_note, _align(node_id))
 
                 # 0'') 바닥 구역 검사: 내리기 전에 본다. 밖이면 내리지 않고 파레트를 든 채 칸 안에 멈춤
                 zone_note, outside = _zone_check(node_id)

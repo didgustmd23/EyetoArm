@@ -38,6 +38,8 @@ class ConnectorSettings:
     turn_allowed_nodes: list[str] = field(default_factory=list)        # 회전해도 되는 접근점(#582 r1)
     # A가 D layout에 더하는 자리·접근점·통로 node(#807, D 후보에 없는 것만. D가 넣으면 이 표에서 뺌)
     extra_layout: dict[str, list] = field(default_factory=dict)
+    # 길 그래프 주행에서 접근점이 아니라 자리 안까지 들어가 서는 자리(#849 대기 자리). 없으면 빈 목록(예전 동작)
+    drive_into_slots: list[str] = field(default_factory=list)
     drop_zone: DropZone | None = None   # 칸까지 들어가 내릴 때 파레트가 있어야 할 바닥 구역(없으면 검사 안 함)
 
 
@@ -125,6 +127,8 @@ def parse_settings(data: dict | None, default_map_id: str) -> ConnectorSettings:
     turn_allowed = _names_lists([route.get('turn_allowed_nodes', []) or []], 'route_graph.turn_allowed_nodes',
                                 min_len=0)[0]
     extra_layout = parse_extra_layout(route.get('extra_layout'))
+    drive_into = _names_lists([route.get('drive_into_slots', []) or []], 'route_graph.drive_into_slots',
+                              min_len=0)[0]
 
     # 8) 내려놓을 바닥 구역(칸까지 들어가 내릴 때 검사, 없으면 검사 안 함)
     drop_zone = parse_drop_zone(data.get('drop_zone'))
@@ -132,7 +136,7 @@ def parse_settings(data: dict | None, default_map_id: str) -> ConnectorSettings:
     return ConnectorSettings(table, action_map, dock_ids=dict(dock_ids), zone_of_node=zone_of_node,
                              place_docks=place_docks, place_dock_type=place_dock_type, precise_nodes=precise_nodes,
                              aisle_edges=aisle_edges, straight_lanes=straight_lanes, turn_allowed_nodes=turn_allowed,
-                             extra_layout=extra_layout, drop_zone=drop_zone)
+                             extra_layout=extra_layout, drop_zone=drop_zone, drive_into_slots=drive_into)
 
 
 def parse_precise_nodes(section: dict, node_table: dict[str, NavTarget]) -> tuple[str, ...]:

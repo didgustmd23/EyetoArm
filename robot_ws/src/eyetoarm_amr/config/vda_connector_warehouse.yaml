@@ -20,8 +20,9 @@ nodes:
   CHARGER_1: {x: -6.225, y: 2.95, theta: 1.5708}    # PRE_CHARGER_1
   # 이동 로봇 두 대용 대기 자리(A 결정 2026-12-13(D-21), A 반영 2026-12-15). D 후보 배치에 들어가 옛 PARK(충전소 앞과 같은 점)는 뺌.
   #   E 에이전트는 kind PARK 첫 자리(PARK_A)로 할 일 없는 로봇을 보낸다
-  PARK_A: {x: -0.30, y: 3.20, theta: 1.5708}        # PRE_PARK_A, 도킹 없이 대기(자리 (−0.30, 3.85) 앞 0.65 m)
-  PARK_B: {x: -1.05, y: 3.20, theta: 1.5708}        # PRE_PARK_B, 도킹 없이 대기(자리 (−1.05, 3.85) 앞 0.65 m)
+  #   표 값은 접근점(다른 자리와 같은 규칙)이고, 길 그래프 주행은 아래 route_graph.drive_into_slots로 자리 안까지 들어간다
+  PARK_A: {x: -0.30, y: 3.20, theta: 1.5708}        # PRE_PARK_A, 도킹 없이 자리 (−0.30, 3.85) 안까지 전진해 대기
+  PARK_B: {x: -1.05, y: 3.20, theta: 1.5708}        # PRE_PARK_B, 도킹 없이 자리 (−1.05, 3.85) 안까지 전진해 대기
 action_map:
   pick: lift/{loadId}/pick
   drop: lift/{loadId}/drop
@@ -44,7 +45,8 @@ drop_zone:
   pallet_size_m: [0.48, 0.48]
   require: footprint
 precise_arrival:
-  nodes: [CELL_1, CELL_2, SHIP_1, SHIP_2, CHARGER_1]
+  # 대기 자리는 접근점 도착을 정밀하게 맞춘 뒤 0.65 m 곧게 들어간다(상자 안쪽 여유가 앞뒤 0.09 m, 양옆 0.14 m)
+  nodes: [CELL_1, CELL_2, SHIP_1, SHIP_2, CHARGER_1, PARK_A, PARK_B]
 # 교대 구역 = D 후보 zones(HZ_CELL_1·HZ_CELL_2, 다각형도 강의실 판과 같음)
 zone_lock:
   zones:
@@ -90,3 +92,7 @@ route_graph:
     - [TP_SHIP_1, PRE_SHIP_1, SHIP_1]
     - [TP_SHIP_2, PRE_SHIP_2, SHIP_2]
   turn_allowed_nodes: [PRE_CHARGER_1, PRE_PARK_A, PRE_PARK_B]   # 충전소·대기 자리 접근점(빈 로봇만 가는 자리, D-21)
+  # 접근점에서 멈추지 않고 자리 안까지 들어가 서는 자리. 접근점에서 자리 방향(+y)으로 맞춘 뒤 0.65 m 곧게 전진하고,
+  #   다음 주문 때는 접근점까지 곧게 후진한 뒤 통로로 나간다(D 후보 graph: 들어갈 때 전진, 나올 때 reverse).
+  #   대기 자리는 도킹 action이 없어 이 표가 없으면 접근점에서 멈춘다(바닥 표시 상자 밖, #849)
+  drive_into_slots: [PARK_A, PARK_B]
