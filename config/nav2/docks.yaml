@@ -5,7 +5,7 @@
 # pose = 도킹이 끝났을 때 로봇 base_link의 위치·방향 [x, y, yaw] = 자리 (x, y, theta)
 #   (map 프레임, 숫자는 world와 같음, D §5.1·§6.3: 파레트 가운데에 base_link, 향은 자리 theta).
 # 준비 자세(staging)는 pose 뒤로 staging_x_offset(amr_nav2_params.yaml, 지금 0.65 m = D 접근점 PRE_* 거리 0.65 m).
-# 넣지 않은 자리: CELL_NUT(transport: false, DB-04), PARK(CHARGER_1과 같은 자리, 도킹 대상 아님).
+# 넣지 않은 자리: CELL_NUT(transport: false, DB-04), PARK_A·PARK_B(도킹 장치 없이 대기, D-21 A 반영 2026-12-15, candidate_docks와 같은 규칙).
 # D 배치가 바뀌면 이 파일도 같이 바꿈.
 docks:
   CELL_1:             # 분류 셀 자리 1 (벨트 옆, 틈 0.02 m — D DA-05·DB-03)
@@ -24,7 +24,7 @@ docks:
     type: pallet_dock
     frame: map
     pose: [-5.175, -3.65, -1.5708]
-  CHARGER_1:          # 충전소 (= PARK 자리, D BD-03). 충전소 모델은 A파트 담당자
+  CHARGER_1:          # 충전소 (D BD-03). 대기 자리는 D-21부터 PARK_A·PARK_B로 따로 있음. 충전소 모델은 A파트 담당자
     type: charger_dock
     frame: map
     pose: [-6.225, 3.60, 1.5708]
