@@ -43,11 +43,13 @@ def amr_lift_heights(amr):
     return top, top + travel, center - thick / 2
 
 
-def amr_fixed_top(amr):
-    """들기 판을 뺀 로봇 고정 부분(몸체 충돌·바퀴·보조 바퀴·몸체 겉모양)의 가장 높은 윗면(m)."""
+def amr_fixed_top(amr, skip=()):
+    """들기 판을 뺀 로봇 고정 부분(몸체 충돌·바퀴·보조 바퀴·몸체 겉모양)의 가장 높은 윗면(m). skip은 뺄 요소 이름."""
     base = amr.find("link[@name='base_link']")
     tops = []
     for el in list(base.findall("collision")) + list(base.findall("visual")):
+        if el.get("name") in skip:
+            continue
         z = floats(el.findtext("pose"))[2]
         g = el.find("geometry")
         if g.find("box") is not None:
@@ -208,18 +210,19 @@ class PalletModels(unittest.TestCase):
         """들기 판을 내린 로봇의 가장 높은 곳(판 깔개·몸체·바퀴)이 파레트 밑면보다 1 cm 이상 낮아 밑으로 지나간다."""
         lowered, _, plate_bottom = amr_lift_heights(self.amr)
         fixed = amr_fixed_top(self.amr)
-        self.assertLessEqual(fixed, plate_bottom + 1e-9)     # 몸체·바퀴가 들기 판 밑에 있음
+        # 몸체·바퀴가 들기 판 밑에 있음. 라이다 겉모양은 0.06 m 라이다(9d65a88)에 맞춰 판 높이에 걸침(겉모양만, #581)
+        self.assertLessEqual(amr_fixed_top(self.amr, skip=("lidar_visual",)), plate_bottom + 1e-9)
         self.assertGreaterEqual(self.ps.UNDERSIDE_Z - max(fixed, lowered), LIFT_GAP_MIN - 1e-9)
 
-    def test_carried_pallet_legs_clear_lidar_plane(self):
-        """붙여 든 파레트(들기 0.05 m만큼 오름)의 다리 밑이 라이다 평면보다 1 cm 이상 높고(#542 r1), 올림 확인
-        허용 하한(lift_up_m − lift_tolerance_m)에서도 5 mm 이상 높다(#551). 들기 노드 기본 들기 높이가 모델 들기
-        관절 상한과 같다(운반 중 다리가 라이다를 가리면 충돌 감시가 멈춤)."""
+    def test_carried_pallet_legs_filtered_from_scan(self):
+        """라이다 0.06 m(9d65a88, A 결정 2026-12-08)에서는 든 파레트 다리가 라이다 평면에 걸치므로, 다리 지우기 필터
+        (scan_footprint_filter, #581)가 기본으로 켜져 있어야 한다(꺼지면 자기 다리를 장애물로 봄). 들기 노드 기본
+        들기 높이는 모델 들기 관절 상한과 같다. 예전 기준 「다리 밑이 라이다보다 1 cm 높음」(#542 r1·#551)은 대신함."""
         travel = float(self.amr.find("joint[@name='lift_joint']/axis/limit/upper").text)
-        lidar = floats(self.amr.find("link[@name='base_link']/sensor[@name='lidar']").findtext("pose"))[2]
         self.assertAlmostEqual(travel, 0.05)
-        self.assertGreaterEqual(travel - lidar, 0.01 - 1e-9)
         self.assertAlmostEqual(self.ps.top_z() + travel, 0.15)
+        launch = (ROOT / "robot_ws/src/eyetoarm_amr/launch/eyetoarm_amr.launch.py").read_text(encoding="utf-8")
+        self.assertIn("DeclareLaunchArgument('scan_filter', default_value='true'", launch)
         spec = importlib.util.spec_from_file_location(
             "lift_sequence", ROOT / "robot_ws/src/eyetoarm_amr/eyetoarm_amr/lift_sequence.py")
         lift_sequence = importlib.util.module_from_spec(spec)
@@ -227,10 +230,6 @@ class PalletModels(unittest.TestCase):
         spec.loader.exec_module(lift_sequence)
         cfg = lift_sequence.LiftConfig()
         self.assertAlmostEqual(cfg.lift_up_m, travel)
-
-        # 올림 확인은 lift_up_m ± lift_tolerance_m에서 통과하므로, 가장 낮게 든 다리 밑은 허용 하한이다.
-        lowest_leg = cfg.lift_up_m - cfg.lift_tolerance_m
-        self.assertGreaterEqual(lowest_leg - lidar, 0.005 - 1e-9)
 
     def test_lidar_plane_sees_pallet_legs(self):
         """라이다 평면은 바닥 위이고 파레트 밑면보다 낮아(다리 높이 안) 다리를 본다."""
