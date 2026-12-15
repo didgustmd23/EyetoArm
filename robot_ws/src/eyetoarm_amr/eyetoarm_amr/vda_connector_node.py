@@ -178,9 +178,9 @@ class VdaConnectorNode(Node):
             # #850: 내려놓기 바로 전 방향 바로잡기(셀 도킹·칸 들어가기 뒤, graph + 도킹 nav2일 때만). 도킹은 거리만 보고
             # 끝나 방향이 남고 파레트가 그 방향으로 놓임. 잴 곳: 셀은 레일 인식(B b_rail_dock_detector.py) → 없으면 AMCL
             'drop_align_enabled': True,       # 가안(#850 지시). false면 예전 동작
-            'drop_align_tolerance_deg': 0.5,  # 가안: 이 안이면 돌지 않음(목표 1°에서 spin 넘침 약 0.2°를 뺌)
+            'drop_align_tolerance_deg': 1.0,  # 이 안이면 돌지 않음. 잰 값 흔들림(레일 약 0.8°, AMCL 0.5°)보다 크게(#854)
             'drop_align_max_deg': 5.0,        # 가안: 이보다 큰 차는 잰 값이 의심스러워 돌지 않음
-            'drop_align_tries': 2,            # 가안: 최대 spin 횟수
+            'drop_align_tries': 1,            # 최대 spin 횟수. 2면 작은 각 spin 넘침(0.4~1.1°)으로 오락가락(#854)
             'drop_align_rail_topic': 'detected_dock_pose',   # 빈 값이면 레일 인식을 쓰지 않음(AMCL만)
             'drop_align_rail_wait_s': 1.0,    # 가안: 멈춘 뒤 새 레일 인식 기다림(시뮬이면 시뮬 초)
         }
