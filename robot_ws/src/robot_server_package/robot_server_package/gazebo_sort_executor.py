@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+import math
 import subprocess
 from collections import deque
 from collections.abc import Callable
@@ -13,7 +14,7 @@ import rclpy
 from action_msgs.msg import GoalStatus
 from sensor_msgs.msg import JointState
 
-from .bin_layout import FIXED_LAYOUT, BinLayout, BinSpot
+from .bin_layout import FIXED_LAYOUT, BinLayout, BinSpot, real_bin_spot
 from .contact_closer import CLOSE_LIMIT_NS, CLOSE_REAL_FACTOR, CLOSE_TARGET, ContactCloser, k_min_for
 from .stop_detector import STOP_LIMIT_NS, STOP_REAL_FACTOR, StopDetector
 from .track_stream_tracker import STILL_M, SimExecutionFeedback, SimTruthLog, TrackStreamTracker
@@ -102,29 +103,42 @@ class SortCanceled(RuntimeError):
 
 
 class SimPoses:
-    """Latest simulation poses of all sort_cell parts (execution feedback and evaluation log only)."""
+    """Latest simulation poses of all sort_cell parts (execution feedback and evaluation log only).
+
+    #852: 같은 메시지의 파레트 모델(`pallet_` 이름) 자세도 따로 모은다. 상자 도착 판정을 실제 상자 자리로 하는 데만 쓴다.
+    """
 
     def __init__(self, world="sort_cell"):
         from threading import Lock
         from gz.msgs10.pose_v_pb2 import Pose_V
         from gz.transport13 import Node
-        self._lock, self._poses, self._node = Lock(), {}, Node()
+        self._lock, self._poses, self._pallets, self._node = Lock(), {}, {}, Node()
         self._topic = f"/world/{world}/pose/info"
         if not self._node.subscribe(Pose_V, self._topic, self._on_poses):
             raise RuntimeError(f"cannot subscribe to {self._topic}")
 
     def _on_poses(self, message):
-        poses = {}
+        poses, pallets = {}, {}
         for pose in message.pose:
+            p, q = pose.position, pose.orientation
             if pose.name.startswith("part_"):
-                p, q = pose.position, pose.orientation
                 poses[pose.name] = (np.array([p.x, p.y, p.z]), (q.w, q.x, q.y, q.z))
+            elif pose.name.startswith("pallet_"):
+                # #852: 파레트는 월드 (x, y, yaw)만 쓴다(상자는 파레트와 한 몸)
+                yaw = math.atan2(2. * (q.w * q.z + q.x * q.y), 1. - 2. * (q.y * q.y + q.z * q.z))
+                pallets[pose.name] = (p.x, p.y, yaw)
         with self._lock:
             self._poses.update(poses)
+            self._pallets.update(pallets)
 
     def __call__(self):
         with self._lock:
             return dict(self._poses)
+
+    def pallets(self):
+        """#852: 파레트 모델 이름 → 마지막으로 받은 월드 (x, y, yaw)."""
+        with self._lock:
+            return dict(self._pallets)
 
     def forget(self, name):
         """Drop a removed part: later pose messages no longer carry it, so its last pose would stay (#503 ④)."""
@@ -1033,13 +1047,15 @@ class GazeboSortExecutor:
             self._follow([carry], 3.)
             self._follow(lowering, 1.5)
             held = result.pose()[0]
-            if not spot.held_over(held):
+
+            # #852: 놓기 직전 확인과 도착 판정은 실제 파레트 자세로 구한 같은 상자로 한다
+            if not self._judge_spot(goal, checkpoint, spot).held_over(held):
                 raise SortFailure("PART_LOST_BEFORE_RELEASE")
             checkpoint["release_started"] = True
             self._release()
         if "arrival" not in checkpoint:
             try:
-                arrival = self._wait_for_bin(result, spot)
+                arrival = self._wait_for_bin(result, self._judge_spot(goal, checkpoint, spot))
             except SortFailure as exc:
                 if str(exc) == "BIN_ARRIVAL_UNCONFIRMED":
                     self._raise_if_stuck(goal, result)
@@ -1098,6 +1114,37 @@ class GazeboSortExecutor:
                     slot_id=target.slot_id, from_place_m=np.asarray(place).tolist(), to_place_m=new_place.tolist(),
                     zone_switched=target.switch_zone is not None)
         return new_place, new_spot
+
+    def _judge_spot(self, goal, checkpoint, spot):
+        """#852: 놓기 직전 확인·도착 판정에 쓸 상자. 목표의 상자마다 한 번 구해 checkpoint에 둔다.
+
+        파레트 표에서는 Gazebo 파레트 실제 자세로 구한 실제 상자(위치·회전)를 쓴다. 자세를 못 읽었거나 실제 상자가 표 자리에서
+        크게 벗어났으면 표 상자를 그대로 쓰고 경고를 한 번 남긴다. 고정 상자 표는 표 상자 그대로다.
+        놓는 동안 파레트는 팔 구역 잠금(#578)으로 움직이지 않으므로 도착 대기 중에 다시 읽지 않는다.
+        """
+        cached = checkpoint.get("judge_spot")
+        if cached is not None and cached[0] == spot.bin_id:
+            return cached[1]
+
+        # 1) 실제 상자 구하기(고정 상자 표는 하지 않음)
+        if self.bin_layout == FIXED_LAYOUT:
+            judged, why = spot, None
+        elif getattr(self.sim_poses, "pallets", None) is None:
+            judged, why = spot, "no_pallet_poses"       # sim 모드처럼 Gazebo 자세 구독이 없음
+        else:
+            judged, why = real_bin_spot(spot, self.sim_poses.pallets())
+
+        # 2) 기록: 표 상자로 돌아가면 경고 한 번, 실제 상자면 차이를 사건으로
+        if why is not None:
+            self.node.get_logger().warning(
+                f"SortPart bin judge uses the table bin {spot.bin_id} goal={goal.goal_id}: {why}")
+        if judged is not spot or why is not None:
+            self._event(goal, "bin_judge", bin_id=spot.bin_id, source="table" if why else "pallet_pose",
+                        reason=why, table_center_m=list(spot.center_xy_m), judge_center_m=list(judged.center_xy_m),
+                        judge_yaw_deg=math.degrees(judged.yaw_rad))
+
+        checkpoint["judge_spot"] = (spot.bin_id, judged)
+        return judged
 
     def _retarget_spot(self, goal, target, place, spot):
         """#739: 새 놓을 곳의 (새 놓는 점, 새 BinSpot). 그 xy가 이 종류의 어느 상자에도 맞지 않으면 PLACE_TABLE_STALE.
