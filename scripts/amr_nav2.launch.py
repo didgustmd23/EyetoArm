@@ -123,21 +123,50 @@ def nav2(context):
     )])]
 
 
-def generate_launch_description():
-    spawn = IncludeLaunchDescription(
+def spawn_world(world: str, name: str) -> str:
+    """월드를 새로 띄울 때 쓸 월드 경로. 월드에 같은 이름(name) 로봇 include가 하나 있으면 뺀 사본 경로.
+
+    D 창고 월드는 amr1을 이름공간 없이 품고 있어(/scan·/cmd_vel·/odom) B가 이름공간을 붙여 만든 로봇과 겹치고
+    Nav2가 odom TF를 못 받음(12/15 확인). 통합 스택과 같은 함수(integration_setup.strip_world_model)로 뺀다.
+    없거나 둘 이상이면 원래 월드 그대로(예: amr_pallet_test.sdf).
+    """
+    import sys
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from integration_setup import strip_world_model
+
+    text = Path(world).read_text(encoding="utf-8")
+    try:
+        out = strip_world_model(text, name)
+    except ValueError:
+        return world
+    copy = Path(tempfile.gettempdir()) / f"b_{name}_{Path(world).name}"
+    copy.write_text(out, encoding="utf-8")
+    return str(copy)
+
+
+def _spawn(context):
+    lc = lambda k: LaunchConfiguration(k).perform(context)  # noqa: E731
+    world = lc("world")
+    if lc("start_world").lower() == "true":
+        world = spawn_world(world, lc("namespace").strip("/") or "amr1")
+    return [IncludeLaunchDescription(
         PythonLaunchDescriptionSource(str(ROOT / "scripts" / "amr_spawn.launch.py")),
         launch_arguments={
-            "namespace": LaunchConfiguration("namespace"),
-            "start_world": LaunchConfiguration("start_world"),
-            "world": LaunchConfiguration("world"),
-            "world_name": LaunchConfiguration("world_name"),
-            "x": LaunchConfiguration("x"),
-            "y": LaunchConfiguration("y"),
-            "yaw": LaunchConfiguration("yaw"),
-            "pallets": LaunchConfiguration("pallets"),
+            "namespace": lc("namespace"),
+            "start_world": lc("start_world"),
+            "world": world,
+            "world_name": lc("world_name"),
+            "x": lc("x"),
+            "y": lc("y"),
+            "yaw": lc("yaw"),
+            "pallets": lc("pallets"),
         }.items(),
         condition=IfCondition(LaunchConfiguration("spawn")),
-    )
+    )]
+
+
+def generate_launch_description():
+    spawn = OpaqueFunction(function=_spawn)
     return LaunchDescription([
         # 통합 스택은 이 launch를 별도 프로세스로 띄우고 Ctrl+C 5 s 뒤 SIGTERM을 보낸다. SIGTERM 받은 launch는 자식을 두고
         # 바로 끝나므로(launch_service._on_sigterm), 기본 5+5 s면 종료 중 멈춘 velocity_smoother가 남는다(F15) → 4 s 안에 정리

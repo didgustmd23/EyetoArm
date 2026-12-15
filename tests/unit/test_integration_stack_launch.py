@@ -372,6 +372,23 @@ def test_default_plan_includes_everything_with_explicit_arguments(tmp_path):
     assert not any(isinstance(a, acts.ExecuteProcess) and "mosquitto" in _text(a.cmd) for a in actions)
 
 
+def test_nav2_process_waits_15_plus_5_s_on_shutdown(tmp_path):
+    """BA-25: B Nav2 launch 프로세스는 끌 때 SIGTERM까지 15 s, SIGKILL까지 5 s를 더 기다린다."""
+    mod = _launch_module()
+    _, acts = _ros()
+
+    later = _after_world_actions(mod.plan(_context(mod), tmp_path))
+    nav2_proc = [a for a in later if isinstance(a, acts.ExecuteProcess) and not isinstance(a, mod.Node)
+                 and "amr_nav2.launch.py" in _text(a.cmd)]
+
+    assert len(nav2_proc) == 1
+    assert _text(nav2_proc[0].sigterm_timeout) == "15"
+    assert _text(nav2_proc[0].sigkill_timeout) == "5"
+
+    # B launch 안쪽 기다림(8+2 s)보다 바깥 SIGTERM까지가 길어야 고아가 생기지 않는다
+    assert float(mod.SUBLAUNCH_SIGTERM_TIMEOUT_S) > 8 + 2
+
+
 def test_cell_off_starts_world_without_arm(tmp_path):
     """cell:=false면 c_stack 대신 sim_sort_cell을 arm:=false로 띄우고 시작 부품은 넣지 않는다."""
     mod = _launch_module()
