@@ -411,19 +411,42 @@ class SortGoalReceiver(Node):
                 return
             self._lock_id, self._lock_cause, self._recovery_attempts = 0, "", 0
 
-    def _latch_if_holding(self, why, cause=LOCK_HOLDING_AT_HOME):
+    def _latch_if_holding(self, why, cause=LOCK_HOLDING_AT_HOME, at_home=False):
         """#394 (A decision 2, separable): at home with a part still held, latch like an e-stop and pause,
         so the part is released only through C's ~/recover after a person checks (no automatic opening at
-        the next goal). Returns True when it latched. #514 B1: 잠금 원인은 `cause`."""
+        the next goal). Returns True when it latched. #514 B1: 잠금 원인은 `cause`.
+        #858 고침 1: HOME에서 부르면(`at_home`) 쥠 판단이 거짓이어도 시뮬 정답 위치로 손끝에 부품이 있는지
+        한 번 더 본다. 쥠 판단은 그리퍼 명령 결과로만 정해져 쥐었는데 거짓일 수 있다. 목표 취소·실패에서는
+        팔이 벨트 위 볼트 바로 위일 수 있어 보지 않는다(쥐지 않은 부품도 손끝 가까이 있음)."""
+        truth = None
         if not getattr(self._backend, "holding_object", False):
-            return False
+            truth = self._held_part_at_home() if at_home else None
+            if truth is None:
+                return False
         self._estop_latched = True
         self._note_lock(cause)
         self._run_paused = True
         self.get_logger().warning(f"SortPart holding a part after {why}: E-STOP latched, use ~/recover")
         if self._event_log:
-            self._event_log.record("holding_latched", reason=why)
+            if truth is None:
+                self._event_log.record("holding_latched", reason=why)
+            else:
+                self._event_log.record("holding_latched", reason=why, source="sim_truth", part=truth[0],
+                                       distance_mm=round(truth[1] * 1000., 1))
         return True
+
+    def _held_part_at_home(self):
+        """#858 고침 1: HOME에서 손끝에 남은 시뮬 부품 (이름, 거리 m), 없거나 알 수 없으면 None.
+        실행기에 정답 위치가 없으면(실기) 늘 None이라 지금과 같다. 조회가 실패하면 기록만 하고 None으로
+        본다(발표 전 새 거짓 잠금을 만들지 않기 위함, 그 경우 쥠 거짓 음성은 남음)."""
+        probe = getattr(self._backend, "held_part_at_home", None)
+        if probe is None:
+            return None
+        try:
+            return probe()
+        except Exception as exc:
+            self.get_logger().error(f"SortPart held part check at home failed: {type(exc).__name__}: {exc}")
+            return None
 
     def _latch_after_failure(self, reason):
         """#503 나 (#410, #477 ②): a failed goal that ended with a part still held (or stuck in the fingers,
@@ -491,7 +514,7 @@ class SortGoalReceiver(Node):
             self.get_logger().info(f"SortPart home check ({why}) MOVED_HOME")
         self._home_checked = True
         self._backend.refresh_hold_from_joint()
-        self._latch_if_holding(f"home check ({why})")
+        self._latch_if_holding(f"home check ({why})", at_home=True)
         if self._start_timer is not None:
             self._start_timer.cancel()
         return True
@@ -579,7 +602,7 @@ class SortGoalReceiver(Node):
                 response.success = False
                 response.message = f"HOME_FAILED: {type(exc).__name__}: {exc}"
                 return response
-            if self._latch_if_holding("stop_run"):
+            if self._latch_if_holding("stop_run", at_home=True):
                 response.success = False
                 response.message = "HOLDING_OBJECT_AT_HOME: E_STOP_LATCHED_USE_RECOVER"
                 return response

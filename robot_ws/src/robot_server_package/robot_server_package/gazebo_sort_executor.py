@@ -455,6 +455,20 @@ class GazeboSortExecutor:
         """Fingertip point (tool minus FINGER_REACH) at the current joints."""
         return self.demo.forward(self.chain, self.arm.joints())[:3, 3] - [0., 0., self.demo.FINGER_REACH]
 
+    def held_part_at_home(self):
+        """#858 고침 1: HOME에서 손끝 STUCK_NEAR_M 안에 시뮬 부품이 있으면 쥔 것으로 보고 (이름, 거리 m)를
+        돌려준다. 이때 쥠 판단도 참으로 두어 ~/recover가 그 자리에서 놓게 한다(거짓이면 놓지 않고 HOME으로
+        가 PART_STILL_IN_GRIPPER로 실패함). HOME 손끝은 벨트 윗면보다 약 0.32 m 위라 손끝 가까운 부품은 쥔
+        부품뿐이다. 시뮬 정답 위치가 없으면(실기) 늘 None."""
+        if self.sim_poses is None:
+            return None
+        held = self.stuck_part()
+        if held is not None:
+            self.holding_object = True
+            self.node.get_logger().error(f"SortPart part at the fingertips at home part={held[0]} "
+                                         f"distance_mm={held[1] * 1000.:.1f}: holding")
+        return held
+
     def stuck_part(self, radius=STUCK_NEAR_M):
         """(name, distance m) of the simulation part nearest the fingertips within `radius`, else None.
         Simulation truth only (#503); None as well when no part poses are known (sim mode outside a goal)."""
@@ -969,12 +983,11 @@ class GazeboSortExecutor:
             self._await_grip()
             result, base_z = self._moving_grasp(tracker, initial, initial_orientation, at_pick, raised,
                                                 rotation, goal, offset, checkpoint, prenarrowed=True)
-            # The transport endpoints are derived from B's placement, with IK seeded
-            # from the actual lift pose after the moving grasp.
+            # 운반 끝점은 B 놓을 곳에서 구한 계획 값이고, 역기구학 시작점만 잡아 든 실제 자세로 바꾼다(#862: 실패하면 폴백).
             over_pose = self.demo.forward(self.chain, carry)
-            carry = self._solve(over_pose[:3,3], place_rotation, self.arm.joints())
             release_pose = self.demo.forward(self.chain, lowering[-1])
-            lowering = self._line(over_pose[:3,3], release_pose[:3,3], place_rotation, carry)
+            carry, lowering = self._carry_after_moving_grasp(goal, over_pose[:3,3], release_pose[:3,3],
+                                                             place_rotation, carry)
         elif self.pose_source == "track":
             plan = (still, initial_orientation)
             lift, carry, lowering = self._settle_and_descend(
@@ -1672,6 +1685,35 @@ class GazeboSortExecutor:
         target = np.r_[probe[:2], raised[2]]
         self._follow(self._line(probe, target, rotation, current), 1.2)
         return result, initial[2] if not track else grasping_position[2]
+
+    def _carry_after_moving_grasp(self, goal, over, release, place_rotation, planned_carry):
+        """#862: 움직이는 부품을 잡아 든 뒤 운반 자세(상자 위 over)와 내려놓는 직선을 푼다. (carry, lowering)을 돌려준다.
+
+        먼저 지금 팔 관절에서 푼다. 잡는 방향과 놓는 방향이 거의 반대면 이 풀이가 수렴하지 못할 수 있어(#862),
+        실패하면 계획 때 풀린 운반 자세를 시작점으로 한 번 더 푼다(경고 1줄 + 사건 `carry_fallback`).
+        그것도 실패하면 SortFailure("IK_NO_SOLUTION")으로 올려 기존 실패 경로(쥔 채 홈 복귀, 수신기 잠금)를 탄다."""
+        try:
+            carry = self._solve(over, place_rotation, self.arm.joints())
+            return carry, self._line(over, release, place_rotation, carry)
+        except SortCanceled:
+            raise
+        except RuntimeError as exc:
+            first_error = f"{type(exc).__name__}: {exc}"
+
+        self.node.get_logger().warning(f"SortPart CARRY_IK_FALLBACK goal={goal.goal_id} seed=planned_carry "
+                                       f"after={first_error}")
+        self._event(goal, "carry_fallback", stage="carry_after_moving_grasp", fallback="planned_carry_seed",
+                    error=first_error)
+
+        try:
+            carry = self._solve(over, place_rotation, planned_carry)
+            return carry, self._line(over, release, place_rotation, carry)
+        except SortCanceled:
+            raise
+        except RuntimeError as exc:
+            self.node.get_logger().error(f"SortPart CARRY_IK_FALLBACK failed goal={goal.goal_id}: "
+                                         f"{type(exc).__name__}: {exc}")
+            raise SortFailure("IK_NO_SOLUTION") from exc
 
     def _closer(self, part_class):
         return ContactCloser(PARTS[part_class][1] * 2000.)
