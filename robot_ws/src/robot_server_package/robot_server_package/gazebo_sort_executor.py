@@ -299,11 +299,26 @@ class GazeboSortExecutor:
                                         f"current={np.round(self.arm.joints(), 4).tolist()}")
 
     def refresh_hold_from_joint(self):
-        """After a restart nothing was commanded yet: treat a gripper closed beyond open + 0.05 rad as
-        holding (the same fallback C uses when a grip goal did not succeed). Returns holding_object."""
+        """HOME 확인 뒤 쥠 여부를 정한다. holding_object를 돌려준다.
+
+        재시작 직후(이 실행에서 그리퍼 명령을 한 번도 내지 않음)에는 근거가 관절값뿐이므로 열림 + 0.05 rad를 넘게 닫혀
+        있으면 쥠으로 본다(그리퍼 목표가 성공하지 않았을 때 C가 쓰는 대체 판단과 같음).
+        그리퍼 명령을 낸 적이 있으면 그 결과로 이미 정한 판단(stalled·접촉 감시·접촉 하한, #380·#700)을 그대로 둔다.
+        #851: 목표 실패 뒤 HOME 복귀에서 빈 그리퍼 열기가 0.086 rad에서 취소되어 「접촉 전 취소, 쥔 것 없음」으로
+        판단했는데, 6초 뒤 교대 구역 반납의 HOME 확인이 관절값만 보고 쥠으로 덮어써 E-STOP(HOLDING_AT_HOME)이 걸렸다."""
         self._ensure_arm_home()
         joint = self.arm.state.get(self.demo.GRIPPER_JOINT, self.demo.GRIP_OPEN)
-        if joint > self.demo.GRIP_OPEN + .05:
+        closed = joint > self.demo.GRIP_OPEN + .05
+
+        # 이 실행에서 그리퍼 명령을 낸 적이 있으면 명령 결과로 정한 판단을 관절값으로 덮지 않는다
+        if self._grip_command_revision > 0:
+            if closed and not self.holding_object:
+                self.node.get_logger().info(f"SortPart hold check keeps not holding joint={joint:.3f}: "
+                                            "decided by the last gripper command")
+            return self.holding_object
+
+        # 재시작 직후: 관절값만으로 판단
+        if closed:
             self.holding_object = True
         return self.holding_object
 
@@ -322,7 +337,8 @@ class GazeboSortExecutor:
         """#776: 미뤄 둔 HOME 궤적(과 함께 보낸 그리퍼 열기)이 끝나기를 기다리고, 정지 확인으로 관절값을 새로 받는다.
 
         그리퍼 열기도 기다리는 까닭: HOME 확인 뒤 refresh_hold_from_joint가 그리퍼 관절을 보는데, 열리는 도중
-        값(놓기 각 0.40 rad 등)을 보면 빈손을 쥠으로 잘못 본다.
+        값(놓기 각 0.40 rad 등)을 보면 빈손을 쥠으로 잘못 본다. #851부터는 그리퍼 명령을 낸 뒤에는 관절값으로 쥠을
+        새로 켜지 않아 이 위험이 없지만, 다음 목표가 열린 그리퍼로 시작하도록 기다리기는 그대로 둔다.
         궤적이 성공으로 끝났는지와 상관없이 판단은 새로 받은 관절값으로 한다(at_home이 HOME과 비교).
         성공이 아니면 기록만 남긴다. 그때는 관절값이 HOME이 아니어서 부르는 쪽이 move_home으로 간다."""
         limit_s = STOP_LIMIT_NS / 1e9 * STOP_REAL_FACTOR
