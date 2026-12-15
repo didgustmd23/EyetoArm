@@ -177,6 +177,35 @@ def test_make_backend_rejects_unknown():
         adv.make_backend({'backend': 'gpt'})
 
 
+OLLAMA_CFG = {'backend': 'ollama', 'model': 'qwen2.5:3b', 'url': 'http://localhost:11434'}
+
+
+def test_ollama_url_env_overrides_config(monkeypatch):
+    """EYETOARM_LLM_URL이 있으면 설정 url 대신 그 값을 쓴다(끝 / 는 떼어 냄)."""
+    monkeypatch.setenv(adv.LLM_URL_ENV, 'http://192.0.2.10:11434/')
+    assert adv.make_backend(OLLAMA_CFG).url == 'http://192.0.2.10:11434'
+
+
+def test_ollama_url_from_config_without_env(monkeypatch):
+    """EYETOARM_LLM_URL이 없으면 설정 url을 그대로 쓴다."""
+    monkeypatch.delenv(adv.LLM_URL_ENV, raising=False)
+    assert adv.make_backend(OLLAMA_CFG).url == 'http://localhost:11434'
+
+
+def test_ollama_url_from_config_with_blank_env(monkeypatch):
+    """EYETOARM_LLM_URL이 빈 값(공백만 포함)이면 설정 url을 쓴다."""
+    monkeypatch.setenv(adv.LLM_URL_ENV, '  ')
+    assert adv.make_backend(OLLAMA_CFG).url == 'http://localhost:11434'
+
+
+def test_from_config_reports_ollama_url_once(monkeypatch):
+    """조언자를 만들 때 쓰는 Ollama 주소를 사건으로 한 번 남긴다(미리 올리기는 안 함)."""
+    monkeypatch.setenv(adv.LLM_URL_ENV, 'http://192.0.2.10:11434')
+    events = []
+    adv.from_config({**OLLAMA_CFG, 'enabled': True}, on_event=events.append)
+    assert events == ['LLM ollama 주소 http://192.0.2.10:11434']
+
+
 def test_claude_backend_uses_sdk_and_checks_refusal():
     class Block:
         type = 'text'
