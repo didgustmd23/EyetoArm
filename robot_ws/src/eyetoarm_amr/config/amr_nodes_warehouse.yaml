@@ -37,21 +37,35 @@
     drive_mode: graph
     route_layout_file: evaluation/logistics/map_coords/warehouse_slam_v1/nav2/candidate_layout.yaml
     # 배터리로 마칠 수 없는 order 거부(#809, A 결정 2026-12-13). E 배정 검사(E-29)의 이중 안전장치.
-    # 필요 = (주행 m × drain + 예상 초 × idle) × (1 + 여유), 주행 m에 충전소 돌아가기 몫 포함. 충전 order는 거부하지 않음.
+    # 필요 = 3항 소모 예측(battery 절과 같은 식·값, 적재 구간·경로 회전 포함) × (1 + 여유), 충전소 돌아가기 몫 포함.
+    # 충전 order는 거부하지 않음.
     # 창고 판 가장 긴 운반에 충전소 돌아가기를 더해도 여유 50 % 필요량이 잔량 18 %보다 작음(시험 확인)
     battery_check_enabled: true
     battery_check_margin_percent: 50.0          # 가안(A 결정 2026-12-13 「가」)
-    battery_check_drain_per_meter: 0.15         # /**/battery drain_per_meter와 같게(시험 확인)
-    battery_check_idle_drain_per_sec: 0.01      # /**/battery idle_drain_per_sec와 같게(시험 확인)
+    # 아래 여덟 값은 /**/battery의 같은 이름 값과 같게(시험 확인, 근거 주석은 battery 절)
+    battery_check_capacity_wh: 100.0
+    battery_check_idle_power_w: 10.0
+    battery_check_move_power_w: 0.3
+    battery_check_drive_energy_j_per_m: 7.4
+    battery_check_loaded_factor: 1.2
+    battery_check_wheel_separation_m: 0.24
+    battery_check_charge_c_rate: 0.5
+    battery_check_time_scale: 10.0
     battery_check_speed_mps: 0.3                # E agent.yaml est_speed_mps와 같게
     battery_check_action_s: 30.0                # E agent.yaml est_handling_s와 같게
     battery_check_charger_node: CHARGER_1
 /**/battery:
   ros__parameters:
     initial_percent: 100.0
-    idle_drain_per_sec: 0.01    # 미정(참고값, ts_power)
-    drain_per_meter: 0.15       # 미정(참고값)
-    charge_per_sec: 2.0         # 미정(참고값)
+    # 3항 소모 모델(A 결정 2026-12-16, A 상세설계 §7). 실제 단위 값, 시뮬 압축은 time_scale 하나로만
+    capacity_wh: 100.0          # 추정: Pioneer 3-DX 252 Wh·TurtleBot 4 26 Wh·Jackal 270 Wh 사이, 우리 로봇 크기에 맞춤
+    idle_power_w: 10.0          # 추정 합계: 소형 컴퓨터 4~6 W + 2D LiDAR 2~3 W + 제어기·드라이버 대기 2~5 W
+    move_power_w: 0.3           # Pioneer 3-DX 구동식 상수항 0.29 W(Rappaport 2016 §3, Mei 2006 식 4)
+    drive_energy_j_per_m: 7.4   # Pioneer 3-DX 구동식 7.4 W·s/m(Rappaport 2016 §3, Mei 2006 식 4)
+    loaded_factor: 1.2          # Mei 2006 식 5(9 kg 적재 1.77배)를 파레트 질량 +27 %에 비례 적용(추정)
+    wheel_separation_m: 0.24    # simulation/models/amr_lowdeck/model.sdf 바퀴 y ±0.12
+    charge_c_rate: 0.5          # 상용 AMR 0.28~1 C(Omron LD·MiR·OTTO) 사이에서 고름(추정)
+    time_scale: 10.0            # 시뮬 시간 압축 배율 k(소모·충전 모두). 실물은 1
     low_threshold: 30.0         # 미정(참고값)
     recover_threshold: 60.0     # 미정(참고값)
     charger_x: -6.225           # map 기준 D 창고 후보 CHARGER_1 자리(candidate_layout.yaml·candidate_docks.yaml)
