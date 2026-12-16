@@ -1,6 +1,6 @@
 # A 담당 로봇 실행 상세설계 (4~5주차 물류 연동)
 
-문서 버전 1.6 · 설계 초안 · 갱신 2026-12-11
+문서 버전 1.7 · 설계 초안 · 갱신 2026-12-16
 
 | 버전 | 날짜 | 변경 |
 |---|---|---|
@@ -60,6 +60,7 @@
 | 1.5 (연결부 기다림·방향 검사·출발 처리·창고 판 도킹) | 2026-12-11 | A 결정 2026-12-11: §6.1에 「창고 판 도킹 설정」(B 요청 BA-13). §6.2에 「기다림 한도를 시뮬 시계로」(B 요청 BA-10, 시계 멈춤 30 s), 「길 그래프 따라 달리기」의 「작은 회전 생략」을 「직진 전 방향 검사」(B 요청 BA-11, 2°·다시 돌기 2회)로 바꾸고, 「도킹 자리 기억」(B 요청 BA-12)·「위치를 모를 때 들어갈 node」(B 요청 BA-15 일부)·「줄에서 곧게 빠져나오기」 항목을 더함. 모두 단위 시험만, Gazebo 미확인, main 반영 전 |
 | 1.6 (주문 길 알림) | 2026-12-11 | A 제안 2026-12-11: §6.2에 「주문 길 알림」 소절 추가(MQTT `eyetoarm/amr/<serialNumber>/order_route`, 형식 판 0.1, C·E 합의 전). C·E 확인은 A 협업 요청 C-29·E-22. 단위 시험만, Gazebo 미확인, main 반영 전 |
 | 1.6 (E 요청 EA-15 회신) | 2026-12-14 | E 협업 요청 EA-15(라이다 0.06 m 뒤 파레트·로봇 높이 시험 2개 실패)에 담당자 A 회신(A 확인 2026-12-14): 1번(다리가 라이다보다 높음 대신 다리 지우기 필터 기본 켬 확인)·2번(들기 판 높이에 겹치는 것은 라이다 겉모양뿐, 파레트 밑면과 틈 0.017 m) 모두 E 판단이 맞음, #464 시험 기준을 받아들이고 A가 머지. main `d4758f8`에 #464 시험 파일만 넣어 35개 통과. 회신은 [E 협업 요청 초안](E담당_협업_요청_초안.md) EA-15 아래 「담당자 A 회신 (2026-12-14)」. 이 문서 본문은 그대로 |
+| 1.7 (배터리 소모 모델) | 2026-12-16 | A 결정 2026-12-16: §7을 대기·주행 시간·주행 거리 세 항 + 적재 배수 + 제자리 회전 소모 모델로 바꿈(§7.1 식과 매개변수 표, 값은 실제 단위, 시간 압축 배율 k = 10, 실물은 k = 1과 BMS 측정). §7.2 k 값별 시간 표와 시작 잔량 낮추기, §7.3 로봇 쪽 주문 검사가 같은 식을 쓰는 것과 E 예측과 맞출 일(협업 요청 예정), §7.5 출처. 충전 시작·종료 기준과 충전소 반경은 그대로. 근거: `_workspace/battery_research/` 조사 3건과 설계 후보 |
 
 **읽는 법.** 「A 결정」은 담당자 A가 정한 것(§12.1 D1~D10은 2026-12-01 「제안대로」 결정), 「A 제안」은 이 문서가 내놓는 안(확정 아님), 「E 제안」은 [E 협업 요청 초안](E담당_협업_요청_초안.md)의 안입니다. 계획서·코드·작업 기록에 근거가 없는 값은 「미정」으로 두고, 12/2까지 정할 계약은 「미정·12/2 계약」으로 적습니다(계획서 §2.8 「계약 미결」 표). 「지금 코드」는 `origin/main` `9077f8a` 기준입니다.
 
@@ -505,24 +506,125 @@ E·B·Nav2 설정은 바꾸지 않아도 됩니다. 다만 Nav2 출발 제자리
 - **지금 상태(A 작업 기록 #523):** `zone_lock_enabled`를 켜면 연결부가 E `ZoneLock` 서비스(기본 이름 `/central_agent/zone_lock`, E 제안)를 부릅니다(`zone_lock_client.py`). 구역 node로 가기 전에 `ACQUIRE`하고 받을 때까지 기다리며(`QUEUED`·`HELD_BY_OTHER`는 다시 묻고, 상한을 넘으면 그 node 이동 실패), 구역에 있는 동안 임대를 갱신하고, 다음 node에 도착한 뒤 반납합니다. node → 구역 표는 설정 파일 `zone_lock.zones`(가안). 기본은 꺼짐이라 지금 동작은 그대로이고, 기다리는 동안 `state`는 `driving` 거짓·대기 사유 없음(미정은 그대로)입니다. 취소·주행 실패로 멈추면 잠금은 쥔 채 두고, 다음에 다른 node에 주행해 도착할 때 도착하지 못한 목표 node의 구역까지 반납합니다(A 작업 기록 #590, 단위 시험만, §9.9).
   - **잠금 호출의 예상 밖 오류(A 결정 2026-12-07, A 작업 기록 #595):** 잠금 서비스 호출이 예상 밖 오류(서비스 없음·시간 초과·거절처럼 이미 다루는 경우가 아닌 것)로 끝나도 연결부 실행은 멈추지 않습니다. **얻기**에서 나면 그 node로 가지 않고 order가 실패합니다(`NODE_UNREACHABLE`). **반납**에서 나면 order를 실패시키지 않고 경고 오류 `ZONE_LOCK_RELEASE_FAILED`(`WARNING`, §9.4)를 남긴 채 계속하며, 잠금은 쥔 것으로 두어 갱신을 잇고 다음에 주행해 도착할 때 다시 반납합니다. 반납은 도착 직후라 실패로 끊으면 그 자리의 집기·내려놓기를 건너뛰게 되고, 잠금을 쥔 채라 들어가면 안 되는 곳에 들어가는 일은 없기 때문입니다. **갱신**에서 나면 그 구역만 다음 주기에 다시 갱신하고 다른 구역 갱신은 계속합니다. 단위 시험(가짜 잠금 서비스가 내는 예외)만 했고 Gazebo·실제 E 잠금 서비스·실제 ROS 예외로는 확인 안 함. 잠금 옵션(`zone_lock_enabled`)은 기본 꺼짐입니다. 남는 것: ⓐ 갱신이 계속 오류로 끝나면 E 쪽 임대는 끝나는데 연결부는 쥔 것으로 봅니다(갱신 오류는 연결부 기록에만 남고 `state` `errors`에는 올라가지 않음). ⓑ 얻기 호출이 E에서는 받아들여진 뒤 응답 처리 중 오류가 나면 E만 쥔 것으로 보고, 그 잠금은 임대가 끝날 때 풀립니다.
 
-## 7. 배터리·충전 (A 결정 2026-11-30)
+## 7. 배터리·충전 (A 결정 2026-11-30, 소모 모델은 A 결정 2026-12-16)
 
-배터리 모델은 tandem_stow_ws `ts_power`의 방식을 따릅니다(원 출처: AMR 강의 참조 코드 `amr_mission`, Apache-2.0). 출처 확인: tandem_stow_ws `src/ts_power/ts_power/battery_model.py`(저장소 밖 작업 공간, 읽기만 함: 시간·주행 거리 비례 소모, 일정 속도 충전, 히스테리시스 저전력 판정).
+배터리 노드의 처음 틀(잔량 발행, 충전 요청, 저전력 판정)은 tandem_stow_ws `ts_power`의 방식을 따릅니다(원 출처: AMR 강의 참조 코드 `amr_mission`, Apache-2.0). 출처 확인: tandem_stow_ws `src/ts_power/ts_power/battery_model.py`(저장소 밖 작업 공간, 읽기만 함: 시간·주행 거리 비례 소모, 일정 속도 충전, 히스테리시스 저전력 판정). 소모·충전 값은 2026-12-16에 아래 「소모 모델」로 바꿨습니다(A 결정 2026-12-16). `ts_power` 참고값(정지 0.01 %/s, 주행 0.15 %/m, 충전 2 %/s)은 실측 근거가 없었습니다. 주행 1 m가 대기 15초만큼 들어 실제 자료(대기 0.4~2.2초분)보다 7~35배 무거웠고, 충전은 실제 제품보다 30~300배 빨랐습니다.
 
-- 잔량(%)은 시간과 주행 거리에 비례해 줄고, 로봇이 충전소 반경 안에 멈춰 있을 때 충전을 요청하면(`battery/charge` 액션) 일정 속도로 오릅니다.
+- 잔량(%)은 아래 식으로 줄고, 로봇이 충전소 반경 안에 멈춰 있을 때 충전을 요청하면 일정 속도로 오릅니다.
 - `sensor_msgs/BatteryState`(`battery_state`)로 발행하고, 저전력은 낮음·회복 두 기준으로 판정해 `battery_low`로 알립니다.
-- VDA 5050 `state.powerSupply`로 보고합니다: `stateOfCharge`(%) = `BatteryState.percentage × 100`, `charging` = `power_supply_status`가 CHARGING인지. 모르는 값(전압 등)은 보내지 않습니다. 충전 동작은 미리 정한 동작 `startCharging`·`stopCharging`(계획서 §2.8.1).
+- VDA 5050 `state.powerSupply`로 보고합니다: `stateOfCharge`(%) = `BatteryState.percentage × 100`, `charging` = `power_supply_status`가 CHARGING인지. 모르는 값(전압 등)은 보내지 않습니다. 남은 주행 거리 `range`(선택 필드, 규격이 계산법을 정하지 않음)도 지금은 보내지 않습니다. 충전 동작은 미리 정한 동작 `startCharging`·`stopCharging`(계획서 §2.8.1).
 - 충전 중인 로봇에는 운반 작업을 배정하지 않습니다(배정은 중앙 에이전트 기능).
+
+### 7.1 소모 모델 (A 결정 2026-12-16)
+
+소모를 **대기, 주행 시간, 주행 거리** 세 항으로 나누고, 거리 항에 **적재 배수**와 **제자리 회전**을 더합니다. 이 꼴은 Pioneer 3-DX 실측식(Rappaport 2016 §3, 아래 출처)과 같습니다. 값은 모두 실제 단위(W, J/m, Wh)로 적고, 시뮬레이션에서 시간을 줄이는 일은 **시간 압축 배율 k 하나**로만 합니다. 소모와 충전에 같은 k를 곱하므로 항 사이 비율은 실제 그대로 남습니다.
+
+```
+소모 에너지(J) = idle_power_w × 전체 초
+               + move_power_w × 주행 중 초
+               + drive_energy_j_per_m × (파레트를 들었으면 loaded_factor) × (주행 m + 회전 바퀴 거리 m)
+회전 바퀴 거리(m) = |회전각(rad)| × wheel_separation_m ÷ 2
+잔량 감소(%)    = 100 × 소모 에너지 ÷ (3600 × capacity_wh) × time_scale
+충전 증가(%/s)  = 100 × charge_c_rate ÷ 3600 × time_scale
+```
+
+- **주행 중**은 속도가 `stopped_speed_mps`(0.03 m/s)보다 클 때입니다. 충전할 수 있는지 판단할 때 쓰는 「멈춤」 기준을 그대로 씁니다.
+- **대기 항은 주행 중에도 붙습니다.** 컴퓨터·라이다·제어기는 늘 켜져 있기 때문입니다. 주행 중 추가 항은 주행 중에만 더합니다.
+- **거리와 회전각**은 오도메트리로 쌓습니다. 회전각은 오도메트리 방향(yaw)의 변화를 ±180°에서 감아 이어 붙여 더합니다. 순간이동으로 보이는 큰 점프는 버립니다: 오도메트리 한 개 사이에 1 m보다 크게 움직이면 거리에서, 방향이 1 rad보다 크게 바뀌면 회전각에서 뺍니다(1 rad는 가안).
+- **적재 배수**는 들기 노드가 파레트를 들고 있을 때만 붙습니다(배터리 노드가 같은 로봇의 `lift/load_state`를 받아 판단). 붙음 여부를 알 수 없는 메시지가 오면 들고 있다고 보고 셉니다(소모를 적게 보지 않는 쪽).
+- **실물로 옮길 때**는 k = 1로 두고, 잔량은 이 모델 대신 배터리 관리 장치(BMS) 측정값으로 바꿉니다. 모의 배터리 노드만 BMS 값을 같은 `battery_state` 토픽으로 내는 노드로 갈아 끼우면 연결부·중앙 에이전트는 그대로입니다. 그때 이 모델은 「배정 전 예측」(§7.3)에만 남고, 매개변수는 실측(정지 전력, 일정 속도 직진 전력, 적재 때 전력)으로 다시 정합니다.
+
+**매개변수 (A 결정 2026-12-16).** 이름은 코드·설정·문서 모두 같습니다. 등급: **[원문 확인]** 원문을 직접 열어 확인한 값, **[조사 기록]** 조사 담당이 원문을 읽었다고 기록한 값(다시 확인하지 않음), **[추정]** 출처 없는 판단.
+
+| 이름 | 값 | 뜻 | 근거 | 등급 |
+|---|---|---|---|---|
+| `capacity_wh` | 100.0 Wh | 배터리 용량 | Pioneer 3-DX 252 Wh(9 kg), TurtleBot 4 26 Wh, Jackal 270 Wh 사이에서 우리 로봇(몸체 약 9.1 kg, 들기 장치)에 맞춘 값 | [추정] |
+| `idle_power_w` | 10.0 W | 대기(늘 켜진 장치) 전력. 주행 중에도 붙음 | 소형 컴퓨터 4~6 W + 2D 라이다 2~3 W + 제어기·모터 드라이버 대기 2~5 W. Pioneer 3-DX는 컴퓨터를 빼고 13.2 W(라이다 8 W, 제어기 4.6 W, 초음파 0.61 W) | 부품값 [조사 기록], Pioneer [원문 확인], 합계 [추정] |
+| `move_power_w` | 0.3 W | 주행 중에만 더하는 전력 | Pioneer 3-DX 구동식의 상수항 0.29 W (Rappaport 2016 §3) | [원문 확인] |
+| `drive_energy_j_per_m` | 7.4 J/m | 빈 로봇 1 m 주행 에너지 | Pioneer 3-DX 구동식 7.4 W·s/m × 속도 (Rappaport 2016 §3). Mei 2006 식 4도 같은 꼴 | [원문 확인], Mei 식 [조사 기록] |
+| `loaded_factor` | 1.2 | 파레트를 들었을 때 거리 항 배수 | Mei 2006 식 5: 9 kg 적재(질량 약 2배)에서 거리당 에너지 1.77배. 우리 파레트 1.9~2.5 kg ÷ 로봇 9.1 kg = 질량 약 +27 % → 1 + 0.77 × 0.27 ≈ 1.21 | 질량은 저장소 모델 [원문 확인], Mei 식 [조사 기록], 비례 적용 [추정] |
+| `wheel_separation_m` | 0.24 m | 두 바퀴 사이 거리(제자리 회전 거리 계산) | `simulation/models/amr_lowdeck/model.sdf` 175행 | [원문 확인] |
+| `charge_c_rate` | 0.5 | 충전 C율(한 시간에 용량의 몇 배를 채우는지, 0.5면 시간당 50 %) | Omron LD 0.28 C(20→80 %에 2시간 10분), MiR 약 1 C(완충 약 1시간), OTTO 100은 10→90 %에 18분 | 자료 [조사 기록], 값 고르기 [추정] |
+| `time_scale` | 10.0 | 시간 압축 배율 k. 소모와 충전 모두에 곱함. 실물은 1 | 아래 「k 값별 시간」 | A 결정 2026-12-16 |
+
+k = 1에서 바꾼 값(계산):
+
+| 항 | 값 |
+|---|---|
+| 대기 | 0.002778 %/s |
+| 주행 중 추가 | 0.000083 %/s |
+| 주행 거리 (빈 로봇 / 파레트 적재) | 0.002056 / 0.002467 %/m |
+| 90° 제자리 회전 | 바퀴 0.19 m 주행과 같음 → 약 0.0004 % |
+| 충전 | 0.01389 %/s |
+| 1 m 주행 ÷ 대기 1초 | 0.74초분 (실측 자료 범위 0.43~2.2 안) |
+
+충전 시작·종료 기준(낮음 30 %, 회복 60 %), 충전소 반경 0.8 m, 멈춤 판단 0.03 m/s는 이번에 바꾸지 않았습니다. 조사한 자료와 비교하면 다음과 같습니다(조사 기록). Omron은 「새 작업 중단」과 「작업 중에도 충전」 두 기준을 두고 그 사이를 10 %p 이상 벌리라고 권합니다. 상용 제품은 100 %까지 채우지 않고 10→90 %나 20→80 % 구간으로 충전 시간을 적습니다. 우리 구조도 이와 같습니다.
+
+### 7.2 시간 압축 배율 k와 시연 시간
+
+시연에서 로봇이 시간의 절반쯤 주행한다고 보고(0.3 m/s, 적재 절반) 평균 소모를 어림하면 다음과 같습니다(추정): 평균 전력 ≈ 10 + 0.5 × (0.3 + 7.4 × 0.3 × 1.1) ≈ 11.4 W → 0.00316 %/s × k.
+
+| k | 대기 %/s | 거리 %/m (빈/적재) | 충전 %/s | 100→30 % (시뮬 시간) | 30→60 % 충전 (시뮬 시간) | 100→30 % 실제 시간 (시뮬 배율 0.45일 때) |
+|---|---|---|---|---|---|---|
+| 1 (실물) | 0.0028 | 0.0021 / 0.0025 | 0.014 | 약 6.2시간 | 36분 | 약 14시간 |
+| **10 (A 결정 2026-12-16)** | 0.028 | 0.021 / 0.025 | 0.14 | 약 37분 | 3.6분 | 약 82분 |
+| 25 | 0.069 | 0.051 / 0.062 | 0.35 | 약 15분 | 86초 | 약 33분 |
+| 50 | 0.14 | 0.10 / 0.12 | 0.69 | 약 7.4분 | 43초 | 약 16분 |
+| 참고: 바꾸기 전 값 | 0.01 | 0.15 | 2.0 | 12-16 실행에서 18분에 30 % 감소(1회 측정) | 15초 | — |
+
+- 잔량은 시뮬레이션 시계로 흐릅니다. 시뮬레이션이 느려져도 「시뮬 시간」 열은 그대로이고, 실제로 기다리는 시간만 늘어납니다.
+- **시작 잔량을 낮추는 방법.** 시연에서 충전 장면을 빨리 보이려면 k를 키우는 대신 배터리 노드의 시작 잔량 `initial_percent`(기본 100 %)를 낮춥니다. 예: k = 10에 45 %로 시작하면 낮음 30 %까지 평균 어림으로 시뮬 시간 약 8분, 그 뒤 회복 60 %까지 충전 3.6분입니다(계산). k를 작게 두면 값이 실제와 가깝게 남습니다.
+
+### 7.3 배정 전 예측 (로봇 쪽 주문 검사)
+
+연결부는 order를 받을 때 그 order를 배터리로 마칠 수 있는지 봅니다(A 작업 기록 #809, `battery_check.py`). 이 예측도 §7.1과 **같은 식과 같은 매개변수**를 씁니다. 매개변수는 연결부에 `battery_check_` 접두어로 두고, 값은 배터리 노드(`/**/battery`) 값과 같아야 합니다. 창고 설정 파일은 시험이 같은지 검사합니다. 모델과 예측이 다른 식을 쓰면 예측이 틀리기 때문입니다.
+
+- 예상 초 = 주행 m ÷ 어림 속도(0.3 m/s) + 도킹 동작(`pick`·`drop`·`startCharging`) 수 × 30 s(바꾸지 않음). 대기 항은 예상 초 전체에, 주행 시간 항은 「주행 m ÷ 어림 속도」 몫에만 붙습니다.
+- 주행 m는 길 그래프 최단 길이이고, 도킹 자리 접근과 **충전소로 돌아가는 몫**(order 마지막 자리 → 충전소)을 포함합니다.
+- 적재 배수는 order 안에서 `pick` 동작 뒤부터 `drop` 전까지 구간에 붙습니다. 출발할 때 이미 파레트를 들고 있으면(연결부가 아는 적재 상태) 처음부터 붙고, 붙음 여부를 모르면 들고 있다고 봅니다.
+- 회전은 길 그래프 경로가 꺾이는 각(앞 구간 진행 방향 → 다음 구간 진행 방향, 후진 구간은 로봇 앞이 반대)을 더해 회전 바퀴 거리로 바꿉니다. 첫 구간 앞의 출발 방향과 도착 자리에서 방향을 맞추는 회전은 모르거나 길 밖이라 세지 않습니다.
+- 필요 잔량 = 예상 소모 × (1 + 여유 50 %), 잔량이 필요보다 작으면 거절(`INSUFFICIENT_BATTERY`). 충전 order·잔량 모름·출발 위치 모름의 예외는 그대로입니다.
+- **예측은 거리보다 예상 시간에 민감합니다.** 대기 항이 가장 크기 때문입니다. 대기 1초는 빈 로봇 1.35 m 주행과 같습니다(계산, k와 무관). 지금 예상 시간에는 교차로 대기, 구역 잠금 대기, 경로 다시 짜기 시간이 빠져 있어, 값을 다듬는 것보다 예상 시간을 보정하는 편이 효과가 클 수 있습니다(추정).
+
+**E와 맞출 일(협업 요청 예정).** 중앙 에이전트의 배정 예측(`planner.py` `estimate_use`, `agent.yaml` battery 절)은 다른 식입니다. 직선 거리 × 0.15 %/m + 시간 × 0.01 %/s로 바꾸기 전 값을 쓰고, 충전소로 돌아가는 몫을 넣지 않으며, 운반 뒤 예상 잔량이 위험 기준 15 % 이상인지로 판단합니다. 같은 식·값을 쓰도록 담당자 E에게 협업 요청으로 알립니다. 이 문서는 E 문서·설정을 고치지 않습니다.
+
+### 7.4 나머지 값과 지금 상태
 
 | 값 | 지금 상태 |
 |---|---|
-| 소모 | 미정. 참고값(`ts_power` 기본값): 정지 0.01 %/s, 주행 0.15 %/m |
+| 소모·충전 속도 | A 결정 2026-12-16: §7.1 식과 매개변수, k = 10 |
 | 충전 시작·종료 기준 | 미정. 참고값: 저전력 30 % 미만, 회복 60 % 이상 |
-| 충전 속도·충전소 반경·멈춤 판단 | 미정. 참고값: 2.0 %/s, 0.8 m, 0.03 m/s |
+| 충전소 반경·멈춤 판단 | 미정. 참고값: 0.8 m, 0.03 m/s |
 | 충전소 수·위치 | 미정 |
 | 운반 중 잔량 부족 시 처리 | 미정 |
 
-**지금 상태(2026-12-01).** `eyetoarm_amr`의 `battery` 노드가 위 참고값을 매개변수 기본값으로 둡니다. 충전은 `ts_power`의 액션 대신 Trigger 서비스 두 개(`battery/start_charging`·`battery/stop_charging`)로 받습니다. 충전소 좌표는 D `layout.yaml` v0 `CHARGER_1`(map)이고 거리는 `amcl_pose`로 잽니다(#562, §6.2 「지금 상태 — 충전소 도킹」). 단위시험만 했습니다(A 작업 기록 #507).
+**지금 상태(2026-12-01).** `eyetoarm_amr`의 `battery` 노드가 참고값을 매개변수 기본값으로 둡니다. 충전은 `ts_power`의 액션 대신 Trigger 서비스 두 개(`battery/start_charging`·`battery/stop_charging`)로 받습니다. 충전소 좌표는 D `layout.yaml` v0 `CHARGER_1`(map)이고 거리는 `amcl_pose`로 잽니다(#562, §6.2 「지금 상태 — 충전소 도킹」). 단위시험만 했습니다(A 작업 기록 #507).
+
+**지금 상태(2026-12-16).** §7.1·§7.3을 코드(`battery_model.py`·`battery_node.py`·`battery_check.py`·`vda_connector_node.py`)와 설정(`robot_ws/src/eyetoarm_amr/config/amr_nodes.yaml`·`amr_nodes_warehouse.yaml`)에 넣었습니다. 바꾸기 전 매개변수 이름(`idle_drain_per_sec`·`drain_per_meter`·`charge_per_sec`)은 없애고 위 표의 이름으로 바꿨습니다. 연결부 매개변수는 같은 이름에 `battery_check_` 접두어를 붙였고, 창고 설정에서 배터리 노드 값과 같은지 시험이 확인합니다. 회전은 모의 배터리에서는 오도메트리 방향 변화로, 예측에서는 길 그래프 꺾임으로만 셉니다. 단위시험만 통과했고, 빌드와 시뮬레이션 실행 확인은 아직입니다.
+
+### 7.5 출처
+
+원문 확인(2026-12-16에 직접 열어 봄):
+- Rappaport, "Energy-Aware Mobile Robot Exploration with Adaptive Decision Thresholds", ISR 2016, §3 (구동 전력 0.29 W + 7.4 W·s/m × 속도, 라이다 8 W, 제어기 4.6 W, 초음파 0.6075 W). https://mobile.aau.at/publications/rappaport-2016-isr-energy-awareness.pdf
+- Mei, Lu, Hu, Lee, "Deployment of Mobile Robots With Energy and Timing Constraints", IEEE Transactions on Robotics 22(3), 2006, §IV-C (로봇 9 kg, 제어기 4.6 W, 배터리 311,040 J, 그림 3. 식 4·5는 그림 속 글자라 조사 담당 판독값). https://engineering.purdue.edu/~ychu/publications/tr06_deploy.pdf
+- VDA 5050 2.0.0 `VDA5050_EN_V1.md` 1026~1030행 `batteryState`. https://github.com/VDA5050/VDA5050/tree/2.0.0
+- Open-RMF `rmf_battery` `SimpleMotionPowerSink.cpp` 112~116행(가속·관성 손실, 마찰 손실). https://github.com/open-rmf/rmf_battery
+- Open-RMF `rmf_demos` `config/office/tinyRobot_config.yaml`(12 V 24 Ah, 장치 20 W, `recharge_threshold` 0.10). https://github.com/open-rmf/rmf_demos
+- Gazebo `LinearBatteryPlugin.cc`(일정 부하 `power_load`만). https://github.com/gazebosim/gz-sim/blob/gz-sim8/src/systems/battery_plugin/LinearBatteryPlugin.cc
+- 저장소: `simulation/models/amr_lowdeck/model.sdf`(바퀴 간격 0.24 m, 반지름 0.03 m), `simulation/models/pallet*/model.sdf`(1.88~2.48 kg)
+
+조사 기록(조사 담당이 원문을 읽었다고 기록, 다시 확인하지 않음):
+- Omron *Fleet Operations Workspace Core User's Manual* I635-E-07 §10.7, 216~217쪽(`LowStateOfCharge`·`AutoDockStateOfCharge`, 간격 10 % 이상 권장). https://files.omron.eu/downloads/latest/manual/en/i635_fleet_operations_workspace_core_-_user_guide_users_manual_en.pdf
+- Omron *LD-60/90 Platform User's Manual* I611-E-10 배터리 사양, 4-19~4-21쪽(72 Ah, 20→80 % 2시간 10분, 자동 충전 10 %). https://files.omron.eu/downloads/latest/manual/en/i611_ld-60_90_90x_platform_user_s_guide_users_manual_en.pdf
+- OTTO 「How do OTTO AMRs charge?」(10→90 % 충전 시간). https://ottomotors.com/blog/how-do-amrs-charge/
+- MiR Charge 48V(완충 약 1시간). https://mobile-industrial-robots.com/products/applications/mir-charge-48v
+- MiR250 사양. https://www.mobile-industrial-robots.com/products/robots/mir250/specifications
+- Open-RMF `rmf_task` `Delivery.cpp` `estimate_finish`(배정 전 예측, 충전소 복귀 몫 검사). https://github.com/open-rmf/rmf_task
+- TurtleBot 4 전력 예산. https://turtlebot.github.io/turtlebot4-user-manual/electrical/power_budget.html
+- Clearpath Jackal 사용 설명서. https://docs.clearpathrobotics.com/docs_robots/outdoor_robots/jackal/user_manual_jackal
+- VDA 5050 3.0.1 `powerSupply`(`range` 포함), factsheet `batteryCharging`. https://github.com/VDA5050/VDA5050
+
+조사 자료 전체: `_workspace/battery_research/01_power_measurements.md`·`02_energy_models.md`·`03_charging_policy_and_prediction.md`, 설계 후보 `04_design_candidate.md`.
 
 근거: 계획서 §2.8 범위 8번·「값 미결」 표.
 
@@ -810,7 +912,7 @@ E가 사용자 `STOP` 때 로봇에 남은 작업을 `instantActions` `cancelOrd
 
 ### 12.2 값이 없어 미정인 것
 
-배터리 소모·충전 값, 충전소 수·위치, 운반 중 잔량 부족 처리, 교대 구역 두 곳의 범위(좌표, 지도·좌표 기능), 세대 불일치로 놓지 못한 부품 처리, 도킹 완료 신호 형식, 파레트 치수 확정(0.48 m 가안, 지도·좌표 기능), MQTT 브로커 `listener`·인증 설정 파일(A·E 실행 환경에서 정해 공유, §12.3 #14), 너트 「개수 0」 명령의 이름·형식(통신·화면 기능과 12/7 연동 전, §12.3 #21), 지점·경로 그래프 `graph.yaml`을 받는 시점과 내용(지도·좌표 기능, 12/4 예정, 그전에는 `layout.yaml`의 접근점·회전 지점으로 길을 펼침, §6.2 「길 그래프 따라 달리기」).
+배터리 충전 시작·종료 기준값과 충전소 반경(소모·충전 속도는 A 결정 2026-12-16, §7.1), 충전소 수·위치, 운반 중 잔량 부족 처리, 교대 구역 두 곳의 범위(좌표, 지도·좌표 기능), 세대 불일치로 놓지 못한 부품 처리, 도킹 완료 신호 형식, 파레트 치수 확정(0.48 m 가안, 지도·좌표 기능), MQTT 브로커 `listener`·인증 설정 파일(A·E 실행 환경에서 정해 공유, §12.3 #14), 너트 「개수 0」 명령의 이름·형식(통신·화면 기능과 12/7 연동 전, §12.3 #21), 지점·경로 그래프 `graph.yaml`을 받는 시점과 내용(지도·좌표 기능, 12/4 예정, 그전에는 `layout.yaml`의 접근점·회전 지점으로 길을 펼침, §6.2 「길 그래프 따라 달리기」).
 
 12/2 팀 회의로 정해져 이 목록에서 뺀 것(→ 12/2 바꿈, §12.3): `state` 주기, 놓을 상자 표 재발행 주기·「오래됨」 기준, 잠금 임대 시간, 자동 복구 실행 전체 상한, 자동 복구 뒤 재시작 방식, 너트 `HOLD` 때 벨트 처리, MQTT 토픽 앞부분 값, 덜 찬 상자도 함께 나가는 교체 규칙, A·B 상자 둘을 얹는 파레트 모델(치수는 가안으로 만듦, §4.2.1). 너트 개수의 근거는 A 결정 2026-12-01(§9.3, 후보 ① 공급기 감지)로 이미 정해져 있어 뺌.
 
@@ -859,4 +961,4 @@ E가 사용자 `STOP` 때 로봇에 남은 작업을 `instantActions` `cancelOrd
 - [TCP 명세서](../protocol/TCP_프로토콜_명세서.md) §14.8
 - 코드(`9077f8a`): `robot_ws/src/robot_server_package/robot_server_package/sort_manager.py`·`tcp_server.py`·`gazebo_sort_executor.py`·`gazebo_part_feeder.py`, `robot_ws/src/eyetoarm_interfaces/srv/GetSortRun.srv`·`action/SortPart.action`, `simulation/models/amr_lowdeck/`(`6b9a51d`), `scripts/amr_spawn.launch.py`·`scripts/amr_sdf.py`
 - A 작업 기록: #470(이동 로봇 조사·파레트 치수), #474(`amr_lowdeck` 모델·확인), #477(낀 볼트 복구), #478(복구 승인 방식), #480·#483(구조 검토), #503(그리퍼 끼임 최소안, 검토 중)
-- 배터리: tandem_stow_ws `src/ts_power`(저장소 밖, 읽기만, Apache-2.0)
+- 배터리: tandem_stow_ws `src/ts_power`(저장소 밖, 읽기만, Apache-2.0). 소모 모델 값의 출처는 §7.5
