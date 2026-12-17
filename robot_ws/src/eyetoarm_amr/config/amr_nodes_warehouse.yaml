@@ -54,6 +54,9 @@
     battery_check_speed_mps: 0.3                # E agent.yaml est_speed_mps와 같게
     battery_check_action_s: 30.0                # E agent.yaml est_handling_s와 같게
     battery_check_charger_node: CHARGER_1
+    # 들기 노드 pick·drop 바로 전 멈춤 기다림 상한(B 요청 BA-20, 시뮬 초, 길 그래프 주행 + 도킹 nav2일 때만).
+    # 도킹 성공 직후 붙이면 파레트가 진행 방향으로 약 1 cm 밀림. 0이면 기다리지 않음. 넘기면 경고 남기고 그대로 들기·내리기
+    lift_settle_s: 2.0                          # 가안(충전소 charger_settle_s와 같게)
 /**/battery:
   ros__parameters:
     initial_percent: 100.0
