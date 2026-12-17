@@ -380,6 +380,19 @@ def settle_dropped(world: World, pallet_id: str, slot_id: str, new_state: str) -
     _apply_state(world, p, new_state)
 
 
+def empty_on_robot(world: World, pallet_id: str) -> None:
+    """로봇이 든 채 출하장에서 비운 파레트(BA-24 안 2, 시뮬 비우기): 개수만 0으로. 상태는 IN_TRANSIT 그대로.
+
+    로봇 위가 아니거나 IN_TRANSIT이 아니면 RegistryError(아무것도 바꾸지 않음).
+    """
+    p = _pallet(world, pallet_id)
+    if p.on_robot is None or p.state != S.IN_TRANSIT:
+        raise RegistryError(f'{pallet_id}: 로봇 위 IN_TRANSIT 파레트만 든 채 비울 수 있음 '
+                            f'(로봇 {p.on_robot}, 상태 {p.state})')
+    for b in p.bins.values():
+        b.count = b.count_seq = 0
+
+
 # ---- 자리 예약 ----
 
 def reserve_slot(world: World, slot_id: str, task_id: str) -> None:

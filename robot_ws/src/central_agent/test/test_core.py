@@ -323,7 +323,7 @@ def test_issue_265_unsent_order_goes_back_and_is_resent_with_same_order_id(core)
 
 def test_issue_265_lost_order_after_reconnect_swap_finishes_without_user():
     """이슈 재현을 메모리 루프로: 첫 order가 연결 없음으로 사라짐 → 다음 tick 다시 → 교체 끝까지."""
-    from test_fakes import Loop
+    from test_fakes import Loop, swapped
     loop = Loop()
     loop.cmd('START')
     dropped = []
@@ -336,9 +336,8 @@ def test_issue_265_lost_order_after_reconnect_swap_finishes_without_user():
             return
         real_on_order(msg)
     loop.amr.on_order = flaky
-    loop.run(150, until=lambda lp: lp.world.pallets['P1'].state == 'EMPTY_READY'
-             and (lp.world.pallets['P1'].slot_id or '').startswith('STORE'))
-    assert dropped and loop.world.pallets['P1'].slot_id.startswith('STORE')
+    loop.run(150, until=swapped)                       # 든 채 출하장 → 비운 뒤 셀로(BA-24 안 2)
+    assert dropped and swapped(loop)
     assert not [t for t in loop.world.tasks.values() if t.state == T.BLOCKED]
     assert all(t.attempts == 1 for t in loop.world.tasks.values() if t.state == T.SUCCEEDED)
 

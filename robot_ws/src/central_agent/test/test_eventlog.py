@@ -10,7 +10,7 @@ import pytest
 
 from central_agent.eventlog import EventLog, read
 from central_agent.tools.scenarios import S2A, S9
-from test_fakes import SEC, WALL0, Loop
+from test_fakes import SEC, WALL0, Loop, swapped
 
 COMMON = {'event', 'run_id', 'sim_time_ns', 'wall_time', 'rtf'}
 
@@ -66,8 +66,8 @@ def test_swap_round_trip_log_gives_transport_metrics():
     loop = Loop()
     lines = recorded(loop)
     loop.cmd('START')
-    loop.run(120, until=lambda lp: lp.world.pallets['P1'].state == 'EMPTY_READY'
-             and (lp.world.pallets['P1'].slot_id or '').startswith('STORE'))
+    loop.run(120, until=swapped)                  # P1이 출하장에서 든 채 비워져 셀로 돌아올 때까지
+    assert swapped(loop)
     recs = events(lines)
     assert all(COMMON <= r.keys() for r in recs)
     start = events(lines, 'command')[0]
@@ -79,7 +79,7 @@ def test_swap_round_trip_log_gives_transport_metrics():
         if r['kind'] == 'MOVE_PALLET':
             tasks.setdefault(r['task_id'], []).append(r)
     done_tasks = {tid: h for tid, h in tasks.items() if h[-1]['state'] == 'SUCCEEDED'}
-    assert len(done_tasks) >= 3                   # 빼기·빈 셀 채우기·되돌리기(가짜 분류가 빨라 다음 교체도 섞임)
+    assert len(done_tasks) >= 2                   # 든 채 출하장으로·비운 뒤 셀로(BA-24 안 2: 교체 한 바퀴가 작업 둘)
     for tid, hist in done_tasks.items():
         states = [h['state'] for h in hist]
         assert states[0] == 'PENDING', (tid, states)

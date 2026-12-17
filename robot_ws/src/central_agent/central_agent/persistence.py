@@ -2,7 +2,7 @@
 
 저장: E가 주인인 것만 — 파레트 등록부, 자리 점유·예약, 놓을 상자 표(종류별 세대), 작업 목록,
 교대 구역 잠금, 운전 상태, 상자 기준(대시보드 최대 개수), 개수 seq·run_epoch, 분류 팔 자동 복구
-기억, 화면 status_seq 등 core 카운터. 남의 것을 비춘 사본(ArmView·AmrView)은 저장하지 않는다.
+기억, 출하장에서 든 채 비우기를 기다리기 시작한 시각, 화면 status_seq 등 core 카운터. 남의 것을 비춘 사본(ArmView·AmrView)은 저장하지 않는다.
 바뀔 때만, 같은 폴더의 임시 파일에 쓰고 fsync 뒤 이름을 바꾼다(원자적, 쓰다 끊겨도 이전 파일이 남음).
 
 복원(restore): 설정으로 만든 세계 위에 덮어쓴다. 설정에 없는 파레트·자리·구역이 있으면 복원하지
@@ -65,6 +65,7 @@ def dump(world: World, extra: dict | None = None) -> dict:
         'last_count_seq': world.last_count_seq,
         'arm_recovery_tried': sorted(world.arm_recovery_tried),
         'arm_recovery_pending': world.arm_recovery_pending,
+        'drain_wait_since': dict(sorted(world.drain_wait_since.items())),
         'extra': extra or {},
     }
 
@@ -135,6 +136,9 @@ def restore(world: World, data: dict) -> dict:
         world.arm_recovery_tried.add(data['arm_recovery_pending'])
     world.arm_recovery_pending, world.arm_recovery_accepted = '', False
     world.arm_recovery_held = False        # 결과를 모르는 시도는 쓴 것으로 남긴다(E-28, 되돌리지 않음)
+    # BA-24 안 2(든 채 비우기 기다림). 이 칸이 없던 저장 파일도 읽는다(기다리는 파레트 없음)
+    world.drain_wait_since = {pid: int(ns) for pid, ns in data.get('drain_wait_since', {}).items()
+                              if pid in world.pallets}
     return dict(data.get('extra', {}))
 
 

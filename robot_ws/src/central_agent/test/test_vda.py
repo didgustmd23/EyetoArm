@@ -1,6 +1,7 @@
 """VDA 매핑 시험 (작업계획 12/5 vda.py, 상세설계 §5.4): order 만들기, state 읽기·작업 판정, headerId."""
 
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -70,6 +71,22 @@ def test_move_pallet_order_has_pick_and_drop_with_load_id(world):
     for a in start['actions'] + end['actions']:
         assert params(a) == {'loadId': 'pallet_p1'} and a['blockingType'] == 'HARD'
     assert [e['sequenceId'] for e in order['edges']] == [1]
+    robot_accepts(order)
+
+
+def test_keep_load_order_has_pick_only_and_return_has_drop_only(world):
+    """BA-24 안 2: 든 채 출하장으로 가는 order는 출하장에 동작 없음, 비운 뒤 가져가는 order는 drop만(로봇 쪽도 받음)."""
+    go = replace(move(to='SHIP_2'), keep_load=True)
+    order = build_order(world, go, HEADER, 1, TS)
+    assert [(n['nodeId'], [a['actionType'] for a in n['actions']]) for n in order['nodes']] == [
+        ('CELL_1', ['pick']), ('SHIP_2', [])]
+    robot_accepts(order)
+
+    back = Task('T4', TaskKind.MOVE_PALLET, 3, 0, pallet_id='P1', from_slot='SHIP_2', to_slot='CELL_1',
+                target_state=P.STAGED, robot='amr_1', order_id='T4#1', attempts=1, attached=True)
+    order = build_order(world, back, HEADER, 2, TS)
+    assert [(n['nodeId'], [a['actionType'] for a in n['actions']]) for n in order['nodes']] == [
+        ('CELL_1', ['drop'])]
     robot_accepts(order)
 
 

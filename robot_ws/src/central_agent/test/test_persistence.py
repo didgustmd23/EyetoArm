@@ -56,6 +56,34 @@ def test_round_trip_keeps_registry_generations_tasks_and_settings():
     assert persistence.dump(w)['slots'] == persistence.dump(old)['slots']
 
 
+def test_drain_wait_start_survives_restart():
+    """BA-24 안 2: 출하장에서 든 채 기다리기 시작한 시각이 저장·복원되어, 다시 켜도 처음부터 기다리지 않음."""
+    loop = Loop()
+    loop.cmd('START')
+    loop.run(60, until=lambda lp: lp.world.drain_wait_since)
+    since = dict(loop.world.drain_wait_since)
+    assert list(since) == ['P1'] and loop.world.pallets['P1'].on_robot == 'amr_1'
+
+    core = fresh_core()
+    core.restore_from(json.loads(json.dumps(loop.core.state_snapshot())), loop.t * SEC)
+    assert core.world.drain_wait_since == since
+    assert core.world.pallets['P1'].on_robot == 'amr_1'
+
+
+def test_battery_refused_robot_survives_restart():
+    """E-29 8번: 배터리 부족으로 거절한 로봇 기록이 저장·복원되어, 다시 켜도 그 로봇에 바로 다시 주지 않음."""
+    loop = Loop()
+    w = loop.world
+    t = tasks.new_task(w, TaskKind.MOVE_PALLET, 3, 0, pallet_id='P3', from_slot='STORE_1',
+                       to_slot='SHIP_2', target_state=P.EMPTY_READY)
+    t.battery_refused = 'amr_1'
+
+    core = fresh_core()
+    core.restore_from(json.loads(json.dumps(loop.core.state_snapshot())), SEC)
+
+    assert core.world.tasks[t.task_id].battery_refused == 'amr_1'
+
+
 def test_assigned_but_unsent_task_goes_back_to_pending():
     loop = Loop()
     w = loop.world

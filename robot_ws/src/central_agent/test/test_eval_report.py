@@ -5,7 +5,7 @@ import json
 from central_agent.tools import eval_report as er
 from central_agent.tools.scenarios import S2A, S9
 from test_eventlog import recorded
-from test_fakes import Loop
+from test_fakes import Loop, swapped
 
 
 def started(loop, *cmds):
@@ -25,7 +25,8 @@ def rows_of(lines, path='run.jsonl'):
 def test_swap_round_gives_transport_and_hold_metrics():
     loop = Loop()
     lines = started(loop, ('START', {}))
-    loop.run(120, until=lambda lp: lp.world.pallets['P1'].slot_id == 'STORE_1')
+    loop.run(120, until=swapped)                  # 교체 한 바퀴(P1이 출하장에서 셀로 돌아옴)
+    assert swapped(loop)
     rep = er.aggregate(rows_of(lines))
     t = rep['transport']
     done = [x for x in loop.world.tasks.values() if x.state == 'SUCCEEDED' and x.kind == 'MOVE_PALLET']

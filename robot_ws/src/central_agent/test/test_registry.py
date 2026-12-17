@@ -11,7 +11,7 @@ import pytest
 from central_agent.config import load_config
 from central_agent.model import ArmView, AmrView, CountUpdate, Fill, PalletState as S, Slot
 from central_agent.registry import (
-    CountReason, RegistryError, apply_count, build_world, drop_from_robot, empty_in_place,
+    CountReason, RegistryError, apply_count, build_world, drop_from_robot, empty_in_place, empty_on_robot,
     pallet_fill, place_table_entries, put_on_slot, release_slot, reserve_slot, set_max_count,
     set_state, take_onto_robot,
 )
@@ -374,3 +374,24 @@ def test_small_max_count_keeps_empty_bin_normal(world):
     assert pallet_fill(world, 'PN') == Fill.NORMAL
     cnt(world, 'PN', 1, 1, pc='NUT')
     assert pallet_fill(world, 'PN') == Fill.NEAR_FULL
+
+
+# ---- BA-24 안 2: 로봇 위에서 비우기 ----
+
+def test_empty_on_robot_zeroes_counts_and_keeps_in_transit(world):
+    """로봇이 든 채 비운 파레트는 개수·순번만 0, 상태는 IN_TRANSIT·로봇 위 그대로."""
+    world.pallets['P1'].bins['BOLT_A'].count = world.pallets['P1'].bins['BOLT_A'].count_seq = 7
+    set_state(world, 'P1', S.FULL_WAITING)                # 꽉 차서 표에서 내린 파레트를 듦
+    take_onto_robot(world, 'P1', 'amr_1')
+    empty_on_robot(world, 'P1')
+    p = world.pallets['P1']
+    assert (p.state, p.on_robot, p.slot_id) == (S.IN_TRANSIT, 'amr_1', None)
+    assert all((b.count, b.count_seq) == (0, 0) for b in p.bins.values()) and p.empty
+
+
+def test_empty_on_robot_rejects_pallet_on_slot(world):
+    """자리에 놓인 파레트는 든 채 비우기로 비울 수 없음(아무것도 바꾸지 않음)."""
+    world.pallets['P1'].bins['BOLT_A'].count = 7
+    with pytest.raises(RegistryError, match='로봇 위 IN_TRANSIT'):
+        empty_on_robot(world, 'P1')
+    assert world.pallets['P1'].bins['BOLT_A'].count == 7

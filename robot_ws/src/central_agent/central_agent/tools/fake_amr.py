@@ -306,6 +306,19 @@ def nodes_from_config(config_dir: str) -> dict[str, tuple[float, float]]:
     return {s.vda_node_id: (s.x, s.y) for s in load_config(config_dir).slots.values()}
 
 
+def park_node(config_dir: str) -> str:
+    """설정의 대기 자리 node(planner가 로봇을 보내는 자리와 같은 규칙: 운반 대상인 첫 PARK 자리).
+
+    대기 자리가 없으면 예전 기본값 n_park를 돌려준다. 지도에 없는 node에서 시작하면 E가 첫 order로
+    로봇을 대기 자리에 보내므로(E-18), 가짜 로봇도 진짜 대기 자리에서 시작해야 첫 order가 일감이 된다.
+    """
+    from central_agent.config import load_config
+    for s in load_config(config_dir).slots.values():
+        if s.kind == 'PARK' and s.transport:
+            return s.vda_node_id
+    return 'n_park'
+
+
 def _default_config_dir() -> str:
     try:
         from ament_index_python.packages import get_package_share_directory
@@ -330,6 +343,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument('--fail', choices=FAIL_MODES, default='none')
     ap.add_argument('--fail-count', type=int, default=1, help='실패시킬 order 수(-1 = 매번)')
     ap.add_argument('--state-period-s', type=float, default=1.0)
+    ap.add_argument('--start-node', default='', help='시작 node(비우면 설정의 대기 자리)')
     argv = sys.argv[1:] if argv is None else argv
     if '--ros-args' in argv:                       # launch가 붙이는 ROS 인자는 쓰지 않음
         argv = argv[:argv.index('--ros-args')]
@@ -337,7 +351,8 @@ def main(argv: list[str] | None = None) -> None:
     s = Settings(a.manufacturer, a.serial, a.drive_s, a.action_s, a.soc,
                  charge_pct_per_s=a.charge_pct_per_s, fail=a.fail,
                  fail_count=a.fail_count if a.fail != 'none' else 0,
-                 nodes=nodes_from_config(a.config_dir))
+                 nodes=nodes_from_config(a.config_dir),
+                 start_node=a.start_node or park_node(a.config_dir))
     amr = FakeAmr(s)
     runner = Runner(amr)
     prefix = f'vda5050/v3/{s.manufacturer}/{s.serial}'

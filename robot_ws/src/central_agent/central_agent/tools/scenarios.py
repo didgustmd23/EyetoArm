@@ -15,10 +15,12 @@ note(문장).
 
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass, field
 from typing import Callable
 
-from central_agent.model import Priority
+from central_agent import registry
+from central_agent.model import PalletState, Priority
 
 
 @dataclass(frozen=True)
@@ -84,6 +86,9 @@ class Scenario:
     timeout_s: float = 120.0
     part_class: str = 'BOLT_A'
     start_pallet: str = ''
+    switched: bool = False                           # 새 파레트로 넘어간 것을 한 번 봤는지
+    empty_cells: tuple[str, ...] = ()                # 시작 배치: 비워 둘 셀(그 셀의 처음 파레트를 뺌)
+    full_pallets: tuple[str, ...] = ()               # 시작 배치: 꽉 찬 채 시작할 쓰는 파레트
 
     def step(self, snap: dict, ctx: Ctx) -> Verdict | None:
         if not self.start_pallet:
@@ -94,11 +99,21 @@ class Scenario:
         raise NotImplementedError
 
     def swap_done(self, snap: dict) -> bool:
-        """그 종류의 상자가 새 파레트로 바뀌고, 빠진 파레트가 출하장에서 비워져 보관 자리나 빈 셀의
-        대기 파레트로 돌아감(12/2 팀 회의 §12.3: 셀 앞자리 둘)."""
+        """그 종류의 상자가 새 파레트로 한 번 넘어갔고, 빠진 파레트가 출하장에서 비워져 보관 자리나
+        빈 셀로 돌아감(12/2 팀 회의 §12.3: 셀 앞자리 둘).
+
+        BA-24 안 2부터는 로봇이 든 채 비운 파레트를 셀로 바로 가져오므로, 돌아온 옛 파레트가 다시
+        활성이 될 수 있다. 그래서 「새 파레트로 넘어감」은 한 번 본 것을 기억하고, 옛 파레트는
+        비었고 로봇 위·출하장이 아닌지만 본다.
+        """
         e, old = table(snap, self.part_class), pallet(snap, self.start_pallet)
-        return bool(e.get('active') and e.get('pallet_id') not in ('', self.start_pallet)
-                    and old.get('state') in ('EMPTY_READY', 'STAGED')
+        if e.get('active') and e.get('pallet_id') not in ('', self.start_pallet):
+            self.switched = True
+
+        emptied = bool(old.get('bins')) and all(b['count'] == 0 for b in old['bins'])
+        return bool(self.switched and emptied
+                    and old.get('state') in ('EMPTY_READY', 'STAGED', 'ACTIVE')
+                    and not old.get('on_robot_serial')
                     and not old.get('slot_id', '').startswith('SHIP'))
 
 
@@ -449,26 +464,73 @@ class S7A(Scenario):
         return None
 
 
-# ---- LLM 조언을 보이기 위한 시험용 장면 (A 요청 E-19, E 회신 §9 E-19 선택지 ①) ----
+# ---- 시작 배치 (S10, 2026-12-17 A 결정) ----
+
+def start_config(cfg, empty_cells: tuple[str, ...] = ()):
+    """비워 둘 셀의 처음 파레트를 뺀 설정(파레트 목록이 상태 파일과 같아야 복원되므로 설정에서 뺀다)."""
+    for c in empty_cells:
+        if c not in cfg.slots or cfg.slots[c].kind != 'CELL':
+            raise ValueError(f'시작 배치: 셀이 아님 {c!r}')
+    return dataclasses.replace(cfg, initial_pallets=tuple(
+        p for p in cfg.initial_pallets if p.slot_id not in empty_cells))
+
+
+def start_world(cfg, full_pallets: tuple[str, ...] = ()):
+    """설정으로 세계를 만들고, 꽉 찬 채 시작할 파레트는 상자를 최대 개수로 채워 표에서 내린다(FULL_WAITING)."""
+    world = registry.build_world(cfg)
+    for pid in full_pallets:
+        p = world.pallets.get(pid)
+        if p is None or p.state != PalletState.ACTIVE:
+            raise ValueError(f'시작 배치: 쓰는 파레트가 아님 {pid!r}')
+        for b in p.bins.values():
+            b.count = world.thresholds[b.part_class].max_count
+        registry.set_state(world, pid, PalletState.FULL_WAITING)
+    return world
+
+
+# ---- LLM 조언을 보이기 위한 시험용 장면 (A 요청 E-19, 2026-12-17 A 결정으로 다시 정함) ----
 #
-# 실제 속도(30 s에 1개)에서는 후보가 둘 이상 갈리는 판단이 거의 없어, LLM이 고를 장면이 생기지 않는다.
-# 그래서 시험용으로 분류를 아주 빠르게 해서 후보가 갈리게 만든다. 실제 운영에서 쓸모가 있다는 근거는 아님.
+# BA-24 안 2(든 채 비우기) 뒤로는 출하장에 간 파레트가 자기 셀을 맡아 두고 든 로봇이 바로 가져와서,
+# LLM이 고를 「같은 순위의 셀 채우기·꽉 찬 파레트 빼기」 갈림은 시작 배치에서만 생긴다(가짜 실행기로 300 s
+# 측정: 지금 배치 0번, 로봇 두 대 0번, CELL_2 비움 + P1 꽉 참 1번). 그래서 이 장면은 시작 배치로 그 순간을
+# 한 번 만들고, 누가 먼저 맡았는지 적는다. 실제 운영에서 자주 생긴다는 근거는 아님.
 #
-# 장면은 LLM_SCENES에 이름으로 모은다. 나중에 선택지 ②(LLM이 의미 있는 판단 지점, 예: 충전과 운반이 함께
-# 후보)를 더할 때는 LlmScene 하나를 더 만들어 LLM_SCENES에 넣으면 된다:
-#   - classes·interval_s·amr·sorter로 가짜 상대를 정하고(예: 배터리를 낮게 시작하는 amr={'soc': 35}),
-#   - split(snap)에 「후보가 갈린 순간」의 조건을 쓴다(스냅샷의 PENDING 작업 종류·순위를 봄).
+# 장면은 LLM_SCENES에 이름으로 모은다. 다른 판단 지점을 더할 때는 LlmScene 하나를 더 만들어 넣는다:
+#   - classes·interval_s·amr·sorter·empty_cells·full_pallets로 가짜 상대와 시작 배치를 정하고,
+#   - split(snap)에 「후보가 갈린 순간」의 조건을 쓴다(스냅샷의 PENDING 작업만 봄).
 # 스냅샷만 보므로 실제 실행기와 메모리 시험이 같은 판정을 쓴다. LLM이 실제로 골랐는지는 상태에 없고
 # 사건 기록(llm_assign)에 남는다(실행기는 --llm을 주면 notes에 적는다).
 
 def pending(snap: dict) -> list[dict]:
+    """아직 대기(PENDING)인 작업들."""
     return [t for t in tasks(snap) if t['state'] == 'PENDING']
 
 
-def split_fast_sort(snap: dict) -> frozenset | None:
-    """LLM이 물을 만한 순위(P3 이하)의 PENDING 작업이 둘 이상 동시에 기다리는 순간."""
-    ids = frozenset(t['task_id'] for t in pending(snap) if t['priority'] >= Priority.STAGE_EMPTY)
-    return ids if len(ids) >= 2 else None
+def is_fill(t: dict) -> bool:
+    """빈 셀을 새 파레트로 채우는 운반(계획 번호 FILL/…)."""
+    return t['kind'] == 'MOVE_PALLET' and t['plan_id'].startswith('FILL/')
+
+
+def is_out(t: dict) -> bool:
+    """꽉 찬 파레트를 출하장으로 빼는 운반(셀에서 출하장 SHIP_*로)."""
+    return t['kind'] == 'MOVE_PALLET' and t['from_slot'].startswith('CELL') \
+        and t['to_slot'].startswith('SHIP')
+
+
+def split_hold_swap(snap: dict) -> frozenset | None:
+    """볼트 보류 중 셀 채우기와 꽉 찬 파레트 빼기가 같은 교체 순위로 함께 기다리는 순간.
+
+    볼트를 놓을 쓰는 파레트가 없고, 두 작업 모두 로봇에 묶이지 않았을 때다
+    (planner._advice_options의 2번 경우와 같은 조건).
+    """
+    bolt_active = any(p['state'] == 'ACTIVE' and any(b['part_class'].startswith('BOLT')
+                                                     for b in p['bins'])
+                      for p in snap.get('pallets', []))
+    if bolt_active:
+        return None
+    free = [t for t in pending(snap) if not t['robot_serial'] and t['priority'] == Priority.SWAP]
+    fills, outs = [t for t in free if is_fill(t)], [t for t in free if is_out(t)]
+    return frozenset(t['task_id'] for t in fills + outs) if fills and outs else None
 
 
 @dataclass(frozen=True)
@@ -482,37 +544,64 @@ class LlmScene:
     amr: dict = field(default_factory=dict)
     sorter: dict = field(default_factory=dict)
     min_moments: int = 3
+    empty_cells: tuple[str, ...] = ()               # 시작 배치(Scenario와 같은 뜻)
+    full_pallets: tuple[str, ...] = ()
 
 
 LLM_SCENES = {
-    'fast_sort': LlmScene(
-        '분류를 아주 빠르게 해서 후보가 갈리게 함(LLM 조언 시험용)',
-        '빈 파레트 가져다 두기·되돌리기 작업이 함께 기다리는 순간이 3번 이상 → 막힘 없이 계속 돎',
-        split_fast_sort),
+    'hold_split': LlmScene(
+        'CELL_2를 비우고 P1이 꽉 찬 채 시작해 셀 채우기와 빼기가 갈리게 함(LLM 조언 시험용)',
+        '볼트 보류 중 셀 채우기·꽉 찬 파레트 빼기가 같은 순위로 함께 기다리는 순간 1번 → 둘 중 하나를 '
+        '맡음(LLM 없으면 셀 채우기 먼저), 막힘 없음',
+        split_hold_swap, min_moments=1, empty_cells=('CELL_2',), full_pallets=('P1',)),
 }
 
 
 class S10(Scenario):
-    """LLM 조언 시험용 장면. 상태만 보고 「후보가 갈리는 순간」을 센다(LLM을 켰는지와 상관없이 통과)."""
+    """LLM 조언 시험용 장면.
 
-    def __init__(self, scene: str = 'fast_sort') -> None:
+    상태만 보고 「후보가 갈리는 순간」과 그중 먼저 맡은 작업을 적는다(LLM을 켰는지와 상관없이 통과).
+    순간을 본 뒤 그 작업 하나가 대기를 벗어나면 그 순간을 센다.
+    """
+
+    def __init__(self, scene: str = 'hold_split') -> None:
         sc = LLM_SCENES[scene]
-        super().__init__('S10' if scene == 'fast_sort' else f'S10-{scene}', sc.title, sc.expect,
+        super().__init__('S10' if scene == 'hold_split' else f'S10-{scene}', sc.title, sc.expect,
                          amr=dict(sc.amr), sorter=dict(sc.sorter), classes=sc.classes,
-                         interval_s=sc.interval_s, timeout_s=sc.timeout_s)
+                         interval_s=sc.interval_s, timeout_s=sc.timeout_s,
+                         empty_cells=sc.empty_cells, full_pallets=sc.full_pallets)
         self.scene = sc
         self.moments: set[frozenset] = set()
+        self.open: list[frozenset] = []              # 보았고 아직 아무도 맡지 않은 순간
+        self.taken: list[str] = []                   # 순간마다 먼저 맡은 작업 번호
 
     def check(self, snap, ctx):
         if blocked(snap):
             b = blocked(snap)[0]
             return _fail(f'{b["task_id"]} 사용자 결정 대기({b["fail_reason"]})')
+
         m = self.scene.split(snap)
         if m and m not in self.moments:
             self.moments.add(m)
+            self.open.append(m)
             kinds = sorted({t['kind'] for t in pending(snap) if t['task_id'] in m})
             ctx.note(f'후보가 갈린 순간 {len(self.moments)}번째: {sorted(m)} {kinds}')
-        if len(self.moments) >= self.scene.min_moments:
+
+        # 순간의 작업 하나가 대기를 벗어나면(맡음) 무엇을 먼저 맡았는지 적는다
+        waiting = {t['task_id'] for t in pending(snap)}
+        shown = {t['task_id']: t for t in tasks(snap)}
+        for mo in list(self.open):
+            gone = sorted(mo - waiting, key=lambda x: int(x[1:]))
+            if not gone:
+                continue
+            self.open.remove(mo)
+            self.taken.append(gone[0])
+            t = shown.get(gone[0])
+            what = '' if t is None else '셀 채우기' if is_fill(t) else \
+                '꽉 찬 파레트 빼기' if is_out(t) else t['kind']
+            ctx.note(f'먼저 맡은 작업: {gone[0]} {what}'.rstrip())
+
+        if len(self.taken) >= self.scene.min_moments:
             return PASS
         return None
 

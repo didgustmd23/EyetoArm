@@ -20,12 +20,17 @@ import datetime as dt
 import json
 import os
 import queue
+import shutil
 import signal
 import subprocess
 import time
 from pathlib import Path
 
-from central_agent.tools.scenarios import ALL, Ctx, Scenario, Verdict
+from central_agent import persistence
+from central_agent.config import load_config
+from central_agent.tools.scenarios import ALL, Ctx, Scenario, Verdict, start_config, start_world
+
+import yaml
 
 STATUS = 'eyetoarm/agent/status'
 COMMAND = 'eyetoarm/agent/command'
@@ -49,6 +54,47 @@ def sorter_params(cfg: dict) -> list[str]:
         v = str(value).lower() if isinstance(value, bool) else str(value)
         out += ['-p', f'{key}:={v}']
     return out
+
+
+def default_config_dir() -> Path:
+    """E 노드 기본 설정 폴더(설치 공유 폴더, 없으면 소스 트리). agent_node와 같은 규칙."""
+    try:
+        from ament_index_python.packages import get_package_share_directory
+        return Path(get_package_share_directory('central_agent')) / 'config'
+    except Exception:  # noqa: BLE001 설치 전 소스 트리에서 실행할 때
+        return Path(__file__).resolve().parent.parent.parent / 'config'
+
+
+def write_start(sc: Scenario, config_dir: str, log_dir: Path) -> str:
+    """시작 배치(S10)용 설정 폴더 사본과 상태 파일을 만들고 사본 경로를 돌려준다.
+
+    시작 배치가 없는 시나리오면 ''를 돌려주고 아무 파일도 만들지 않는다.
+
+    - 비울 셀의 처음 파레트는 사본 slots.yaml에서 뺀다(상태 파일의 파레트 목록이 설정과 같아야 복원됨).
+    - 꽉 찬 파레트는 상태 파일에 FULL_WAITING·최대 개수로 적어, E 노드가 시작할 때 복원한다.
+    - D layout은 원래 설정이 찾은 파일을 절대 경로로 가리킨다(사본은 저장소 밖에 있을 수 있음).
+    """
+    if not (sc.empty_cells or sc.full_pallets):
+        return ''
+
+    src = Path(config_dir) if config_dir else default_config_dir()
+    cfg = start_config(load_config(src), sc.empty_cells)
+
+    dst = log_dir / 'config'
+    dst.mkdir(parents=True, exist_ok=True)
+    for name in ('agent.yaml', 'thresholds.yaml'):
+        shutil.copyfile(src / name, dst / name)
+    slots = yaml.safe_load((src / 'slots.yaml').read_text(encoding='utf-8'))
+    slots['layout_file'] = cfg.layout_path
+    slots['initial_pallets'] = [p for p in slots.get('initial_pallets') or []
+                                if p['slot_id'] not in sc.empty_cells]
+    (dst / 'slots.yaml').write_text(yaml.safe_dump(slots, allow_unicode=True, sort_keys=False),
+                                    encoding='utf-8')
+
+    world = start_world(load_config(dst), sc.full_pallets)    # 사본을 다시 읽어 설정과 상태가 맞는지 확인
+    (log_dir / 'state.json').write_text(json.dumps(persistence.dump(world), ensure_ascii=False),
+                                        encoding='utf-8')
+    return str(dst)
 
 
 class Proc:
@@ -84,6 +130,7 @@ class Runner(Ctx):
         import paho.mqtt.client as mqtt
         self.out = out
         self.config_dir = config_dir          # 비우면 E 노드 기본 설정(강의실 판)
+        self.run_config_dir = ''              # 이번 시나리오만 쓰는 설정 사본(시작 배치, write_start)
         self.llm, self.llm_model = llm, llm_model   # 비우면 LLM 조언 끔(설정 파일 그대로)
         self.inbox: queue.Queue[tuple[str, dict]] = queue.Queue()
         self.client = mqtt.Client(client_id=f'scenario_runner_{os.getpid()}', clean_session=True)
@@ -136,8 +183,9 @@ class Runner(Ctx):
         """시나리오마다 따로 쓰는 기록 폴더·상태 파일(다른 시나리오 상태를 복원하지 않게)."""
         args = ['agent_node', '--ros-args', '-p', f'event_log_dir:={log_dir}',
                 '-p', f'state_file:={log_dir / "state.json"}']
-        if self.config_dir:
-            args += ['-p', f'config_dir:={self.config_dir}']
+        config_dir = self.run_config_dir or self.config_dir
+        if config_dir:
+            args += ['-p', f'config_dir:={config_dir}']
         if self.llm:
             args += ['-p', f'llm_backend:={self.llm}']
             if self.llm_model:
@@ -173,12 +221,17 @@ class Runner(Ctx):
         while self._next(0) is not None:
             pass
         t0 = time.monotonic()
+        self.run_config_dir = write_start(sc, self.config_dir, log_dir)
+        if self.run_config_dir:
+            self.note(f'시작 배치: 빈 셀 {list(sc.empty_cells)}, 꽉 찬 파레트 {list(sc.full_pallets)} '
+                      f'(설정 {self.run_config_dir})')
         self.procs = {
             'agent_node': Proc('agent_node', self._agent_args(log_dir), log_dir),
             'fake_bin_counts': Proc('fake_bin_counts', [
                 'fake_bin_counts', '--ros-args', '-p', f'classes:={list(sc.classes)}',
                 '-p', f'interval_s:={sc.interval_s}', *sorter_params(sc.sorter)], log_dir),
-            'fake_amr': Proc('fake_amr', ['fake_amr', *amr_flags(sc.amr)], log_dir),
+            'fake_amr': Proc('fake_amr', ['fake_amr', *amr_flags(sc.amr), *self._amr_config()],
+                             log_dir),
         }
         verdict = self._drive(sc)
         for p in self.procs.values():
@@ -190,6 +243,11 @@ class Runner(Ctx):
                 'logs': str(log_dir),
                 'event_log': next((str(x) for x in sorted(log_dir.glob('central_agent-*.jsonl'))),
                                   '')}
+
+    def _amr_config(self) -> list[str]:
+        """가짜 로봇에도 E 노드와 같은 설정 폴더를 넘긴다(node 좌표·시작 대기 자리가 E와 같도록)."""
+        config_dir = self.run_config_dir or self.config_dir
+        return ['--config-dir', str(config_dir)] if config_dir else []
 
     def _note_llm(self, log_dir: Path) -> None:
         """LLM 조언을 켰으면 사건 기록에서 LLM이 고른 배정 수와 호출 실패 수를 notes에 적는다."""

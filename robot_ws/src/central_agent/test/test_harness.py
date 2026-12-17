@@ -29,7 +29,8 @@ class LoopCtx(Ctx):
 
 
 def play(sc, seconds=None) -> tuple[Verdict, LoopCtx]:
-    loop = Loop(classes=sc.classes, interval_s=sc.interval_s, sorter=sc.sorter, **sc.amr)
+    loop = Loop(classes=sc.classes, interval_s=sc.interval_s, sorter=sc.sorter,
+                empty_cells=sc.empty_cells, full_pallets=sc.full_pallets, **sc.amr)
     ctx = LoopCtx(loop)
     if sc.auto_recovery:
         assert loop.cmd('SET_AUTO_RECOVERY', flag=True)['accepted']
