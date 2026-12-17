@@ -241,7 +241,9 @@ class CentralAgentNode(Node):
                 self.get_logger().warn(f'set_sort_plan 응답 없음 {payload} → 다음 tick에 다시')
                 self._forget_sort_plan(payload)
             elif name == 'recover_run':
-                self.get_logger().warn(self.core.on_recover_result(payload, False, 'NO_REPLY'))
+                key, initiator = payload
+                self.get_logger().warn(self.core.on_recover_result(key, False, 'NO_REPLY',
+                                                                   initiator))
 
     def _on_zone_lock(self, req, resp):
         r = self.core.on_zone_lock(ros_to_dict(req), self._now())
@@ -305,12 +307,12 @@ class CentralAgentNode(Node):
             self._forget_sort_plan(entries)
 
     def _send_recover(self, req: dict) -> None:
-        """분류 팔 자동 복구(§8.1). 서비스가 없거나 응답이 없으면 거부로 보고 사용자에게 넘긴다."""
-        key = req['key']
+        """분류 팔 복구 요청(자동 §8.1, 사람 E-16). 서비스가 없거나 응답이 없으면 거부로 보고 사용자에게 넘긴다."""
+        key, initiator = req['key'], req['initiator']
         if not self._recover.service_is_ready():
-            self.get_logger().warn(self.core.on_recover_result(key, False, 'NO_SERVICE'))
+            self.get_logger().warn(self.core.on_recover_result(key, False, 'NO_SERVICE', initiator))
             return
-        token = self._calls.start('recover_run', key, self._recover_timeout_s)
+        token = self._calls.start('recover_run', (key, initiator), self._recover_timeout_s)
         fut = self._recover.call_async(RecoverRun.Request(
             lock_id=req['lock_id'], initiator=req['initiator'],
             auto_recovery_switch=req['auto_recovery_switch']))
@@ -321,7 +323,7 @@ class CentralAgentNode(Node):
                 return                      # 시간 초과로 이미 사용자에게 넘김
             resp = f.result()
             ok, why = (resp.accepted, resp.reason) if resp is not None else (False, 'NO_REPLY')
-            self.get_logger().info(self.core.on_recover_result(key, ok, why))
+            self.get_logger().info(self.core.on_recover_result(key, ok, why, initiator))
         fut.add_done_callback(done)
 
     def _forget_sort_plan(self, entries: list[dict]) -> None:

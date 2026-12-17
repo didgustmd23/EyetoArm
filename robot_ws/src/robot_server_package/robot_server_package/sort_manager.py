@@ -722,7 +722,8 @@ class SortGoalReceiver(Node):
 
     def _recover_run(self, _request, response):
         """비상 정지 복구(Trigger, TCP 서버가 씀): 시작한 쪽 USER로 ~/recover_run과 같은 경로
-        (#514 B3, §9.2 D3)."""
+        (#514 B3, §9.2 D3). 성공해도 실행을 다시 시작하지 않는다(TCP 명세서 부록 A.2 RECOVER 「성공은 분류 자동
+        재개가 아니며 사용자가 다시 START」, 2026-12-17 안 1에서도 그대로)."""
         with self._control_lock:
             response.success, response.message = self._recover_locked(INITIATORS[0], None)
             return response
@@ -761,15 +762,18 @@ class SortGoalReceiver(Node):
             response.accepted, response.reason = self._recover_locked(request.initiator,
                                                                       request.auto_recovery_switch)
 
-            # #784(A 결정 「가」): 중앙 에이전트 복구가 성공하면 실행을 바로 다시 시작한다. 응답은 복구 결과 그대로
-            if response.accepted and request.initiator == RecoverRun.Request.INITIATOR_AGENT:
-                self._restart_after_agent_recovery(lock_id, was_running, stop_requested)
+            # #784, 2026-12-17 사용자 결정 안 1(E-16): 이 서비스로 한 복구가 성공하면 시작한 쪽(AGENT·USER)과
+            # 상관없이 실행을 바로 다시 시작한다. 응답은 복구 결과 그대로. ~/recover(Trigger, TCP RECOVER)는
+            # 다시 시작하지 않는다(TCP 명세서 부록 A.2 RECOVER 「성공은 분류 자동 재개가 아님」)
+            if response.accepted:
+                self._restart_after_recovery(lock_id, request.initiator, was_running, stop_requested)
             return response
 
-    def _restart_after_agent_recovery(self, lock_id, was_running, stop_requested):
-        """#784: 중앙 에이전트 복구 성공 뒤 새 실행으로 다시 시작한다. 부르는 쪽이 _control_lock을 잡고 있어야
-        한다. 복구 전에 실행 중이었고 사용자 정지 요청이 없었을 때만 시작한다. 시작하지 않거나 실패하면
-        STOPPED 그대로 두고, 결과는 실행 기록과 노드 로그에 남긴다."""
+    def _restart_after_recovery(self, lock_id, initiator, was_running, stop_requested):
+        """#784: ~/recover_run 복구 성공 뒤 새 실행으로 다시 시작한다(2026-12-17 사용자 결정 안 1로 USER도).
+        부르는 쪽이 _control_lock을 잡고 있어야 한다. 복구 전에 실행 중이었고 사용자 정지 요청이 없었을 때만
+        시작한다. 시작하지 않거나 실패하면 STOPPED 그대로 두고, 결과는 시작한 쪽과 함께 실행 기록과 노드
+        로그에 남긴다."""
 
         # 다시 시작할지 판단
         if not was_running:
@@ -784,16 +788,18 @@ class SortGoalReceiver(Node):
             started = started and result == "RUN_STARTED"
 
         # 결과 남기기
+        who = initiator.lower()
         if started:
-            self.get_logger().info(f"SortPart auto restart after agent recovery lock_id={lock_id}: "
+            self.get_logger().info(f"SortPart auto restart after {who} recovery lock_id={lock_id}: "
                                    f"{result} sort_job_id={self._job_id} run_epoch={self._epoch}")
         elif was_running and not stop_requested:
-            self.get_logger().warning(f"SortPart auto restart after agent recovery lock_id={lock_id} "
+            self.get_logger().warning(f"SortPart auto restart after {who} recovery lock_id={lock_id} "
                                       f"failed: {result}; run stays stopped")
         else:
-            self.get_logger().info(f"SortPart no auto restart after agent recovery lock_id={lock_id}: {result}")
+            self.get_logger().info(f"SortPart no auto restart after {who} recovery lock_id={lock_id}: {result}")
         if self._event_log:
             self._event_log.record("auto_restart", started=started, result=result, lock_id=lock_id,
+                                   initiator=initiator,
                                    sort_job_id=self._job_id if started else "",
                                    run_epoch=self._epoch if started else None)
 

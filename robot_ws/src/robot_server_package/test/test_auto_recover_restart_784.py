@@ -1,5 +1,7 @@
-"""#784(A 결정 「가」): 중앙 에이전트(initiator AGENT) 복구가 성공하면 C가 실행을 바로 새 실행으로 다시 시작한다.
-사람이 시작한 복구(USER, ~/recover)는 지금처럼 STOPPED로 둔다.
+"""#784: ~/recover_run 복구가 성공하면 C가 실행을 바로 새 실행으로 다시 시작한다. 처음(A 결정 「가」)에는
+중앙 에이전트(initiator AGENT)만이었고, 2026-12-17 사용자 결정 안 1(E-16 사람 복구 명령)로 USER도 같다. 조건
+(복구 전 실행 중, 사용자 정지 요청 없음)은 그대로다. TCP RECOVER가 쓰는 ~/recover(Trigger)는 다시 시작하지
+않는다(TCP 명세서 부록 A.2 RECOVER 「성공은 분류 자동 재개가 아님」).
 
 #781 확인 실행(10:16~10:24)의 빈틈을 재현한다: 팔이 부품을 쥔 채 PLACE_TABLE_STALE로 실패해 잠긴 뒤 E 자동
 복구가 성공했지만, C는 STOPPED로 두었고 START가 다시 오지 않아 분류가 멈췄다. 수신기 가짜는
@@ -75,26 +77,63 @@ def test_agent_recovery_restarts_a_running_run_as_a_new_run(ros, tmp_path):
         assert not node._seen and not node._stop_run_requested.is_set()
         assert belt.running[-1] is True
         [row] = restarts(events)
-        assert (row["started"], row["result"], row["lock_id"], row["sort_job_id"], row["run_epoch"]) == (
-            True, "RUN_STARTED", 1, job, epoch)
+        assert (row["started"], row["result"], row["lock_id"], row["sort_job_id"], row["run_epoch"],
+                row["initiator"]) == (True, "RUN_STARTED", 1, job, epoch, "AGENT")
+    finally:
+        node.destroy_node()
+
+
+def test_user_recover_run_restarts_a_running_run(ros, tmp_path):
+    """2026-12-17 안 1: ~/recover_run initiator USER 복구 성공, 복구 전 실행 중이면 AGENT와 같이 새 실행으로 RUNNING,
+    벨트 다시 켬. 기록 auto_restart에 시작한 쪽 USER가 남는다."""
+    belt = Belt()
+    node, _, events = latched_holding(tmp_path, feeder=belt)
+    try:
+        _, old_job, old_epoch = run_state(node)
+
+        reply = plan.recover_run(node, 1, "USER")
+        assert (reply.accepted, reply.reason) == (True, "OBJECT_RELEASED_HOME_REACHED_DATA_DISCARDED")
+
+        active, job, epoch = run_state(node)
+        assert active and not node._run_paused and not lk.get_run(node).locked
+        assert job and job != old_job and epoch == old_epoch + 1
+        assert belt.running[-1] is True
+        [row] = restarts(events)
+        assert (row["started"], row["result"], row["initiator"], row["sort_job_id"]) == (
+            True, "RUN_STARTED", "USER", job)
     finally:
         node.destroy_node()
 
 
 # ---------------------------------------------------------------- 다시 시작하지 않음
 
-@pytest.mark.parametrize("path", ["recover", "recover_run"])
-def test_user_recovery_stays_stopped(ros, tmp_path, path):
-    """USER 복구(~/recover Trigger와 ~/recover_run initiator USER) 성공: 지금처럼 STOPPED, auto_restart 기록 없음."""
+def test_tcp_recover_trigger_stays_stopped(ros, tmp_path):
+    """~/recover(Trigger, TCP RECOVER) 성공은 안 1 뒤에도 STOPPED, auto_restart 기록 없음(TCP 명세서 부록 A.2)."""
     node, _, events = latched_holding(tmp_path)
     try:
-        if path == "recover":
-            assert lk.call(node, "recover_run").success
-        else:
-            assert plan.recover_run(node, 1, "USER").accepted
+        assert lk.call(node, "recover_run").success
         r = lk.get_run(node)
         assert (r.active, r.sort_job_id, r.locked) == (False, "", False) and node._run_paused
         assert restarts(events) == []
+    finally:
+        node.destroy_node()
+
+
+@pytest.mark.parametrize("stop", ["stop_run", "e_stop_run"])
+def test_user_stop_before_user_recovery_blocks_the_restart(ros, tmp_path, stop):
+    """사용자 정지(~/stop_run, ~/e_stop_run) 뒤 잠긴 실행: USER ~/recover_run 복구는 성공하지만 사용자 정지 요청이
+    있었으므로 STOPPED로 두고, 기록에 USER와 STOP_REQUESTED_BEFORE_RECOVERY가 남는다."""
+    backend = lk.LockBackend(sim=True)
+    node, events = lk.managed(backend, tmp_path)
+    try:
+        backend.holding_object = True
+        lk.call(node, stop)
+        assert lk.get_run(node).locked
+
+        assert plan.recover_run(node, 1, "USER").accepted
+        assert run_state(node)[:2] == (False, "") and node._run_paused
+        [row] = restarts(events)
+        assert (row["started"], row["result"], row["initiator"]) == (False, "STOP_REQUESTED_BEFORE_RECOVERY", "USER")
     finally:
         node.destroy_node()
 

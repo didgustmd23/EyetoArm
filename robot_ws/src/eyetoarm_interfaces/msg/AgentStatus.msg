@@ -7,7 +7,7 @@ int64 wall_ns                    # wall clock (evaluation logs use both)
 string mode                      # OFF | RUNNING | PAUSED | STOPPING
 string run_id
 bool auto_recovery               # auto recovery switch (plan 2.1), default false
-uint32 auto_recovery_used        # auto recoveries used in this run
+uint32 auto_recovery_used        # 이번 실행에서 상한에 쓴 자동 복구 수: 실패한 것 + 결과를 기다리는 것(성공하면 뺌, E-28)
 AgentTask[] tasks                # open tasks + tasks finished in the last few seconds
 AgentRobot[] robots              # latest VDA 5050 state per configured robot
 PalletInfo[] pallets

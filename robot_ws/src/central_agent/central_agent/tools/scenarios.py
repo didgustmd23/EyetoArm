@@ -227,7 +227,8 @@ class S5(Scenario):
 class S2A(Scenario):
     def __init__(self) -> None:
         super().__init__('S2A', '붙이기 전 실패(pick), 자동 복구 켬',
-                         '사용자 대기 없이 자동 재시도 1회(auto_recovery_used 1) → 교체 끝까지',
+                         '사용자 대기 없이 자동 재시도 1회 → 교체 끝까지(성공한 재시도는 상한에서 '
+                         '되돌림, auto_recovery_used 0)',
                          amr={'fail': 'pick', 'fail_count': 1}, auto_recovery=True)
 
     def check(self, snap, ctx):
@@ -235,8 +236,9 @@ class S2A(Scenario):
             b = blocked(snap)[0]
             return _fail(f'{b["task_id"]} 사용자 대기({b["fail_reason"]}) — 자동 재시도 기대')
         if self.swap_done(snap):
-            if snap['auto_recovery_used'] != 1:
-                return _fail(f'자동 복구 {snap["auto_recovery_used"]}회(1회 기대)')
+            # 성공한 자동 재시도는 실행 전체 상한에서 되돌린다(E-28)
+            if snap['auto_recovery_used'] != 0:
+                return _fail(f'자동 복구 {snap["auto_recovery_used"]}회(성공했으니 0회 기대)')
             ctx.note('자동 재시도 1회 뒤 교체 끝남')
             return PASS
         return None
@@ -245,7 +247,7 @@ class S2A(Scenario):
 class S8(Scenario):
     def __init__(self) -> None:
         super().__init__('S8', '분류 팔 잠김(자료 비우기 실패), 자동 복구 켬',
-                         'E가 ~/recover_run 1회 → 풀림 → 분류 계속 → 교체 끝까지',
+                         'E가 ~/recover_run 1회 → 풀림(상한에서 되돌림) → 분류 계속 → 교체 끝까지',
                          sorter={'lock_at_count': 3, 'lock_cause': 'PURGE_FAILED',
                                  'auto_allowed': True, 'recover_ok': True},
                          auto_recovery=True)
@@ -258,7 +260,8 @@ class S8(Scenario):
         if snap['arm_lock_waiting_user']:
             return _fail('사용자 대기로 넘어감 — 자동 복구 기대')
         if self.swap_done(snap):
-            if not self.saw_lock or snap['auto_recovery_used'] != 1:
+            # 풀렸으면 성공: 실행 전체 상한에서 되돌린다(E-28)
+            if not self.saw_lock or snap['auto_recovery_used'] != 0:
                 return _fail(f'잠김 봄 {self.saw_lock}, 자동 복구 {snap["auto_recovery_used"]}회')
             ctx.note('자동 복구 1회로 풀린 뒤 교체 끝남')
             return PASS

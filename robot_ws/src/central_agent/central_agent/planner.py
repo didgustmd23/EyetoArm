@@ -688,11 +688,16 @@ def apply(world: World, decisions: list[Decision], now_ns: int, prm: Params) -> 
         elif k == D.BLOCK_TASK:
             tasks.block(world.tasks[d.task_id], now_ns, d.value)
         elif k == D.AUTO_RETRY:
-            tasks.retry(world, world.tasks[d.task_id], now_ns)
+            # 결과를 기다리는 동안 상한 1을 잡아 둔다(E-28 6번). 성공하면 tasks.succeed가 되돌린다.
+            task = world.tasks[d.task_id]
+            tasks.retry(world, task, now_ns)
+            task.auto_retry_held = True
             world.agent.auto_recovery_used += 1
         elif k == D.RECOVER_ARM:
+            # 결과를 기다리는 동안 상한 1을 잡아 둔다(E-28 6번). 풀렸으면 core.on_get_run이 되돌린다.
             world.arm_recovery_tried.add(d.value)
             world.arm_recovery_pending = d.value
+            world.arm_recovery_held = True
             world.agent.auto_recovery_used += 1
         elif k == D.CANCEL_TASK:
             tasks.cancel(world, world.tasks[d.task_id], now_ns, d.value)
