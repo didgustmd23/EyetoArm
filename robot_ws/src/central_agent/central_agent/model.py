@@ -219,6 +219,10 @@ class Task:
     attempts: int = 0
     attached: bool = False          # 파레트를 붙였는지(VDA loads)
     dropped: bool = False           # 내렸는지(도착 node에서 drop 시작 뒤 loads에서 빠짐). 위치만 자리로, 상태는 끝날 때
+    # 든 채 도착 자리(출하장)에서 기다림(BA-24 안 2): order에 도착 자리 drop을 넣지 않고, 성공해도 파레트는 로봇 위에 둔다
+    keep_load: bool = False
+    # 배터리 부족으로 이 작업을 거절한 로봇(E-29 8번). 그 로봇은 충전 회복 기준까지 이 작업을 다시 맡지 않는다
+    battery_refused: str = ''
     fail_reason: str = ''
     # 자동 재시도 결과를 기다리는 중(E-28): 이 재시도로 실행 전체 상한 1을 잡아 둠. 성공하면 되돌린다.
     auto_retry_held: bool = False
@@ -333,6 +337,8 @@ class World:
     arm_recovery_accepted: bool = False   # 받아들임 응답 뒤 새 get_run을 받으면 pending을 푼다
     # 응답을 기다리는 자동 복구가 이번 실행의 상한 1을 잡아 둠(E-28). 성공·LOCK_CHANGED면 되돌린다.
     arm_recovery_held: bool = False
+    # BA-24 안 2: 출하장에서 든 채 비우기를 기다리는 파레트 → 기다리기 시작한 시각(ns, keep_load 작업이 끝난 때)
+    drain_wait_since: dict[str, int] = field(default_factory=dict)
 
     def pallet_by_bin(self, bin_id: str) -> Pallet | None:
         for p in self.pallets.values():

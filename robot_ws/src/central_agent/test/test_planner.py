@@ -155,14 +155,14 @@ def test_full_swap_cycle_follows_team_decision_12_3():
         e = w.place_table[pc]
         assert (e.active, e.pallet_id, e.slot_id, e.generation) == (True, 'P2', 'CELL_2', 3)
     assert w.place_table['NUT'].generation == 1      # 너트는 그대로
-    p1 = state_history(sim, 'P1', 30)                 # 가짜 로봇은 한 tick에 들고 내림
-    assert p1 == [P.FULL_WAITING, P.AT_DRAIN, P.EMPTY_READY]
+    p1 = state_history(sim, 'P1', 30)                 # BA-24 안 2: 출하장에 내리지 않고 든 채 비움
+    assert p1 == [P.FULL_WAITING, P.IN_TRANSIT, P.STAGED]
     assert sim.moves() == [('P1', 'CELL_1', 'SHIP_2'),        # 찬 파레트는 안쪽 출하장부터
-                           ('P3', 'STORE_1', 'CELL_1'),       # 빈 셀에 빈 파레트를 대기로
-                           ('P1', 'SHIP_2', 'STORE_1')]       # 비운 파레트는 보관 자리로
-    assert w.pallets['P3'].state == P.STAGED and w.pallets['P1'].slot_id == 'STORE_1'
-    plans = {t.pallet_id: t.plan_id for t in w.tasks.values() if t.kind == TaskKind.MOVE_PALLET}
-    assert plans == {'P1': 'SWAP/P1/1', 'P3': 'FILL/CELL_1'}   # 빠진 파레트 하나 = plan 하나
+                           ('P1', 'SHIP_2', 'CELL_1')]        # 비운 파레트를 든 채 빈 셀에 대기로
+    assert w.pallets['P1'].slot_id == 'CELL_1' and w.pallets['P3'].slot_id == 'STORE_1'
+    plans = [(t.pallet_id, t.plan_id) for t in w.tasks.values() if t.kind == TaskKind.MOVE_PALLET]
+    assert plans == [('P1', 'SWAP/P1/1'), ('P1', 'FILL/CELL_1')]   # 빼기 plan과 셀 채우기 plan
+    assert not any(t.robot != 'amr_1' for t in w.tasks.values())
     assert not sim.kinds(D.SET_SORT_PLAN)            # 대기 파레트가 있어 HOLD 없음
     # 쓰는 파레트가 셀 2로 넘어가 분류 팔이 셀 1 구역을 스스로 반납 → 넘김 요청 없이 로봇에 줌
     assert {d.zone_id for d in sim.kinds(D.GRANT_LOCK)} == {Z1}
@@ -179,13 +179,14 @@ def test_next_swap_goes_back_to_cell_1():
     sim = Sim()
     w = sim.world
     sim.count('P1', 10)
-    sim.tick(30)                                      # 첫 교체 끝: P2 쓰는 중, P3 셀 1 대기
+    sim.tick(30)                                      # 첫 교체 끝: P2 쓰는 중, 비운 P1 셀 1 대기
     sim.count('P2', 10)
     sim.tick()
-    assert w.place_table['BOLT_A'].pallet_id == 'P3' and w.pallets['P2'].state == P.FULL_WAITING
+    assert w.place_table['BOLT_A'].pallet_id == 'P1' and w.pallets['P2'].state == P.FULL_WAITING
     sim.tick(30)
-    # EA-14: P1은 처음 셀(CELL_1)로만 가므로 셀 2는 처음 셀이 없는 P4가 채움
-    assert sim.moves()[3:5] == [('P2', 'CELL_2', 'SHIP_2'), ('P4', 'STORE_2', 'CELL_2')]
+    # BA-24 안 2: P2도 든 채 비워 처음 셀(CELL_2)로 돌아옴. 보관 자리 P3·P4는 그대로
+    assert sim.moves()[2:4] == [('P2', 'CELL_2', 'SHIP_2'), ('P2', 'SHIP_2', 'CELL_2')]
+    assert (w.pallets['P3'].slot_id, w.pallets['P4'].slot_id) == ('STORE_1', 'STORE_2')
 
 
 def test_no_standby_holds_both_bolt_classes_and_nut_keeps_sorting():
@@ -212,7 +213,7 @@ def test_standby_arriving_after_full_is_activated():
     sim.robot_ok = True
     sim.tick(40)
     e = sim.world.place_table['BOLT_A']
-    assert e.active and e.pallet_id in ('P3', 'P4')   # 빈 파레트가 셀에 닿으면 올림
+    assert e.active and e.pallet_id == 'P1'           # 든 채 비운 P1이 셀에 닿으면 올림(BA-24 안 2)
     assert [d.value for d in sim.kinds(D.SET_SORT_PLAN) if d.part_class == 'BOLT_A'] == [
         SortPlan.HOLD, SortPlan.PLACE]
 
@@ -640,7 +641,7 @@ def test_full_swap_interrupts_charging():
     assert first.priority == Priority.SWAP and first.kind == TaskKind.MOVE_PALLET
     sim.tick(30)
     assert sim.world.place_table['BOLT_A'].pallet_id == 'P2'   # 대기 파레트로 바로 넘어감
-    assert sim.world.pallets['P1'].state == P.EMPTY_READY      # 빼기·비우기 끝
+    assert sim.world.pallets['P1'].state == P.STAGED           # 빼기·든 채 비우기·셀로 돌려놓기 끝
     assert any(t.kind == TaskKind.CHARGE and t.state == T.SUCCEEDED
                for t in sim.world.tasks.values())          # 그 뒤 다시 충전하러 감
 
@@ -955,3 +956,330 @@ def test_warehouse_idle_robot_parks_at_park_a_d21():
 
     assert parks == ['PARK_A', 'PARK_B'] and 'PARK' not in w.slots
     assert goes == [('PARK_A', Priority.PARK, 'amr_1')]
+
+
+# ---- W4 BA-24 안 2: 출하장에 내려놓지 않고 든 채 비운 뒤 셀로 (2026-12-17) ----
+
+def _add_robot(sim, serial, slot_id='PARK'):
+    """시험 준비: 대기 자리에 선 로봇 하나를 더 둠."""
+    s = sim.world.slots[slot_id]
+    sim.world.amrs[serial] = AmrView(serial, connection='ONLINE', localized=True, soc=90.0, x=s.x, y=s.y,
+                                     last_node_id=s.vda_node_id, last_seen_ns=sim.now)
+
+
+def test_ba24_one_swap_has_no_pick_or_drop_at_drain():
+    """교체 한 바퀴의 order에 출하장 pick이 0번, 출하장 drop도 0번(든 채 가서 서고 든 채 나옴)."""
+    from central_agent import vda
+    from central_agent.vda import OrderHeader
+
+    sim = Sim()
+    sim.count('P1', 10)
+    header = OrderHeader(manufacturer='eyetoarm', serial_number='amr_1')
+    sent = {}                                                      # 작업마다 처음 나간 순간의 order
+    for _ in range(30):
+        sim.tick()
+        for t in sim.world.tasks.values():
+            if t.state == T.RUNNING and t.task_id not in sent:
+                sent[t.task_id] = vda.build_order(sim.world, t, header, 0, 'ts')
+
+    ship = {s.vda_node_id for s in sim.world.slots.values() if s.kind == SlotKind.DRAIN}
+    orders = [sent[k] for k in sorted(sent, key=lambda k: int(k[1:]))]
+    acts = [(n['nodeId'], a['actionType']) for o in orders for n in o['nodes'] for a in n['actions']]
+
+    assert sim.moves() == [('P1', 'CELL_1', 'SHIP_2'), ('P1', 'SHIP_2', 'CELL_1')]
+    assert not [a for a in acts if a[0] in ship]                   # 출하장에서는 동작 없음
+    assert [a for _, a in acts] == ['pick', 'drop']                # 셀에서 들고 셀에 내림, 한 번씩
+    assert orders[1]['nodes'][-1]['nodeId'] == sim.world.slots['CELL_1'].vda_node_id
+
+
+def test_ba24_robot_waits_drain_time_then_empties_on_robot():
+    """출하장 도착 뒤 비우기 시간 동안은 든 채 기다리고(개수 그대로), 지나면 로봇 위에서 0으로 비운 뒤 셀로."""
+    prm = replace(PRM, drain_wait_ns=5 * SEC)
+    sim = Sim()
+    w = sim.world
+    sim.count('P1', 10)
+    sim.tick(1, prm)                                               # 빼기 작업 만듦·배정
+    while w.tasks['T1'].state != T.SUCCEEDED:
+        sim.tick(1, prm)
+    arrived = w.tasks['T1'].finished_ns
+    assert w.drain_wait_since == {'P1': arrived}
+    assert (w.pallets['P1'].on_robot, w.amrs['amr_1'].last_node_id) == ('amr_1', 'SHIP_2')
+
+    sim.tick(4, prm)                                               # 아직 비우는 중
+    assert w.pallets['P1'].bins['BOLT_A'].count == 10 and len(w.tasks) == 1
+    assert not [t for t in w.tasks.values() if t.to_slot == 'CELL_1']   # 돌아올 셀은 비워 둠
+
+    sim.tick(1, prm)                                               # 비우기 시간 지남
+    empt = [d for n, d in sim.log if d.kind == D.EMPTY_PALLET]
+    assert [d.pallet_id for d in empt] == ['P1'] and sim.now - arrived == 5 * SEC
+    back = w.tasks['T2']
+    assert (back.from_slot, back.to_slot, back.robot, back.attached, back.keep_load) == (
+        'SHIP_2', 'CELL_1', 'amr_1', True, False)
+    assert 'P1' not in w.drain_wait_since
+
+
+def test_ba24_two_pallets_full_together_do_not_trap_first_robot():
+    """두 파레트가 거의 같이 꽉 참(로봇 2대): 안쪽 SHIP_2에 로봇이 든 채 서 있는 동안 바깥 SHIP_1로 보내지 않고,
+    먼저 나간 파레트가 셀로 돌아온 뒤에 다음 파레트가 출하장에 들어간다."""
+    sim = Sim()
+    w = sim.world
+    _add_robot(sim, 'amr_2')
+    sim.count('P1', 10)
+    sim.tick()
+    sim.count('P2', 10)                                            # 한 tick 뒤 P2도 꽉 참
+    for _ in range(60):
+        sim.tick()
+        held_inner = any(p.on_robot and w.amrs[p.on_robot].last_node_id == w.slots['SHIP_2'].vda_node_id
+                         for p in w.pallets.values())
+        to_outer = [t for t in w.open_tasks() if t.to_slot == 'SHIP_1']
+        assert not (held_inner and to_outer), (sim.now // SEC, sim.moves())
+
+    assert not [m for m in sim.moves() if 'SHIP_1' in m]
+    assert sim.moves()[:4] == [('P1', 'CELL_1', 'SHIP_2'), ('P1', 'SHIP_2', 'CELL_1'),
+                               ('P2', 'CELL_2', 'SHIP_2'), ('P2', 'SHIP_2', 'CELL_2')]
+    t = {m: tk for tk in w.tasks.values() for m in [(tk.pallet_id, tk.to_slot)]}
+    assert t[('P1', 'CELL_1')].finished_ns <= t[('P2', 'SHIP_2')].created_ns   # 먼저 나간 P1이 갇히지 않음
+    assert all(tk.state == T.SUCCEEDED for tk in w.tasks.values() if tk.kind == TaskKind.MOVE_PALLET)
+
+
+def test_ba24_emptied_pallet_with_no_free_cell_goes_to_store():
+    """든 채 비운 파레트가 돌아갈 셀이 비어 있지 않으면 같은 로봇이 보관 자리로 가져가 drop만 한다."""
+    sim = Sim()
+    w = sim.world
+    sim.count('P1', 10)
+    sim.tick()
+    while w.tasks['T1'].state != T.SUCCEEDED:
+        sim.tick()
+    from central_agent import registry
+    registry.take_onto_robot(w, 'P3', 'setup')                     # 다른 빈 파레트가 셀 1을 먼저 채움
+    registry.drop_from_robot(w, 'P3', 'CELL_1', P.STAGED)
+
+    sim.tick(15)
+    back = [t for t in w.tasks.values() if t.pallet_id == 'P1' and t.from_slot == 'SHIP_2']
+    assert [(t.to_slot, t.robot, t.attached, t.priority) for t in back] == [
+        ('STORE_1', 'amr_1', True, Priority.RETURN_EMPTY)]
+    assert (w.pallets['P1'].slot_id, w.pallets['P1'].state) == ('STORE_1', P.EMPTY_READY)
+
+
+# ---- W6 E-25: 볼트 보류 중에는 셀 채우기를 먼저 (2026-12-17) ----
+
+def registry_remove(w, pallet_id):
+    """시험 준비: 파레트를 세계에서 뺌(보관 자리 없는 배치 흉내)."""
+    p = w.pallets.pop(pallet_id)
+    w.slots[p.slot_id].occupied_by = None
+
+
+def test_e25_hold_assigns_cell_fill_before_older_full_out_same_priority():
+    """볼트 보류 중(쓰는 파레트 없음) 같은 순위 P1이면, 먼저 생긴 꽉 찬 파레트 빼기보다 셀 채우기를 먼저 배정."""
+    from central_agent.planner import _assign, availability
+    sim = Sim()
+    w = sim.world
+    set_state(w, 'P1', P.FULL_WAITING)                              # 볼트 보류
+    tasks_mod_move(w, 'P2', 'CELL_2', 'SHIP_1')                     # 셀 2가 빔
+    out = tasks.new_task(w, TaskKind.MOVE_PALLET, Priority.SWAP, sim.now, pallet_id='P1',
+                         from_slot='CELL_1', to_slot='SHIP_2', target_state=P.AT_DRAIN,
+                         plan_id='SWAP/P1/1', keep_load=True)
+    fill = tasks.new_task(w, TaskKind.MOVE_PALLET, Priority.SWAP, sim.now + SEC, pallet_id='P3',
+                          from_slot='STORE_1', to_slot='CELL_2', target_state=P.STAGED,
+                          plan_id='FILL/CELL_2')
+
+    avail = {s: availability(w, s, sim.now + SEC, PRM) for s in w.amrs}
+    ds = _assign(w, avail, sim.now + SEC, PRM)
+
+    assert [(d.task_id, d.serial) for d in ds if d.kind == D.ASSIGN] == [(fill.task_id, 'amr_1')]
+    assert out.state == T.PENDING
+
+
+def test_e25_without_hold_keeps_created_order_same_priority():
+    """쓰는 볼트 파레트가 있으면(보류 아님) 같은 순위는 예전처럼 먼저 생긴 작업부터."""
+    from central_agent.planner import _assign, availability
+    sim = Sim()
+    w = sim.world
+    tasks_mod_move(w, 'P2', 'CELL_2', 'SHIP_1')                     # P1은 셀 1에서 쓰는 중
+    first = tasks.new_task(w, TaskKind.MOVE_PALLET, Priority.SWAP, sim.now, pallet_id='P4',
+                           from_slot='STORE_2', to_slot='SHIP_2', target_state=P.EMPTY_READY,
+                           plan_id='X/P4')
+    tasks.new_task(w, TaskKind.MOVE_PALLET, Priority.SWAP, sim.now + SEC, pallet_id='P3',
+                   from_slot='STORE_1', to_slot='CELL_2', target_state=P.STAGED, plan_id='FILL/CELL_2')
+
+    avail = {s: availability(w, s, sim.now + SEC, PRM) for s in w.amrs}
+    ds = _assign(w, avail, sim.now + SEC, PRM)
+
+    assert [d.task_id for d in ds if d.kind == D.ASSIGN] == [first.task_id]
+
+
+def test_e25_emptied_pallet_returns_to_cell_before_next_full_leaves():
+    """12-12 재현 순서(로봇 1대, 볼트 파레트 P1·P2, 최대 개수 3): P1이 출하장에 있는 동안 P2가 꽉 차도
+    P1이 먼저 셀로 돌아가 보류를 풀고, 그 뒤에 P2가 출하장으로 간다. 바깥 SHIP_1은 쓰지 않는다."""
+    sim = Sim()
+    w = sim.world
+    for pid in ('P3', 'P4'):                                         # 보관 자리 없음(12-12 조건)
+        registry_remove(w, pid)
+    sim.count('P1', 10)
+    sim.tick()
+    sim.count('P2', 10)                                              # P1이 나가자마자 P2도 꽉 참 → 보류
+    sim.tick(40)
+
+    moves = sim.moves()
+    assert moves[:3] == [('P1', 'CELL_1', 'SHIP_2'), ('P1', 'SHIP_2', 'CELL_1'), ('P2', 'CELL_2', 'SHIP_2')]
+    back, out2 = w.tasks['T2'], w.tasks['T3']
+    assert back.finished_ns <= out2.created_ns                       # P1이 셀에 닿은 뒤 P2 출하가 생김
+    place = [n for n, d in sim.log if d.kind == D.SET_SORT_PLAN and d.part_class == 'BOLT_A'
+             and d.value == SortPlan.PLACE]
+    # 보류는 돌아온 P1로 풀림(올리는 때는 E-27대로 로봇이 셀 1 구역을 놓은 뒤라 가짜 로봇에서는 P2 출하 뒤)
+    assert place and place[0] * SEC >= back.finished_ns
+    assert w.place_table['BOLT_A'].pallet_id == 'P1'
+
+
+# ---- W8 E-18: 할 일 없는 로봇은 어디 있든 대기 자리로 (2026-12-17) ----
+
+def _park_goes(w, now_ns=10 * SEC):
+    """이번 판단에서 생기는 대기 자리 이동(GO_TO P6)의 (도착 자리, 로봇) 목록."""
+    return [(d.task.to_slot, d.task.robot) for d in decide(w, now_ns, PRM)
+            if d.kind == D.CREATE_TASK and d.task.kind == TaskKind.GO_TO]
+
+
+def _stand(sim, slot_id, serial='amr_1'):
+    """시험 준비: 로봇을 그 자리 node에 세움."""
+    s = sim.world.slots[slot_id]
+    v = sim.world.amrs[serial]
+    v.x, v.y, v.last_node_id = s.x, s.y, s.vda_node_id
+
+
+@pytest.mark.parametrize('slot_id', ['SHIP_1', 'SHIP_2', 'STORE_1'])
+def test_e18_idle_robot_outside_handover_zone_goes_to_park(slot_id):
+    """교대 구역 밖(출하장·보관 자리)에 서서 할 일 없는 로봇도 대기 자리로 간다."""
+    sim = Sim()
+    _stand(sim, slot_id)
+
+    assert not sim.world.slots[slot_id].in_handover_zone
+    assert _park_goes(sim.world) == [('PARK', 'amr_1')]
+
+
+@pytest.mark.parametrize('slot_id', ['PARK', 'CHARGER_1'])
+def test_e18_robot_already_at_park_or_charger_stays(slot_id):
+    """이미 대기 자리나 충전소에 서 있는 로봇은 대기 자리로 보내지 않는다."""
+    sim = Sim()
+    _stand(sim, slot_id)
+
+    assert _park_goes(sim.world) == []
+
+
+def test_e18_robot_holding_pallet_is_not_parked():
+    """파레트를 든 로봇(출하장에서 비우기를 기다리는 중)은 대기 자리로 보내지 않는다."""
+    from central_agent import registry
+
+    sim = Sim()
+    w = sim.world
+    _stand(sim, 'SHIP_2')
+    set_state(w, 'P1', P.FULL_WAITING)
+    registry.take_onto_robot(w, 'P1', 'amr_1')
+
+    assert [g for g in _park_goes(w) if g[1] == 'amr_1'] == []
+
+
+def test_e18_robot_left_at_outer_drain_parks_and_frees_inner_drain():
+    """바깥 출하장 SHIP_1에 남은 로봇은 대기 자리로 비켜, 다음 교체가 안쪽 SHIP_2로 들어갈 수 있다."""
+    sim = Sim()
+    w = sim.world
+    _stand(sim, 'SHIP_1')
+
+    sim.tick(4)
+    park = [t for t in w.tasks.values() if t.kind == TaskKind.GO_TO]
+    assert park and park[0].to_slot == 'PARK'
+    sim.tick(10)
+    assert w.amrs['amr_1'].last_node_id == w.slots['PARK'].vda_node_id
+
+    sim.count('P1', 10)
+    sim.tick(10)
+    out = next(t for t in w.tasks.values() if t.kind == TaskKind.MOVE_PALLET)
+    assert (out.pallet_id, out.to_slot) == ('P1', 'SHIP_2')
+
+
+# ---- W5 E-29 8번: 배터리 부족 거절은 운영자 대기 대신 충전·다시 계획 (2026-12-17) ----
+
+def _refused_out(sim, reason='INSUFFICIENT_BATTERY'):
+    """시험 준비: P1 꽉 참 → 빼는 운반을 amr_1에 보냄 → 연결부가 받지 않음(들기 전 실패)."""
+    sim.robot_ok = False
+    sim.count('P1', 10)
+    sim.tick(6)
+    t = next(t for t in sim.world.tasks.values() if t.kind == TaskKind.MOVE_PALLET)
+    assert (t.state, t.robot) == (T.DISPATCHED, 'amr_1')
+    tasks.fail(sim.world, t, sim.now, reason)
+    return t
+
+
+def test_e29_battery_refusal_sends_robot_to_charge_and_requeues_task():
+    """배터리 부족 거절: 운영자 결정 대기로 가지 않고, 그 로봇 충전 작업이 생기고 운반은 로봇 없이 다시 대기."""
+    sim = Sim(soc=50.0)
+    w = sim.world
+    t = _refused_out(sim)
+    used = w.agent.auto_recovery_used
+
+    ds = decide(w, sim.now, PRM)
+    apply(w, ds, sim.now, PRM)
+
+    kinds = [d.kind for d in ds if d.task_id == t.task_id]
+    charge = [d.task for d in ds if d.kind == D.CREATE_TASK and d.task.kind == TaskKind.CHARGE]
+    assert D.BLOCK_TASK not in kinds and D.AUTO_RETRY not in kinds
+    assert kinds[0] == D.REPLAN_BATTERY
+    assert [(c.robot, c.to_slot) for c in charge] == [('amr_1', 'CHARGER_1')]
+    assert (t.state, t.robot, t.battery_refused) == (T.PENDING, '', 'amr_1')
+    assert w.slots[t.to_slot].reserved_by is None                  # 도착 자리 예약도 풂
+    assert w.agent.auto_recovery_used == used                      # 자동 복구 횟수를 쓰지 않음
+
+
+def test_e29_refused_robot_charges_first_and_gets_task_back_after_recover():
+    """거절한 로봇에는 회복 기준까지 같은 운반을 다시 주지 않고 충전을 먼저, 회복하면 다시 맡는다."""
+    sim = Sim(soc=50.0)
+    w = sim.world
+    t = _refused_out(sim)
+    sim.robot_ok = True
+    before = len(sim.log)
+
+    sim.tick(4)
+    charge = next(c for c in w.tasks.values() if c.kind == TaskKind.CHARGE)
+    assert charge.state == T.SUCCEEDED and w.amrs['amr_1'].charging
+    assert (t.state, t.robot) == (T.PENDING, '')                   # 바로 같은 로봇에 다시 보내지 않음
+    assert not [d for _, d in sim.log[before:] if d.kind == D.ASSIGN and d.task_id == t.task_id]
+
+    w.amrs['amr_1'].soc = PRM.battery_recover                      # 충전으로 회복
+    sim.tick(3)
+    assert t.robot == 'amr_1' and t.state not in (T.PENDING, T.BLOCKED, T.FAILED)
+
+
+def test_e29_refused_task_goes_to_other_robot_right_away():
+    """다른 로봇이 있으면 거절된 운반은 그 로봇이 바로 맡고, 거절한 로봇은 충전하러 간다."""
+    sim = Sim(soc=50.0)
+    w = sim.world
+    t = _refused_out(sim)
+    _add_robot(sim, 'amr_2', 'STORE_1')
+
+    sim.tick(1)
+    sim.tick(1)
+
+    assert t.robot == 'amr_2'
+    assert [c.robot for c in w.tasks.values() if c.kind == TaskKind.CHARGE] == ['amr_1']
+
+
+def test_e29_second_battery_refusal_goes_to_operator():
+    """충전 뒤에도 같은 운반을 또 배터리 부족으로 거절하면 예전처럼 운영자 결정 대기."""
+    sim = Sim(soc=50.0)
+    w = sim.world
+    t = _refused_out(sim)
+    t.battery_refused = 'amr_1'                                    # 이미 한 번 거절해 다시 계획한 운반
+
+    ds = decide(w, sim.now, PRM)
+
+    assert [d.kind for d in ds if d.task_id == t.task_id] == [D.BLOCK_TASK]
+    assert not [d for d in ds if d.kind == D.CREATE_TASK and d.task.kind == TaskKind.CHARGE]
+
+
+def test_e29_other_rejection_still_goes_to_operator():
+    """배터리 부족이 아닌 거절(예: 다른 받기 검사)은 바뀌지 않고 운영자 결정 대기."""
+    sim = Sim(soc=50.0)
+    t = _refused_out(sim, reason='ORDER_REJECTED')
+
+    ds = decide(sim.world, sim.now, PRM)
+
+    assert [d.kind for d in ds if d.task_id == t.task_id] == [D.BLOCK_TASK]

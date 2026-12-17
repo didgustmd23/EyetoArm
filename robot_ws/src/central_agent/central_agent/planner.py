@@ -14,7 +14,7 @@ import math
 from dataclasses import dataclass, field
 
 from central_agent import recovery, registry, tasks, zonelock
-from central_agent.advisor import WAIT
+from central_agent.advisor import WAIT, Advice
 from central_agent.config import AgentConfig
 from central_agent.model import (
     PART_CLASSES, AgentMode, Fill, Holder, Pallet, PalletState as P, Priority, SlotKind, SortPlan,
@@ -36,6 +36,7 @@ class Params:
     speed_mps: float = 0.3
     handling_s: float = 30.0
     auto_recovery_limit: int = 3          # 실행 전체 자동 복구 상한(분류 팔·이동 로봇 함께)
+    drain_wait_ns: int = 10_000_000_000   # 출하장에서 든 채 비우기를 기다리는 시간(BA-24 안 2, 시뮬 비우기)
 
     @classmethod
     def from_config(cls, cfg: AgentConfig) -> 'Params':
@@ -51,6 +52,7 @@ class Params:
             speed_mps=float(b.get('est_speed_mps', 0.3)),
             handling_s=float(b.get('est_handling_s', 30.0)),
             auto_recovery_limit=int(a.get('recovery', {}).get('run_auto_recovery_limit', 3)),
+            drain_wait_ns=int(float(a.get('swap', {}).get('drain_wait_s', 10.0)) * 1e9),
         )
 
 
@@ -83,7 +85,7 @@ class D:
     DEACTIVATE = 'DEACTIVATE'                # 표에서 내림(ACTIVE → FULL_WAITING)
     ACTIVATE = 'ACTIVATE'                    # 셀의 대기 파레트를 표에 올림(STAGED → ACTIVE)
     SET_SORT_PLAN = 'SET_SORT_PLAN'          # ★ C ~/set_sort_plan
-    EMPTY_PALLET = 'EMPTY_PALLET'            # 시뮬 비우기(AT_DRAIN → EMPTIED → EMPTY_READY)
+    EMPTY_PALLET = 'EMPTY_PALLET'            # 시뮬 비우기(AT_DRAIN → EMPTIED → EMPTY_READY, 든 채면 개수만 0)
     SET_LOCK_PRIORITY = 'SET_LOCK_PRIORITY'
     REQUEST_HANDOVER = 'REQUEST_HANDOVER'
     CLEAR_HANDOVER = 'CLEAR_HANDOVER'
@@ -91,6 +93,8 @@ class D:
     RELEASE_LOCK = 'RELEASE_LOCK'
     SET_LOW_BATTERY = 'SET_LOW_BATTERY'
     STOP_CHARGING = 'STOP_CHARGING'          # ★ VDA instantAction stopCharging
+    REPLAN_BATTERY = 'REPLAN_BATTERY'        # 배터리 부족 거절 운반을 다시 대기로(E-29 8번, 운영자 대기 아님)
+    LLM_FALLBACK = 'LLM_FALLBACK'            # LLM 답을 못 써 규칙 순위로 감(기록만, 세계 상태는 안 바뀜)
     NOTIFY = 'NOTIFY'                        # ★ 화면 알림
     SET_MODE = 'SET_MODE'
 
@@ -144,6 +148,7 @@ def estimate_use(world: World, serial: str, task: Task, prm: Params) -> float:
 
 # 로봇 작업 없이 표·파레트 상태만 바꾸는 결정(일시정지 중에도 함)
 TABLE_DECISIONS = (D.DEACTIVATE, D.ACTIVATE, D.SET_SORT_PLAN, D.NOTIFY)
+BATTERY_REFUSED = 'INSUFFICIENT_BATTERY'   # 이동 로봇 연결부의 배터리 부족 거절 errorType(E-29)
 
 def decide(world: World, now_ns: int, prm: Params, advisor=None) -> list[Decision]:
     out: list[Decision] = []
@@ -180,6 +185,14 @@ def decide(world: World, now_ns: int, prm: Params, advisor=None) -> list[Decisio
                                     note='DROPPED'))
                 continue
 
+            # E-29 8번: 로봇이 배터리 부족으로 거절한 운반(들기 전)은 그 로봇을 충전으로 보내고 작업은 다시 대기로.
+            # 같은 작업을 두 번째로 거절하면(충전 뒤에도 모자람) 예전처럼 아래 규칙(운영자 결정 대기)으로
+            if _battery_refusal(world, t, mode):
+                out.append(Decision(D.REPLAN_BATTERY, task_id=t.task_id, serial=t.robot,
+                                    value=t.fail_reason))
+                out += _charge_now(world, t.robot, prm)
+                continue
+
             why = recovery.task_auto_retry(world, t, now_ns, prm.stale_ns, limit)
             if why:
                 out.append(Decision(D.BLOCK_TASK, task_id=t.task_id, value=t.fail_reason,
@@ -194,7 +207,7 @@ def decide(world: World, now_ns: int, prm: Params, advisor=None) -> list[Decisio
         # 내려 분류 팔이 일시정지 동안에도 구역을 쓰게 한다.
         # 놓을 상자 표 쪽 결정(꽉 찬 상자 내리기·대기 파레트 올리기·HOLD·너트 알림)은 로봇을 움직이지
         # 않으므로 일시정지 중에도 한다. 안 하면 분류 팔이 찬 상자에 계속 놓는다. 운반 작업은 만들지 않음.
-        out += [d for d in _swap_decisions(world, now_ns) if d.kind in TABLE_DECISIONS]
+        out += [d for d in _swap_decisions(world, now_ns, prm) if d.kind in TABLE_DECISIONS]
         return out + _lock_decisions(world, now_ns, prm, active=False)
     if mode != AgentMode.RUNNING or world.arm.is_stale(now_ns, prm.stale_ns):
         return out
@@ -217,7 +230,7 @@ def decide(world: World, now_ns: int, prm: Params, advisor=None) -> list[Decisio
         if low != world.amr_low.get(serial, False):
             out.append(Decision(D.SET_LOW_BATTERY, serial=serial, value='1' if low else ''))
 
-    out += _swap_decisions(world, now_ns)
+    out += _swap_decisions(world, now_ns, prm)
     out += _battery_tasks(world, avail, prm)
     out += _park_tasks(world, avail)
     out += _lock_decisions(world, now_ns, prm)
@@ -269,7 +282,7 @@ def plan_of(p: Pallet) -> str:
 NUT_FULL_NOTE = '너트 상자가 꽉 참: 사람이 비운 뒤 화면에서 「개수 0」(EMPTY_BIN)을 보내 주세요'
 
 
-def _swap_decisions(world: World, now_ns: int) -> list[Decision]:
+def _swap_decisions(world: World, now_ns: int, prm: Params) -> list[Decision]:
     """§5.3 파레트 교체(12/2 팀 회의 §12.3: 셀 앞자리 둘, 파레트마다 볼트 A·B 상자 둘).
 
     파레트 상태에서 매 tick 다시 계산한다(재시작에도 안전).
@@ -277,10 +290,14 @@ def _swap_decisions(world: World, now_ns: int) -> list[Decision]:
        파레트(STAGED)가 있으면 같은 tick에 그 파레트를 올림(두 종류 세대 +1, HOLD 없음).
        쓰는 파레트가 없는데 대기 파레트가 있으면(빈 파레트가 막 도착) 올림.
     2. 꽉 찬 파레트를 출하장(DRAIN)으로. 안쪽 자리(passes_through)부터 채움.
-    3. 빈 셀에 빈 파레트를 대기로: 출하장에서 비운 것 먼저, 없으면 보관 자리(STORE).
+       BA-24 안 2: 출하장에 내려놓지 않고 든 채 가서 선다(keep_load). 로봇이 서 있는 출하장과, 그 로봇을
+       가두거나(바깥 자리) 그 로봇 때문에 지나갈 수 없는(안쪽 자리) 출하장에는 보내지 않는다.
+    3. 빈 셀에 빈 파레트를 대기로: 든 채 비운 파레트 먼저(그 로봇이 drop만), 다음 출하장에서 비운 것,
+       없으면 보관 자리(STORE). 아직 비우기를 기다리는 파레트가 돌아올 셀은 다른 파레트로 채우지 않는다.
        처음 셀이 있는 파레트는 그 셀로만(EA-14).
        쓰는 파레트가 없으면 P1, 있으면 P3(미리 가져다 두기).
-    4. 출하장의 파레트: 비우고(시뮬) 남는 빈 파레트는 보관 자리로(P5).
+    4. 출하장의 파레트: 비우고(시뮬) 남는 빈 파레트는 보관 자리로(P5). 든 채 비운 파레트도 갈 셀이 없으면
+       보관 자리로(그 로봇이 drop만). 둘 다 없으면 든 채 기다린다.
     5. 옮기지 않는 자리(너트 셀, N3)의 상자가 꽉 참 → 표에서 내리고 화면 알림. 사람이 비운 뒤
        EMPTY_BIN 명령으로 다시 0부터.
     표에 그 종류의 쓰는 상자가 없으면 HOLD, 다시 오르면 PLACE(C ~/set_sort_plan).
@@ -289,9 +306,30 @@ def _swap_decisions(world: World, now_ns: int) -> list[Decision]:
     planned_to: set[str] = set()      # 이번 tick에 만든 작업의 도착 자리(중복 방지)
     planned: set[str] = set()         # 이번 tick에 작업을 만든 파레트
 
+    slots = world.slots
+    drains = sorted((s.slot_id for s in slots.values() if s.kind == SlotKind.DRAIN),
+                    key=lambda x: -len(slots[x].passes_through))
+
+    # BA-24 안 2: 파레트를 든 채 출하장 node에 서 있는 로봇(비우기를 기다리거나 셀로 가져갈 차례)
+    drain_at = {slots[d].vda_node_id: d for d in drains}
+    held: dict[str, tuple[str, str]] = {}            # 파레트 → (로봇, 출하장)
+    for p in world.pallets.values():
+        view = world.amrs.get(p.on_robot or '')
+        d = drain_at.get(view.last_node_id) if view is not None else None
+        if d is not None:
+            held[p.pallet_id] = (view.serial, d)
+    # 로봇이 서 있거나 든 채 서러 가는 출하장
+    busy_drains = {d for _, d in held.values()} | {
+        t.to_slot for t in world.open_tasks() if t.keep_load}
+
     def passable(slot_id: str) -> bool:
         return all(world.slots[x].occupied_by is None and world.slots[x].reserved_by is None
-                   and x not in planned_to for x in world.slots[slot_id].passes_through)
+                   and x not in planned_to and x not in busy_drains
+                   for x in world.slots[slot_id].passes_through)
+
+    def traps(slot_id: str) -> bool:
+        """이 출하장에 서면 안쪽 출하장에 선 로봇이 못 나오거나, 이미 로봇이 서 있다."""
+        return slot_id in busy_drains or any(slot_id in slots[h].passes_through for h in busy_drains)
 
     def free(slot_id: str) -> bool:
         return slot_id not in planned_to and _slot_free(world, slot_id) and passable(slot_id)
@@ -299,19 +337,24 @@ def _swap_decisions(world: World, now_ns: int) -> list[Decision]:
     def idle(p: Pallet) -> bool:
         return p.pallet_id not in planned and not _open_for_pallet(world, p.pallet_id)
 
-    def move(prio: int, p: Pallet, to: str, target: str, plan: str) -> None:
+    def move(prio: int, p: Pallet, to: str, target: str, plan: str, **extra) -> None:
         planned_to.add(to)
         planned.add(p.pallet_id)
         _create(out, world, TaskKind.MOVE_PALLET, prio, pallet_id=p.pallet_id,
-                from_slot=p.slot_id, to_slot=to, target_state=target, plan_id=plan)
+                from_slot=p.slot_id, to_slot=to, target_state=target, plan_id=plan, **extra)
 
-    slots = world.slots
+    def carry(prio: int, p: Pallet, to: str, target: str, plan: str) -> None:
+        """든 채 비운 파레트를 그 로봇이 그대로 가져간다(도착 자리 drop만, vda.build_order attached)."""
+        serial, d = held[p.pallet_id]
+        planned_to.add(to)
+        planned.add(p.pallet_id)
+        _create(out, world, TaskKind.MOVE_PALLET, prio, pallet_id=p.pallet_id, from_slot=d,
+                to_slot=to, target_state=target, plan_id=plan, robot=serial, attached=True)
+
     on_transport = [p for p in sorted(world.pallets.values(), key=lambda p: p.pallet_id)
                     if not (p.slot_id and not slots[p.slot_id].transport)]
     cells = [s.slot_id for s in slots.values() if s.kind == SlotKind.CELL and s.transport]
-    # 안쪽 자리(지나는 자리가 있는 곳)부터 채우고, 꺼낼 때는 바깥부터
-    drains = sorted((s.slot_id for s in slots.values() if s.kind == SlotKind.DRAIN),
-                    key=lambda x: -len(slots[x].passes_through))
+    # 출하장은 안쪽 자리(지나는 자리가 있는 곳)부터 채우고, 꺼낼 때는 바깥부터(drains 순서, 위)
     stores = [s.slot_id for s in slots.values() if s.kind == SlotKind.STORE]
 
     # 1. 쓰는 파레트 교체
@@ -350,19 +393,54 @@ def _swap_decisions(world: World, now_ns: int) -> list[Decision]:
     # 2. 꽉 찬 파레트를 출하장으로
     for p in on_transport:
         if (p.state == P.FULL_WAITING or p is leaving) and p.slot_id in cells and idle(p):
-            to = next((d for d in drains if free(d)), None)
+            to = next((d for d in drains if free(d) and not traps(d)), None)
             if to is not None:
-                move(Priority.SWAP, p, to, P.AT_DRAIN, plan_of(p))
+                move(Priority.SWAP, p, to, P.AT_DRAIN, plan_of(p), keep_load=True)
+
+    # 든 채 기다리는 파레트: 비우기 시간이 지나면 비운다(시뮬). 시계가 뒤로 갔으면(시뮬 재시작) 지난 것으로 본다
+    ready: list[Pallet] = []                  # 비웠고 그 로봇이 가져갈 차례
+    # 아직 비우는 중이거나 든 채 출하장으로 가는 중(셀이 들 때 이미 비므로, 그 셀을 남이 채우면 돌아올 데가 없음)
+    waiting: list[Pallet] = [world.pallets[t.pallet_id] for t in world.open_tasks() if t.keep_load]
+    for pid in sorted(held):
+        p = world.pallets[pid]
+        if not idle(p):
+            continue
+        since = world.drain_wait_since.get(pid)
+        if not p.empty and since is not None and since <= now_ns < since + prm.drain_wait_ns:
+            waiting.append(p)
+            continue
+        if not p.empty:
+            out.append(Decision(D.EMPTY_PALLET, pallet_id=pid))
+        ready.append(p)
+
+    # 출하장 자리에 내려진 파레트(BA-24 안 2 전 방식, 예: 예전 상태 파일 복원)는 이번 판단에 비우고 바로 셀 채우기
+    # 후보로 넣는다(E-25 2번). EMPTY_PALLET이 CREATE_TASK보다 먼저 반영된다
+    fresh = set()
+    for d in drains:
+        p = world.pallets.get(slots[d].occupied_by or '')
+        if p is not None and p.state == P.AT_DRAIN:
+            out.append(Decision(D.EMPTY_PALLET, pallet_id=p.pallet_id))
+            fresh.add(p.pallet_id)
 
     # 3. 빈 셀에 빈 파레트를 대기로
     has_active = (active is not None and leaving is None) or coming is not None
     spare = [p for d in reversed(drains) for p in on_transport
-             if p.slot_id == d and p.state == P.EMPTY_READY and passable(d)]
+             if p.slot_id == d and (p.state == P.EMPTY_READY or p.pallet_id in fresh) and passable(d)]
     spare += [p for p in on_transport if p.slot_id in stores and p.state == P.EMPTY_READY]
     for cell in cells:
         if not free(cell):
             continue
         # EA-14: 두 셀은 거울 배치인데 이동 로봇은 파레트를 돌리지 않아, 다른 셀로 옮기면 180° 뒤집혀 놓인다
+        back = next((p for p in ready if idle(p) and p.home_cell in ('', cell)), None)
+        if back is not None:
+            carry(Priority.STAGE_EMPTY if has_active else Priority.SWAP, back, cell, P.STAGED,
+                  f'FILL/{cell}')
+            has_active = True
+            continue
+        claim = next((p for p in waiting if p.home_cell in ('', cell)), None)
+        if claim is not None:                 # 비우는 중인 파레트가 돌아올 셀: 비워 둔다
+            waiting.remove(claim)
+            continue
         src = next((p for p in spare if idle(p) and p.home_cell in ('', cell)), None)
         if src is None:
             continue
@@ -373,14 +451,17 @@ def _swap_decisions(world: World, now_ns: int) -> list[Decision]:
     # 4. 출하장: 비우고(시뮬) 빈 파레트는 보관 자리로
     for d in drains:
         p = world.pallets.get(slots[d].occupied_by or '')
-        if p is None:
+        if p is None or p.pallet_id in fresh:     # 이번 판단에 비운 것은 다음 판단에(셀로 못 갔을 때)
             continue
-        if p.state == P.AT_DRAIN:
-            out.append(Decision(D.EMPTY_PALLET, pallet_id=p.pallet_id))
-        elif p.state == P.EMPTY_READY and idle(p) and passable(d):
+        if p.state == P.EMPTY_READY and idle(p) and passable(d):
             to = next((x for x in stores if free(x)), None)
             if to is not None:
                 move(Priority.RETURN_EMPTY, p, to, P.EMPTY_READY, plan_of(p))
+    for p in ready:                           # 갈 셀이 없는 든 채 비운 파레트: 보관 자리로(없으면 든 채 기다림)
+        if idle(p):
+            to = next((x for x in stores if free(x)), None)
+            if to is not None:
+                carry(Priority.RETURN_EMPTY, p, to, P.EMPTY_READY, plan_of(p))
     return out
 
 
@@ -409,15 +490,46 @@ def _battery_tasks(world: World, avail: dict[str, str], prm: Params) -> list[Dec
     return out
 
 
+def _battery_refusal(world: World, t: Task, mode: str) -> bool:
+    """다시 계획할 배터리 부족 거절인지: 운전 중, 들기 전 운반, 이 작업의 첫 거절, 충전소 있음."""
+    return (mode == AgentMode.RUNNING and t.fail_reason == BATTERY_REFUSED
+            and t.kind == TaskKind.MOVE_PALLET and not t.attached and not t.dropped
+            and not t.battery_refused and bool(t.robot)
+            and _slot_of(world, SlotKind.CHARGER) is not None)
+
+
+def _charge_now(world: World, serial: str, prm: Params) -> list[Decision]:
+    """거절한 로봇을 충전소로(이미 충전 작업이 있으면 그대로). 배터리 낮음 기준과 상관없이 만든다."""
+    out: list[Decision] = []
+    if any(t.kind == TaskKind.CHARGE and t.robot == serial for t in world.open_tasks()):
+        return out
+
+    urgent = world.amrs[serial].soc < prm.battery_critical
+    _create(out, world, TaskKind.CHARGE, Priority.URGENT_CHARGE if urgent else Priority.CHARGE,
+            to_slot=_slot_of(world, SlotKind.CHARGER), robot=serial)
+    return out
+
+
 def _park_tasks(world: World, avail: dict[str, str]) -> list[Decision]:
-    """P6: 할 일 없는 로봇이 교대 구역 node에 있으면 대기 자리로."""
+    """P6: 할 일 없는 로봇은 어디 있든(출하장 포함) 대기 자리로(E-18, 2026-12-17).
+
+    이미 대기 자리·충전소에 서 있으면 보내지 않는다. 파레트를 든 로봇(BA-24 안 2로 출하장에서
+    비우기를 기다리는 로봇)은 그 파레트를 옮길 작업을 기다리므로 보내지 않는다.
+    """
     out: list[Decision] = []
     park = _slot_of(world, SlotKind.PARK)
-    zone_nodes = {s.vda_node_id for s in world.slots.values() if s.in_handover_zone}
+    if not park:
+        return out
+
+    rest_nodes = {s.vda_node_id for s in world.slots.values()
+                  if s.kind in (SlotKind.PARK, SlotKind.CHARGER)}
+    carrying = {p.on_robot for p in world.pallets.values() if p.on_robot is not None}
     for serial, a in avail.items():
-        if a == Avail.IDLE and park and world.amrs[serial].last_node_id in zone_nodes and not any(
-                t.robot == serial or t.state == T.PENDING for t in world.open_tasks()):
-            _create(out, world, TaskKind.GO_TO, Priority.PARK, to_slot=park, robot=serial)
+        if a != Avail.IDLE or world.amrs[serial].last_node_id in rest_nodes or serial in carrying:
+            continue
+        if any(t.robot == serial or t.state == T.PENDING for t in world.open_tasks()):
+            continue
+        _create(out, world, TaskKind.GO_TO, Priority.PARK, to_slot=park, robot=serial)
     return out
 
 
@@ -524,7 +636,7 @@ def _swap_fits_low(world: World, serial: str, t: Task, prm: Params) -> bool:
 
 def _assign(world: World, avail: dict[str, str], now_ns: int, prm: Params,
             skip: set[str] = frozenset(), advisor=None) -> list[Decision]:
-    """로봇마다 한 tick에 새 작업 최대 1건. 순위 → 생긴 순서. §6.1 ③④, §6.3.
+    """로봇마다 한 tick에 새 작업 최대 1건. 순위 → (볼트 보류 중이면 셀 채우기 먼저) → 생긴 순서. §6.1 ③④, §6.3.
 
     1) 충전 중이 아닌 로봇부터 배정한다. 이번 tick에 맡긴 작업은 다른 로봇에 또 주지 않는다
        (로봇 2대가 같은 작업을 받아 TaskError로 노드가 죽던 것).
@@ -532,9 +644,18 @@ def _assign(world: World, avail: dict[str, str], now_ns: int, prm: Params,
        (놀던 다른 로봇이 맡는데도 충전을 멈추던 것, #266). 남은 운반 하나에 한 대만 멈춘다.
     """
     out: list[Decision] = []
+
+    # E-25: 볼트 보류 중(옮기는 셀에 쓰는 파레트가 없음)이면 같은 순위에서 셀 채우기를 꽉 찬 파레트 빼기보다 먼저.
+    # 분류를 빨리 다시 시작하고, 셀 채우기가 먼저 출하장을 비워 안쪽 파레트가 갇히지 않게
+    hold = not any(p.state == P.ACTIVE and p.slot_id and world.slots[p.slot_id].transport
+                   for p in world.pallets.values())
+
+    def order(t: Task) -> tuple:
+        fill_first = hold and t.plan_id.startswith('FILL/')
+        return (t.priority, not fill_first, t.created_ns, int(t.task_id[1:]))
+
     pending = sorted((t for t in world.open_tasks()
-                      if t.state == T.PENDING and t.task_id not in skip),
-                     key=lambda t: (t.priority, t.created_ns, int(t.task_id[1:])))
+                      if t.state == T.PENDING and t.task_id not in skip), key=order)
     blocked_robots = {t.robot for t in world.open_tasks() if t.state == T.BLOCKED and t.robot}
     taken: set[str] = set()
     charging = []
@@ -567,9 +688,14 @@ def _assign(world: World, avail: dict[str, str], now_ns: int, prm: Params,
             if _can_take(world, serial, t, prm):
                 cands.append(t)
         if cands:
-            t, note = _choose(world, serial, cands, prm, advisor)
+            warn: list[str] = []
+            t, note = _choose(world, serial, cands, prm, advisor, hold=hold, warn=warn)
             if t is None:                      # LLM 답을 기다리는 중(제한 시간 안): 이번 tick은 배정 안 함
                 continue
+
+            # 후보 밖 답·형식 오류·조언자 오류: 규칙 순위로 가고, 그 사실을 화면 이벤트·사건 기록에 남김
+            for w in warn:
+                out.append(Decision(D.LLM_FALLBACK, task_id=t.task_id, serial=serial, note=w))
             out.append(Decision(D.ASSIGN, task_id=t.task_id, serial=serial, note=note))
             taken.add(t.task_id)
     # 「꽉 참」 운반이 남아 기다리면 충전을 멈춘다. 멈춘 뒤에는 LOW_BATTERY(회복 전)로 다음
@@ -587,30 +713,67 @@ def _assign(world: World, avail: dict[str, str], now_ns: int, prm: Params,
 
 
 def _choose(world: World, serial: str, cands: list[Task], prm: Params,
-            advisor) -> tuple[Task | None, str]:
+            advisor, hold: bool = False, warn: list[str] | None = None) -> tuple[Task | None, str]:
     """맡을 수 있는 후보(순위 순) 가운데 하나. 기본은 첫 번째(규칙 순위).
 
-    LLM 조언자(E-19)는 후보가 둘 이상이고 첫 후보가 안전 작업(P0 복구·P1 교체·P2 긴급 충전)이
-    아닐 때만 부른다. 답이 없거나 후보에 없으면 규칙 순위를 쓴다. 조언자가 WAIT을 주면 이 로봇의 배정을
-    미룬다(조언자가 제한 시간 안에서만 WAIT을 준다). 판단 주기 자체는 막히지 않는다.
+    LLM 조언자(E-19)는 다음 두 경우에만 부른다(`_advice_options`).
+    1) 후보가 둘 이상이고 첫 후보가 안전 작업(P0 복구·P1 교체·P2 긴급 충전)이 아님: 후보 전부를 묻는다.
+    2) 볼트 보류 중(옮기는 셀에 쓰는 파레트가 없음) 같은 교체 순위(P1)의 셀 채우기와 꽉 찬 파레트 빼기가
+       함께 후보: 그 둘 무리만 묻는다. 기본은 W6(E-25) 규칙대로 셀 채우기 먼저.
+    답이 없으면 규칙 순위를 쓴다. 후보 밖 답·형식 오류·조언자 오류도 규칙 순위로 가고, 그 사실을
+    `warn`에 적는다(호출한 쪽이 기록). 조언자가 WAIT을 주면 이 로봇의 배정을 미룬다(조언자가 제한
+    시간 안에서만 WAIT을 준다). 판단 주기 자체는 막히지 않는다.
     """
     first = cands[0]
-    if advisor is None or len(cands) < 2 or first.priority <= Priority.URGENT_CHARGE:
+    asked = _advice_options(cands, hold)
+    if advisor is None or not asked:
         return first, ''
-    options = [_describe(world, serial, t, prm) for t in cands]
+
+    options = [_describe(world, serial, t, prm) for t in asked]
     context = _advice_context(world, serial, prm)
     try:
         advice = advisor.advise(serial, options, context)
-    except Exception:                       # noqa: BLE001 조언자 오류가 판단을 막지 않게
-        advice = None
+    except Exception as e:                  # noqa: BLE001 조언자 오류가 판단을 막지 않게
+        _warn(warn, f'LLM 조언자 오류 {type(e).__name__}: 규칙 순위 {first.task_id}')
+        return first, ''
+
     if advice is WAIT:                      # 답을 기다림: 안 미루면 첫 후보가 바로 나가 답이 쓸모없어짐
         return None, 'WAIT'
     if advice is None:
         return first, ''
-    chosen = next((t for t in cands if t.task_id == advice.task_id), None)
+    if not isinstance(advice, Advice) or not isinstance(advice.task_id, str):
+        _warn(warn, f'LLM 답 형식 오류: 규칙 순위 {first.task_id}')
+        return first, ''
+
+    chosen = next((t for t in asked if t.task_id == advice.task_id), None)
     if chosen is None:
+        _warn(warn, f'LLM 답 {advice.task_id[:20]} 후보 밖: 규칙 순위 {first.task_id}')
         return first, ''
     return chosen, f'LLM: {advice.reason}' if advice.reason else 'LLM'
+
+
+def _advice_options(cands: list[Task], hold: bool) -> list[Task]:
+    """조언자에게 물을 후보. 묻지 않으면 빈 목록."""
+    if len(cands) < 2:
+        return []
+
+    first = cands[0]
+    if first.priority > Priority.URGENT_CHARGE:
+        return cands
+
+    # 볼트 보류 중 같은 교체 순위의 셀 채우기·꽉 찬 파레트 빼기 갈림(W4 흐름에서 자유로운 로봇이 고를 수 있는 것)
+    if not hold or first.priority != Priority.SWAP:
+        return []
+    group = [t for t in cands if t.priority == first.priority and t.kind == TaskKind.MOVE_PALLET
+             and (t.plan_id.startswith('FILL/') or t.target_state == P.AT_DRAIN)]
+    fills = any(t.plan_id.startswith('FILL/') for t in group)
+    outs = any(t.target_state == P.AT_DRAIN for t in group)
+    return group if fills and outs else []
+
+
+def _warn(warn: list[str] | None, text: str) -> None:
+    if warn is not None:
+        warn.append(text)
 
 
 def _describe(world: World, serial: str, t: Task, prm: Params) -> dict:
@@ -641,6 +804,8 @@ def _advice_context(world: World, serial: str, prm: Params) -> dict:
 def _can_take(world: World, serial: str, t: Task, prm: Params) -> bool:
     if t.robot and t.robot != serial:
         return False
+    if t.battery_refused == serial and world.amrs[serial].soc < prm.battery_recover:
+        return False                # 배터리 부족으로 거절한 로봇: 충전해 회복할 때까지 다시 주지 않음(E-29 8번)
     if t.kind == TaskKind.MOVE_PALLET:
         left = world.amrs[serial].soc - estimate_use(world, serial, t, prm)
         if left < prm.battery_critical:
@@ -675,8 +840,9 @@ def apply(world: World, decisions: list[Decision], now_ns: int, prm: Params) -> 
     for d in decisions:
         k = d.kind
         if k == D.CREATE_TASK:
-            f = {n: getattr(d.task, n) for n in ('pallet_id', 'from_slot', 'to_slot',
-                                                 'target_state', 'zone_id', 'plan_id', 'robot')}
+            f = {n: getattr(d.task, n) for n in ('pallet_id', 'from_slot', 'to_slot', 'target_state',
+                                                 'zone_id', 'plan_id', 'robot', 'attached',
+                                                 'keep_load')}
             t = tasks.new_task(world, d.task.kind, d.task.priority, now_ns, **f)
             created.append(t)
         elif k == D.ASSIGN:
@@ -708,8 +874,14 @@ def apply(world: World, decisions: list[Decision], now_ns: int, prm: Params) -> 
         elif k == D.SET_SORT_PLAN:
             world.sort_plan[d.part_class] = d.value
         elif k == D.EMPTY_PALLET:
-            registry.set_state(world, d.pallet_id, P.EMPTIED)
-            registry.set_state(world, d.pallet_id, P.EMPTY_READY)
+            if world.pallets[d.pallet_id].on_robot is not None:      # BA-24 안 2: 든 채 비움
+                registry.empty_on_robot(world, d.pallet_id)
+                world.drain_wait_since.pop(d.pallet_id, None)
+            else:
+                registry.set_state(world, d.pallet_id, P.EMPTIED)
+                registry.set_state(world, d.pallet_id, P.EMPTY_READY)
+        elif k == D.REPLAN_BATTERY:
+            tasks.requeue_battery(world, world.tasks[d.task_id], now_ns)
         elif k == D.SET_LOCK_PRIORITY:
             world.zone_locks[d.zone_id].priority = d.value
         elif k == D.REQUEST_HANDOVER:

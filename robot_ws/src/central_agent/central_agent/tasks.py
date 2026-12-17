@@ -128,8 +128,15 @@ def succeed(world: World, task: Task, now_ns: int) -> None:
     """마지막 node 도달 + 모든 action FINISHED. MOVE_PALLET이면 도착 자리에 내리고 계획한 상태로.
 
     이미 내린 작업(dropped)이면 위치는 그대로 두고 상태 전이만 한다.
+    든 채 기다리는 작업(keep_load, BA-24 안 2)이면 내리지 않는다: 파레트는 로봇 위(IN_TRANSIT)에 두고, 도착 자리
+    (출하장) 예약은 풀고, 비우기를 기다리기 시작한 시각을 남긴다. 출하장은 그 로봇이 서 있는 동안 planner가 막는다.
     """
-    if task.kind == TaskKind.MOVE_PALLET:
+    if task.kind == TaskKind.MOVE_PALLET and task.keep_load:
+        if not task.attached:
+            mark_attached(world, task)
+        _release(world, task)
+        world.drain_wait_since[task.pallet_id] = now_ns
+    elif task.kind == TaskKind.MOVE_PALLET:
         if task.dropped:
             registry.settle_dropped(world, task.pallet_id, task.to_slot, task.target_state)
         else:
@@ -180,6 +187,22 @@ def retry(world: World, task: Task, now_ns: int) -> None:
     _move(task, T.PENDING, now_ns)
     if task.kind == TaskKind.MOVE_PALLET and not task.attached:
         task.robot = ''
+
+
+def requeue_battery(world: World, task: Task, now_ns: int) -> None:
+    """로봇이 배터리 부족(`INSUFFICIENT_BATTERY`)으로 거절한 운반: FAILED → PENDING(E-29 8번).
+
+    파레트를 들기 전이므로 예약을 풀고 로봇을 비운다. 거절한 로봇은 `battery_refused`에 남겨
+    충전해 회복하기 전에는 같은 작업을 다시 맡지 않게 한다(planner._can_take). 운영자 결정 대기도,
+    자동 복구 횟수도 쓰지 않는다.
+    """
+    if task.kind != TaskKind.MOVE_PALLET or task.attached or task.dropped:
+        raise TaskError(f'{task.task_id}: 파레트를 들기 전 운반만 다시 계획할 수 있음')
+    refused = task.robot
+    _release(world, task)
+    _move(task, T.PENDING, now_ns)
+    task.robot = ''
+    task.battery_refused = refused
 
 
 def cancel(world: World, task: Task, now_ns: int, reason: str = '') -> None:

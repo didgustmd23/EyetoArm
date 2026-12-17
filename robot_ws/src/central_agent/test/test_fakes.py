@@ -15,6 +15,7 @@ from central_agent.model import PalletState as P, TaskState as T
 from central_agent.registry import build_world
 from central_agent.tools.fake_amr import FakeAmr, Settings, nodes_from_config
 from central_agent.tools.fake_bin_counts import FakeSorter
+from central_agent.tools.scenarios import start_config, start_world
 
 CONFIG_DIR = Path(__file__).resolve().parent.parent / 'config'
 SEC = 1_000_000_000
@@ -25,9 +26,14 @@ class Loop:
     """1 s마다: 가짜 분류 팔 → E 입력, 가짜 로봇 1 s 진행 → E 입력, E tick → 가짜 상대에 전달."""
 
     def __init__(self, classes=('BOLT_A',), interval_s=1.0, sorter=None, advisor=None, log=None,
-                 **amr_kw):
-        cfg = load_config(CONFIG_DIR)
-        self.core = AgentCore(cfg, build_world(cfg), log=log, advisor=advisor)
+                 empty_cells=(), full_pallets=(), **amr_kw):
+        # 시작 배치(S10): 비울 셀의 파레트는 설정에서 빼고(재시작 때도 같은 설정), 꽉 찬 파레트는 세계에서 채움
+        self.cfg = start_config(load_config(CONFIG_DIR), tuple(empty_cells))
+        self.core = AgentCore(self.cfg, start_world(self.cfg, tuple(full_pallets)), log=log,
+                              advisor=advisor)
+        # 로봇은 대기 자리 node에서 시작(E-18: 할 일 없는 로봇은 어디 있든 대기 자리로 가므로,
+        # 지도에 없는 기본 node 'n_park'에서 시작하면 첫 일보다 대기 자리 이동이 먼저 생김)
+        amr_kw.setdefault('start_node', 'PARK')
         self.amr = FakeAmr(Settings(nodes=nodes_from_config(str(CONFIG_DIR)), drive_s=2.0,
                                     action_s=1.0, **amr_kw))
         self.sorter = FakeSorter(classes, interval_s, **(sorter or {}))
@@ -69,8 +75,7 @@ class Loop:
     def restart_agent(self):
         """E 재시작: 저장한 상태로 새 E를 만들고 복원(가짜 상대는 그대로 돎)."""
         data, old = self.core.state_snapshot(), self.core
-        cfg = load_config(CONFIG_DIR)
-        self.core = AgentCore(cfg, build_world(cfg), old.log)
+        self.core = AgentCore(self.cfg, build_world(self.cfg), old.log)
         self.restore_note = self.core.restore_from(data, self.t * SEC)
 
     def kill_amr(self):
@@ -90,10 +95,12 @@ class Loop:
 
 
 def swapped(loop):
-    """교체 한 바퀴: 볼트를 P1 아닌 파레트에 놓고, P1은 출하장에서 비워져 보관 자리나 셀 대기로."""
-    e, p1 = loop.world.place_table['BOLT_A'], loop.world.pallets['P1']
-    return e.active and e.pallet_id != 'P1' and p1.state in (P.EMPTY_READY, P.STAGED) \
-        and p1.slot_id is not None and not p1.slot_id.startswith('SHIP')
+    """교체 한 바퀴: P1이 출하장에서 든 채 비워진 뒤, 출하장에서 출발한 작업으로 셀이나 보관 자리에 내려짐(BA-24 안 2)."""
+    p1 = loop.world.pallets['P1']
+    back = any(t.pallet_id == 'P1' and t.state == T.SUCCEEDED and t.from_slot.startswith('SHIP')
+               for t in loop.world.tasks.values())
+    return back and p1.on_robot is None and p1.slot_id is not None \
+        and not p1.slot_id.startswith('SHIP')
 
 
 # ---- 가짜 상대 단독 ----
@@ -136,27 +143,36 @@ def test_fake_amr_state_passes_robot_side_order_check_shape():
 # ---- E 단독 한 바퀴 ----
 
 def test_s1_full_bin_swap_round_trip():
-    """S1(12/2 팀 회의 §12.3): P1 볼트 A 꽉 참 → 같은 tick에 셀 대기 파레트 P2로 넘김(HOLD 없음)
-    → P1을 안쪽 출하장 SHIP_2로 → 빈 CELL_1에 STORE_1의 P3을 대기로 → P1 비워 보관 자리로."""
+    """S1(12/2 팀 회의 §12.3, BA-24 안 2): P1 볼트 A 꽉 참 → 같은 tick에 셀 대기 파레트 P2로 넘김(HOLD 없음)
+    → 로봇이 P1을 들고 안쪽 출하장 SHIP_2에서 비우기 시간만큼 기다림 → 든 채 빈 CELL_1로 돌려놓음."""
     loop = Loop()
     loop.cmd('START')
-    loop.run(60, until=lambda lp: lp.world.pallets['P1'].state == P.EMPTY_READY)
+    loop.run(60, until=lambda lp: lp.world.tasks.get('T1') and lp.world.tasks['T1'].state == T.SUCCEEDED)
     w = loop.world
-    assert w.pallets['P1'].slot_id == 'SHIP_2', loop.events[-10:]
+    p1 = w.pallets['P1']
+    assert (p1.state, p1.on_robot, w.amrs['amr_1'].last_node_id) == (P.IN_TRANSIT, 'amr_1', 'SHIP_2')
+    assert w.slots['SHIP_2'].occupied_by is None and w.slots['SHIP_2'].reserved_by is None
+    assert p1.bins['BOLT_A'].count == 10                    # 아직 비우는 중
     for pc in ('BOLT_A', 'BOLT_B'):                         # 두 종류가 함께 P2로, 세대 함께 +2
         e = w.place_table[pc]
         assert (e.active, e.pallet_id, e.slot_id, e.generation) == (True, 'P2', 'CELL_2', 3)
     assert not any('HOLD' in e for e in loop.events)        # 대기 파레트가 있어 HOLD 없음
     assert loop.sorter.counts['BOLT_A'] >= 1                # 새 상자(P2)에 다시 세기 시작
     assert w.pallets['P2'].bins['BOLT_A'].count == loop.sorter.counts['BOLT_A']
-    fill = next(t for t in w.tasks.values() if t.to_slot == 'CELL_1')
-    assert (fill.pallet_id, fill.from_slot, fill.target_state, fill.zone_id) == (
-        'P3', 'STORE_1', P.STAGED, 'HZ_CELL_1')
+    assert not [t for t in w.tasks.values() if t.to_slot == 'CELL_1' and t.pallet_id != 'P1']
+
     loop.run(120, until=swapped)
     assert swapped(loop), loop.events[-10:]
-    moves = [(t.pallet_id, t.from_slot, t.to_slot) for t in sorted(
+    moves = [(t.pallet_id, t.from_slot, t.to_slot, t.target_state) for t in sorted(
         w.tasks.values(), key=lambda t: int(t.task_id[1:])) if t.state == T.SUCCEEDED]
-    assert moves[:2] == [('P1', 'CELL_1', 'SHIP_2'), ('P3', 'STORE_1', 'CELL_1')]
+    assert moves[:2] == [('P1', 'CELL_1', 'SHIP_2', P.AT_DRAIN), ('P1', 'SHIP_2', 'CELL_1', P.STAGED)]
+    t1, t2 = w.tasks['T1'], w.tasks['T2']
+    assert t2.created_ns - t1.finished_ns >= loop.core.params.drain_wait_ns   # 비우기 시간만큼 기다림
+    assert all(b.count == 0 for b in p1.bins.values()) and p1.slot_id == 'CELL_1'
+    acts = {o['orderId']: [(n['nodeId'], [a['actionType'] for a in n['actions']]) for n in o['nodes']]
+            for o in loop.orders}
+    assert acts['T1#1'] == [('CELL_1', ['pick']), ('SHIP_2', [])]   # 출하장에 내리지 않음
+    assert acts['T2#1'] == [('CELL_1', ['drop'])]                   # 출하장에서 다시 들지 않음
     assert all(o['version'] == '3.0.0' for o in loop.orders)
 
 
@@ -175,7 +191,8 @@ def test_s2_pick_fails_once_then_user_retry_finishes_swap():
 
 
 def test_s3_failure_after_attach_keeps_pallet_on_robot_and_retry_drops():
-    """S3: 든 뒤 주행 실패 → 파레트는 로봇 위, BLOCKED(자동 복구 끔), 사용자 RETRY → 같은 로봇이 drop만 해서 끝냄(2026-12-11)."""
+    """S3: 든 뒤 주행 실패 → 파레트는 로봇 위, BLOCKED(자동 복구 끔), 사용자 RETRY → 같은 로봇이 다시 들지 않고
+    출하장까지 가서 든 채 기다림 → 비운 뒤 그 로봇이 drop만 해서 셀에 돌려놓음(2026-12-11, BA-24 안 2)."""
     loop = Loop(fail='drive', fail_count=1)
     loop.cmd('START')
     loop.run(60, until=lambda lp: any(t.state == T.BLOCKED for t in lp.world.tasks.values()))
@@ -185,8 +202,13 @@ def test_s3_failure_after_attach_keeps_pallet_on_robot_and_retry_drops():
     assert loop.cmd('RETRY', task_id=t.task_id)['accepted']
     loop.run(150, until=lambda lp: t.state == T.SUCCEEDED)
     assert t.state == T.SUCCEEDED and t.robot == 'amr_1' and t.attempts == 2
+    assert t.keep_load and t.to_slot.startswith('SHIP')
     p = loop.world.pallets[t.pallet_id]
-    assert p.on_robot is None and p.slot_id == t.to_slot
+    assert p.on_robot == 'amr_1' and p.slot_id is None        # 출하장에서 든 채 기다림
+    retry = [o for o in loop.orders if o['orderId'] == f'{t.task_id}#2'][0]
+    assert all(a['actionType'] != 'pick' for n in retry['nodes'] for a in n['actions'])
+    loop.run(60, until=swapped)
+    assert swapped(loop) and p.on_robot is None and p.slot_id == t.from_slot
 
 
 @pytest.mark.parametrize('soc', [45.0])
@@ -261,3 +283,24 @@ def test_issue_268_no_race_between_mqtt_thread_and_main_loop():
     finally:
         sys.setswitchinterval(old)
     assert n > 100 and errors == []
+
+
+def test_fake_amr_starts_at_config_park_node():
+    """실제 실행기의 가짜 로봇은 설정의 대기 자리 node에서 시작한다(planner가 보내는 자리와 같음)."""
+    from central_agent.tools.fake_amr import park_node
+    assert park_node(str(CONFIG_DIR)) == 'PARK'
+    assert park_node(str(CONFIG_DIR.parent / 'config_warehouse')) == 'PARK_A'
+
+
+def test_park_node_start_gets_no_park_order_but_unknown_node_does():
+    """지도에 없는 node(예전 n_park)에서 시작하면 E가 대기 자리 GO_TO를 먼저 보내고, 대기 자리에서 시작하면 보내지 않는다."""
+    from central_agent.tools.fake_amr import park_node
+
+    def go_tos(start):
+        loop = Loop(start_node=start)
+        assert loop.cmd('START')['accepted']
+        loop.run(5)
+        return [t for t in loop.core.world.tasks.values() if t.kind == 'GO_TO']
+
+    assert go_tos('n_park')                                # D2 재현: 첫 order가 대기 자리 GO_TO
+    assert go_tos(park_node(str(CONFIG_DIR))) == []

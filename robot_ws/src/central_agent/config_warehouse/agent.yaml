@@ -26,6 +26,9 @@ battery:                           # §6.3, 계획 §2.8 값 미결 참고값(ts
   est_speed_mps: 0.3               # 소모 어림용 평균 속도. 임시
   est_handling_s: 30.0             # 붙이기·내리기 시간 어림. 임시
 
+swap:                              # 파레트 교체(§5.3)
+  drain_wait_s: 10.0               # 출하장에서 든 채 비우기를 기다리는 시간(BA-24 안 2, 시뮬 비우기). 임시. 실제 설비는 사람이 비우는 시간
+
 recovery:
   auto_recovery_default: false     # 자동 복구 스위치 기본 끔 (계획 §2.1)
   run_auto_recovery_limit: 3       # 실행 전체 상한. 임시(계획 값 미결)

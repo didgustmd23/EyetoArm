@@ -7,8 +7,8 @@ import pytest
 from central_agent import advisor as adv
 from central_agent.advisor import Advice, LlmAdvisor, parse_choice
 from central_agent.config import load_config
-from central_agent.model import AmrView, Priority, Task, TaskKind, TaskState as T
-from central_agent.planner import Params, _assign, _choose
+from central_agent.model import AmrView, PalletState as P, Priority, Task, TaskKind, TaskState as T
+from central_agent.planner import D, Params, _assign, _choose
 from central_agent.registry import build_world
 
 CONFIG_DIR = Path(__file__).resolve().parent.parent / 'config'
@@ -305,6 +305,121 @@ def test_assign_with_llm_picks_other_task_and_still_one_per_robot(world):
     assert [(d.task_id, d.note) for d in out] == [('T2', 'LLM: 대기가 낫다')]
     out = _assign(world, avail, 10, PRM, advisor=None)
     assert [(d.task_id, d.note) for d in out] == [('T1', '')]
+
+
+# ---- 볼트 보류 중 셀 채우기·꽉 찬 파레트 빼기 갈림(r3, 2026-12-17) ----
+
+def fill_task(tid='T1', created=0):
+    """보관 자리 P3을 빈 CELL_2로 가져가는 셀 채우기(교체 순위)."""
+    return Task(task_id=tid, kind=TaskKind.MOVE_PALLET, priority=Priority.SWAP, created_ns=created,
+                pallet_id='P3', from_slot='STORE_1', to_slot='CELL_2', target_state=P.STAGED,
+                plan_id='FILL/CELL_2')
+
+
+def out_task(tid='T2', created=1):
+    """꽉 찬 P1을 든 채 출하장으로 가져가는 빼기(교체 순위)."""
+    return Task(task_id=tid, kind=TaskKind.MOVE_PALLET, priority=Priority.SWAP, created_ns=created,
+                pallet_id='P1', from_slot='CELL_1', to_slot='SHIP_2', target_state=P.AT_DRAIN,
+                plan_id='SWAP/BOLT_A', keep_load=True)
+
+
+class Says:
+    """정해 둔 값을 그대로 돌려주는 조언자(형식 오류 흉내)."""
+
+    def __init__(self, value):
+        self.value, self.calls = value, []
+
+    def advise(self, serial, options, context):
+        self.calls.append(options)
+        return self.value
+
+
+def hold_world(world):
+    """옮기는 셀에 쓰는 파레트가 없게(볼트 보류) 하고 셀 채우기·빼기를 대기에 둔다."""
+    for p in world.pallets.values():
+        if p.state == P.ACTIVE and world.slots[p.slot_id].transport:
+            p.state = P.FULL_WAITING
+    fill, out = fill_task(), out_task()
+    world.tasks.update({'T1': fill, 'T2': out})
+    return fill, out
+
+
+def test_hold_split_asks_advisor_with_fill_and_out_only(world):
+    """보류 중 같은 순위의 셀 채우기·빼기면 조언자를 부르고, 그 둘만 묻는다(낮은 순위 후보는 빼고)."""
+    spy = Spy(None)
+    c = [fill_task(), out_task(), task('T3', Priority.PARK)]
+    assert _choose(world, 'amr_1', c, PRM, spy, hold=True) == (c[0], '')
+    assert [o['task_id'] for o in spy.calls[0][1]] == ['T1', 'T2']
+
+
+def test_hold_split_default_is_fill_first(world):
+    """조언자가 없거나 답이 없으면 W6 규칙대로 셀 채우기 먼저."""
+    c = [fill_task(), out_task()]
+    assert _choose(world, 'amr_1', c, PRM, None, hold=True) == (c[0], '')
+    assert _choose(world, 'amr_1', c, PRM, Spy(None), hold=True) == (c[0], '')
+
+
+def test_hold_split_follows_advisor_pick_of_out(world):
+    """조언자가 빼기를 고르면 따르고 고른 이유를 남긴다."""
+    c = [fill_task(), out_task()]
+    warn = []
+    t, note = _choose(world, 'amr_1', c, PRM, Spy('T2', '출하장이 비었다'), hold=True, warn=warn)
+    assert t.task_id == 'T2' and note == 'LLM: 출하장이 비었다' and warn == []
+
+
+@pytest.mark.parametrize('adv, said', [
+    (Spy('T9'), '후보 밖'),
+    (Spy('T3'), '후보 밖'),               # 후보에는 있어도 묻지 않은 낮은 순위 작업
+    (Spy(error=True), '조언자 오류'),
+    (Says('T2'), '형식 오류'),            # Advice가 아닌 값
+    (Says(Advice(None, 'x')), '형식 오류'),
+])
+def test_hold_split_bad_answer_falls_back_and_is_recorded(world, adv, said):
+    """후보 밖 답·형식 오류·조언자 오류는 셀 채우기(기본)로 가고 그 사실을 적는다."""
+    c = [fill_task(), out_task(), task('T3', Priority.PARK)]
+    warn = []
+    assert _choose(world, 'amr_1', c, PRM, adv, hold=True, warn=warn) == (c[0], '')
+    assert len(warn) == 1 and said in warn[0] and 'T1' in warn[0]
+
+
+def test_no_hold_split_never_asks(world):
+    """보류가 아니면 같은 순위 셀 채우기·빼기여도 조언자를 부르지 않는다(교체는 안전 작업)."""
+    spy = Spy('T2')
+    c = [fill_task(), out_task()]
+    assert _choose(world, 'amr_1', c, PRM, spy, hold=False) == (c[0], '')
+    assert spy.calls == []
+
+
+def test_swap_split_needs_both_fill_and_out(world):
+    """보류 중이어도 셀 채우기 둘(또는 빼기만)이면 갈림이 아니므로 부르지 않는다."""
+    spy = Spy('T2')
+    c = [fill_task('T1'), fill_task('T2', created=1)]
+    assert _choose(world, 'amr_1', c, PRM, spy, hold=True) == (c[0], '')
+    assert spy.calls == []
+
+
+def test_assign_hold_split_records_pick_and_fallback(world):
+    """_assign: 보류 중 갈림에서 고른 배정은 이유와 함께, 잘못된 답은 기록 결정과 함께 셀 채우기로."""
+    hold_world(world)
+    avail = {'amr_1': 'IDLE'}
+
+    out = _assign(world, avail, 10, PRM, advisor=None)
+    assert [(d.kind, d.task_id, d.note) for d in out] == [(D.ASSIGN, 'T1', '')]
+
+    out = _assign(world, avail, 10, PRM, advisor=Spy('T2', '빼기 먼저'))
+    assert [(d.kind, d.task_id, d.note) for d in out] == [(D.ASSIGN, 'T2', 'LLM: 빼기 먼저')]
+
+    out = _assign(world, avail, 10, PRM, advisor=Spy('T9'))
+    assert [(d.kind, d.task_id) for d in out] == [(D.LLM_FALLBACK, 'T1'), (D.ASSIGN, 'T1')]
+    assert '후보 밖' in out[0].note and out[1].note == ''
+
+
+def test_assign_without_hold_does_not_ask_for_same_tasks(world):
+    """_assign: 쓰는 파레트가 있으면(보류 아님) 같은 두 작업이어도 조언자를 부르지 않는다."""
+    world.tasks.update({'T1': fill_task(created=1), 'T2': out_task(created=0)})
+    spy = Spy('T1')
+    out = _assign(world, {'amr_1': 'IDLE'}, 10, PRM, advisor=spy)
+    assert spy.calls == [] and [(d.task_id, d.note) for d in out] == [('T2', '')]   # 생긴 순서 그대로
 
 
 def test_core_advisor_is_off_by_default():
