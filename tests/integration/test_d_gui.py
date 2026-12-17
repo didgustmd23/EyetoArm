@@ -9,10 +9,16 @@ import unittest
 from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "dashboard-client" / "src"))  # canonical D GUI; the old src/eyetoarm/gui was removed
 from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import QAbstractButton, QAbstractSpinBox, QApplication, QLabel, QWidget
+if str(ROOT) not in sys.path:
+    sys.path.append(str(ROOT))
+from tests.support.d_dashboard_path import use_dashboard_src  # noqa: E402
+
+# ED-07 4번: 다른 시험이 먼저 부른 src/의 eyetoarm.tcp.protocol 대신 dashboard-client/src 모듈을 쓴다(ED-06과 같은 격리)
+use_dashboard_src(ROOT)
+
 from eyetoarm.gui.demo import DemoLink, DemoView
 from eyetoarm.gui.client import TrafficEntry
 from eyetoarm.gui.window import MainWindow
@@ -241,8 +247,9 @@ class GuiCase(unittest.TestCase):
     def test_operate_stage_card_shows_source_part_arrival_and_failure(self):
         w = self.window
         self.assertNotIn("→", w.bolt_stages.toolTip())   # 순서 강제 문구 없음
-        self.assertIn("도착 확인과 팔 복귀는 별개", w.bolt_stages.toolTip())
-        self.assertIn("도착 확인 사건만", w.count_note.text())
+        # ED-07 2번: 지금 화면 문구(공정은 집기 → 운반 → 도착, 수량은 파레트 개수 / 상한)
+        self.assertIn("도착은 상자 도착 결과로 표시합니다", w.bolt_stages.toolTip())
+        self.assertIn("현재 파레트 개수 / 상한", w.count_note.text())
         self.run_to_running()
         epoch = w.tally.epoch
         s = w.supplier
@@ -399,7 +406,7 @@ class GuiCase(unittest.TestCase):
             self.assertEqual({value.text() for value in window.count_values.values()}, {"—"})
             self.assertIn("단계 미확인", window.bolt_caption.text())
             self.assertIsNone(window.bolt_stages._current)
-            self.assertEqual(window.stage_scope.text(), "분류 진행 계약 미승인 · 실제 C 미확인")
+            self.assertEqual(window.stage_scope.text(), "C 팔 진행 대기 · 너트 도착은 E 수량 기준")   # ED-07 2번: 지금 화면 값
             self.assertIsNone(window.feed_demo_event({"kind": "ARRIVED"}))
             for size in ((1180, 760), (1440, 960)):
                 self.assert_operate_cards_unclipped(window, size)

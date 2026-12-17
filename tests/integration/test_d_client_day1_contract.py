@@ -7,6 +7,13 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "robot_ws/src/robot_server_package"))
 
+if str(ROOT) not in sys.path:
+    sys.path.append(str(ROOT))
+from tests.support.d_dashboard_path import use_dashboard_src  # noqa: E402
+
+# ED-07 4번: 다른 시험이 먼저 부른 src/의 eyetoarm.tcp.protocol 대신 dashboard-client/src 모듈을 쓴다(ED-06과 같은 격리)
+use_dashboard_src(ROOT)
+
 from eyetoarm.tcp import protocol as d_protocol
 from robot_server_package import protocol as c_protocol
 from robot_server_package.readiness import get_readiness_fields

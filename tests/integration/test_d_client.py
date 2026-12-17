@@ -5,12 +5,20 @@
 
 import asyncio
 import json
+import logging
 import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
+
+if str(ROOT) not in sys.path:
+    sys.path.append(str(ROOT))
+from tests.support.d_dashboard_path import use_dashboard_src  # noqa: E402
+
+# ED-07 4번: 다른 시험이 먼저 부른 src/의 eyetoarm.tcp.protocol 대신 dashboard-client/src 모듈을 쓴다(ED-06과 같은 격리)
+use_dashboard_src(ROOT)
 
 from eyetoarm.tcp.client import ClientConfig, TcpClient, now_ms  # noqa: E402
 from eyetoarm.tcp.event_log import EventLog  # noqa: E402
@@ -29,6 +37,18 @@ def status(**fields):
 def busy(command_id, **fields):
     return status(robot_ready=False, not_ready_reasons=["COMMAND_ACTIVE"], active_command_id=command_id,
                   command_id=command_id, **fields)
+
+
+def propagate_to_parent(case, *names):
+    """시험 동안 지정 로거가 부모로 기록을 올리게 하고, 끝나면 원래 값으로 돌린다.
+
+    ROS를 source하면 pytest가 launch_testing 플러그인을 불러 launch.logging을 가져온다. 그러면 그 뒤에 만들어지는
+    로거가 LaunchLogger(propagate=False)가 되어, 부모 로거에 붙는 assertLogs가 자식 로거의 ERROR를 못 받는다.
+    """
+    for name in names:
+        logger = logging.getLogger(name)
+        case.addCleanup(setattr, logger, "propagate", logger.propagate)
+        logger.propagate = True
 
 
 class Peer:
@@ -132,6 +152,8 @@ class Readiness(ClientCase):
         self.log = EventLog(None)
         self.log.listeners.extend([broken, seen.append])   # 앞 listener 실패가 뒤 listener 를 막지 않아야 한다
         self.client = TcpClient(ClientConfig(port=port, **FAST), self.log, notify=broken)
+        propagate_to_parent(self, "eyetoarm.tcp.client", "eyetoarm.tcp.event_log")
+
         with self.assertLogs("eyetoarm.tcp", level="ERROR") as logs:
             self.client.connect()
             self.assertTrue(await until(lambda: self.client.robot_ready is True))

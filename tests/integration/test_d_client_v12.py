@@ -17,10 +17,16 @@ from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "dashboard-client" / "src")]
 from PySide6.QtCore import QCoreApplication, QEvent  # noqa: E402
 from PySide6.QtNetwork import QAbstractSocket  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
+
+if str(ROOT) not in sys.path:
+    sys.path.append(str(ROOT))
+from tests.support.d_dashboard_path import use_dashboard_src  # noqa: E402
+
+# ED-07 4번: 다른 시험이 먼저 부른 src/의 eyetoarm.tcp.protocol 대신 dashboard-client/src 모듈을 쓴다(ED-06과 같은 격리)
+use_dashboard_src(ROOT)
 
 from eyetoarm.gui.client import RUN_FINAL_TIMEOUT_MS, StatusLink, _now_ms  # noqa: E402
 from eyetoarm.tcp import protocol  # noqa: E402
@@ -553,7 +559,8 @@ class Window(V12Case):
         buttons = (w.start_button, w.stop_button, w.estop_button, w.recover_button)
         self.assertTrue(until(lambda: all(b.isEnabled() for b in buttons)))   # 연결되면 누를 수 있음
         self.assertFalse(w.move_button.isEnabled())
-        self.assertIn("STOP 정지 미전송(allowed", w.sort_detail.text())        # 누르기 전 보이는 미전송 사유
+        # 누르기 전 보이는 미전송 사유. 버튼은 연결만으로 켜지므로 첫 상태(IDLE allowed) 문구까지 기다린다
+        self.assertTrue(until(lambda: "STOP 정지 미전송(allowed" in w.sort_detail.text()), w.sort_detail.text())
         w.stop_button.click()                                    # IDLE allowed=["START"]: STOP 미전송
         until(lambda: False, 0.1)
         self.assertEqual(self.peer.sort_requests(), [])

@@ -16,13 +16,19 @@ from unittest.mock import Mock, patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = Path(__file__).resolve().parents[2]
 GUI_SRC = ROOT / "dashboard-client" / "src"
-sys.path.insert(0, str(GUI_SRC))   # canonical D GUI
 sys.path.insert(0, str(ROOT / "robot_ws" / "src" / "robot_server_package"))
 from PySide6.QtCore import QBuffer, QCoreApplication, QEvent, QIODevice
 from PySide6.QtGui import QColor, QImage
 from PySide6.QtNetwork import QHostAddress, QTcpServer
 from PySide6.QtWidgets import QApplication
 from robot_server_package.display_relay import pack_packet
+if str(ROOT) not in sys.path:
+    sys.path.append(str(ROOT))
+from tests.support.d_dashboard_path import use_dashboard_src  # noqa: E402
+
+# ED-07 4번: 다른 시험이 먼저 부른 src/의 eyetoarm.tcp.protocol 대신 dashboard-client/src 모듈을 쓴다(ED-06과 같은 격리)
+use_dashboard_src(ROOT)
+
 from eyetoarm.gui import motion, relay_view
 from eyetoarm.gui.client import StatusLink
 from eyetoarm.gui.relay_view import RelayViewReceiver
