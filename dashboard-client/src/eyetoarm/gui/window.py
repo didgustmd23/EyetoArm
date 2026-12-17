@@ -3060,13 +3060,13 @@ def _configured_map_path() -> Path:
     return _configured_repo_path("yaml_path") or Path("__missing_map_yaml__")
 
 
-# 자리 좌표 배치 파일 기본값(#847). client.json map.layout_path가 없을 때 쓴다(저장소 루트 기준)
-DEFAULT_LAYOUT_PATH = "evaluation/logistics/map_coords/warehouse_slam_v1/nav2/candidate_layout.yaml"
-
-
 def _configured_layout_path() -> Path:
-    """client.json의 저장소 루트 기준 배치 파일(map.layout_path) 경로. 키가 없으면 후보 배치 파일."""
-    return _configured_repo_path("layout_path") or (Path(__file__).resolve().parents[4] / DEFAULT_LAYOUT_PATH).resolve()
+    """client.json의 저장소 루트 기준 배치 파일(map.layout_path) 경로.
+
+    ED-07 1번: 실행 코드가 정답 자료 폴더 경로를 직접 갖지 않도록 예비 경로를 두지 않는다. 설정 파일·키가
+    없으면 없는 경로를 돌려주고, `load_layout`이 빈 표와 「배치 파일을 읽지 못함」 사유를 지도 아래 안내에 보인다.
+    """
+    return _configured_repo_path("layout_path") or Path("__missing_layout_yaml__")
 
 
 def _configured_repo_path(key: str) -> Path | None:

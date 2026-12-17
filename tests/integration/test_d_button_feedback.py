@@ -11,6 +11,14 @@ from test_d_client_v12 import V12Case, run_status, snap, until  # noqa: E402
 
 from PySide6.QtGui import QColor  # noqa: E402
 
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.append(str(ROOT))
+from tests.support.d_dashboard_path import use_dashboard_src  # noqa: E402
+
+# ED-07 4번: 다른 시험이 먼저 부른 src/의 eyetoarm.tcp.protocol 대신 dashboard-client/src 모듈을 쓴다(ED-06과 같은 격리)
+use_dashboard_src(ROOT)
+
 from eyetoarm.gui import motion, theme  # noqa: E402
 
 

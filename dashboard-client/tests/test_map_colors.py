@@ -18,7 +18,7 @@ from eyetoarm.gui import theme  # noqa: E402
 from eyetoarm.gui import window as gui  # noqa: E402
 from eyetoarm.gui.agent_mqtt import AgentStatusSubscriber  # noqa: E402
 from eyetoarm.gui.demo import DemoLink, DemoView  # noqa: E402
-from eyetoarm.gui.map_overlay import ChargerMarker, PalletMarker, RobotMarker, SlotMarker, robot_color  # noqa: E402
+from eyetoarm.gui.map_overlay import ChargerMarker, PalletMarker, RobotMarker, SlotMarker, load_layout, robot_color  # noqa: E402
 from eyetoarm.gui.map_view import StaticMap  # noqa: E402
 
 MAP_PATH = (Path(__file__).resolve().parents[2] / "evaluation" / "logistics" /
@@ -143,9 +143,18 @@ def pallet(pallet_id, state, slot_id, on_robot=""):
 
 
 def test_default_layout_path_is_candidate_layout():
-    """설정의 map.layout_path(없으면 기본값)가 실제 후보 배치 파일을 가리킨다."""
+    """설정의 map.layout_path가 실제 후보 배치 파일을 가리킨다."""
     path = gui._configured_layout_path()
     assert path.name == "candidate_layout.yaml" and path.is_file()
+
+
+def test_missing_layout_key_shows_reason_without_fallback(monkeypatch):
+    """ED-07 1번: map.layout_path가 없으면 예비 경로 없이 빈 표와 읽기 실패 사유가 된다."""
+    monkeypatch.setattr(gui, "_configured_repo_path", lambda key: None)
+    path = gui._configured_layout_path()
+    assert "evaluation" not in str(path)
+    table = load_layout(path)
+    assert not table.ok and "배치 파일을 읽지 못함" in table.reason
 
 
 def test_window_draws_pallets_carry_and_clears_when_stale(dashboard):

@@ -15,10 +15,16 @@ from unittest.mock import Mock, patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = Path(__file__).resolve().parents[2]
 GUI_SRC = ROOT / "dashboard-client" / "src"
-sys.path.insert(0, str(GUI_SRC))
 from PySide6.QtCore import QCoreApplication, QElapsedTimer, QEvent, QEventLoop, QObject, Qt, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDoubleSpinBox
+if str(ROOT) not in sys.path:
+    sys.path.append(str(ROOT))
+from tests.support.d_dashboard_path import use_dashboard_src  # noqa: E402
+
+# ED-07 4번: 다른 시험이 먼저 부른 src/의 eyetoarm.tcp.protocol 대신 dashboard-client/src 모듈을 쓴다(ED-06과 같은 격리)
+use_dashboard_src(ROOT)
+
 from eyetoarm.gui import motion
 from eyetoarm.gui.client import ACK_METRIC_BOUNDARY, StatusLink
 from eyetoarm.gui.demo import DemoLink, DemoView
@@ -203,12 +209,15 @@ import json, sys
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import QAbstractButton, QAbstractSpinBox, QApplication, QLabel, QWidget
-from eyetoarm.gui import motion
+from eyetoarm.gui import motion, theme
 from eyetoarm.gui.demo import DemoLink, DemoView
 from eyetoarm.gui.widgets import StatusChip
 from eyetoarm.gui.window import MainWindow
 app = QApplication([])
 QFontDatabase.addApplicationFont("C:/Windows/Fonts/malgun.ttf")
+# ED-07 3번: 앱(main)과 같은 테마를 건다. 저장된 선택(레지스트리)은 읽지 않고 기본 테마를 쓴다
+theme.apply(theme.DEFAULT_THEME)
+app.setStyleSheet(theme.QSS)
 motion.set_reduced(True)
 link, view = DemoLink(), DemoView()
 window = MainWindow(link, view, demo=False)
