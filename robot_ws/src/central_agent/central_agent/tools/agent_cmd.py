@@ -8,6 +8,7 @@
     ros2 run central_agent agent_cmd RETRY T3                # CANCEL T3
     ros2 run central_agent agent_cmd SET_MAX_COUNT BOLT_A 8
     ros2 run central_agent agent_cmd EMPTY_BIN NUT           # 사람이 너트 상자를 비운 뒤
+    ros2 run central_agent agent_cmd RECOVER_ARM             # 분류 팔 잠금 사람 복구(E-16, initiator USER)
     ros2 run central_agent agent_cmd status                  # 지금 상태 요약(retained)
     ros2 run central_agent agent_cmd status --watch          # 바뀔 때마다 요약
 
@@ -28,7 +29,7 @@ COMMAND = 'eyetoarm/agent/command'
 REPLY = 'eyetoarm/agent/command_reply'
 STATUS = 'eyetoarm/agent/status'
 
-MODES = ('START', 'PAUSE', 'RESUME', 'STOP')
+MODES = ('START', 'PAUSE', 'RESUME', 'STOP', 'RECOVER_ARM')   # 인자 없는 명령
 
 
 class UsageError(ValueError):

@@ -31,7 +31,9 @@ from central_agent.model import (
 from central_agent.planner import D
 
 COMMANDS = ('START', 'PAUSE', 'RESUME', 'STOP', 'SET_AUTO_RECOVERY', 'RETRY', 'CANCEL',
-            'SET_MAX_COUNT', 'EMPTY_BIN')
+            'SET_MAX_COUNT', 'EMPTY_BIN', 'RECOVER_ARM')
+# RECOVER_ARM(E-16): 사람이 분류 팔 잠금을 풀라고 함 → E가 C ~/recover_run(initiator USER)을 부른다.
+# 응답의 accepted는 「요청을 보냄」이고, 복구 결과는 사건 기록과 다음 get_run(잠금 풀림)으로 본다.
 MAX_ATTEMPTS = recovery.MAX_ATTEMPTS   # 첫 시도 + 자동 재시도 3회(2026-12-11 E 결정)
 RECENT_DONE_NS = 10 * 10**9      # 상태 스냅샷에 끝난 작업을 남겨 두는 시간
 STOP_CHARGING_RESEND_NS = 3 * 10**9
@@ -88,6 +90,9 @@ class AgentCore:
         self.status_seq = 0
         self._replies: OrderedDict[str, dict] = OrderedDict()
         self._last_run_id = ''
+        # 사람 복구(RECOVER_ARM) 요청: tick에서 보낼 것, 보내고 응답을 기다리는 잠금 키(E-16)
+        self._user_recover: list[dict] = []
+        self._user_recover_key = ''
         self._stop_sent_ns: dict[str, int] = {}
         self._stop_seq = 0
         # STOP 때 보낸 cancelOrder(EA-08): serial -> (actionId, 취소하는 orderId, 보낸 시각).
@@ -203,6 +208,33 @@ class AgentCore:
                 registry.empty_in_place(w, p.pallet_id)
             except registry.RegistryError:
                 return 'BAD_STATE'
+        elif cmd == 'RECOVER_ARM':
+            return self._queue_user_recover(now_ns)
+        return ''
+
+    def _queue_user_recover(self, now_ns: int) -> str:
+        """사람 복구 명령(E-16): 지금 잠금에 대해 ~/recover_run(initiator USER)을 다음 tick에 보낸다.
+
+        운전 상태와 상관없이 받는다(분류 팔 잠금은 물류 연동이 꺼져 있어도 풀어야 함). 거절 이유:
+        - ARM_NOT_LOCKED: 마지막 get_run에서 잠기지 않음.
+        - RECOVERY_IN_PROGRESS: 자동 복구나 앞선 사람 복구의 응답을 기다리는 중.
+        보낸 잠금은 「해 본 잠금」으로 두어 E가 같은 잠금에 자동 복구를 겹쳐 보내지 않게 한다.
+        자동 복구 수(auto_recovery_used)는 바꾸지 않는다.
+        """
+        w = self.world
+        if not w.arm.locked:
+            return 'ARM_NOT_LOCKED'
+        if w.arm_recovery_pending or self._user_recover_key or self._user_recover:
+            return 'RECOVERY_IN_PROGRESS'
+
+        # 다음 tick에 보낼 요청(지금 사본의 lock_id. 그새 바뀌었으면 C가 LOCK_CHANGED로 거부)
+        key = recovery.arm_lock_key(w)
+        w.arm_recovery_tried.add(key)
+        self._user_recover.append({'key': key, 'lock_id': w.arm.lock_id, 'initiator': 'USER',
+                                   'auto_recovery_switch': w.agent.auto_recovery})
+        self.log.write('recovery', now_ns, phase='start', side='ARM', target=key,
+                       initiator='USER', reason=w.arm.lock_cause, switch=w.agent.auto_recovery,
+                       used=w.agent.auto_recovery_used)
         return ''
 
     def _new_run_id(self, wall_s: float) -> str:
@@ -281,7 +313,8 @@ class AgentCore:
             w.agent.auto_recovery_used = max(0, w.agent.auto_recovery_used - 1)
             w.arm_recovery_held = False
 
-    def on_recover_result(self, key: str, accepted: bool, reason: str) -> str:
+    def on_recover_result(self, key: str, accepted: bool, reason: str,
+                          initiator: str = 'AGENT') -> str:
         """C ~/recover_run 응답(§8.1). 기록용 한 줄을 돌려준다.
 
         받아들임: 다음 get_run까지 응답 대기로 둔다(그 전 사본은 아직 잠김이라 화면에
@@ -289,8 +322,18 @@ class AgentCore:
         풀렸으면 성공으로 보고 잡아 둔 상한 1을 되돌린다(on_get_run, E-28).
         LOCK_CHANGED: 그새 잠금이 바뀜 → 이번 시도는 세지 않고 새 잠금으로 다시 판단.
         그 밖의 거부·응답 없음: 실패로 센다. 이 잠금은 해 본 것으로 두어 사용자에게 넘긴다.
+        사람 복구(initiator USER, E-16): 기다림만 풀고 자동 복구 수는 건드리지 않는다. 풀렸는지는
+        다음 get_run으로 화면에 보인다. 실패하면 사람이 다시 명령할 수 있다.
         """
         w = self.world
+        if initiator == 'USER':
+            if self._user_recover_key == key:
+                self._user_recover_key = ''
+            self.log.write('recovery', self._now_ns, phase='result', side='ARM', target=key,
+                           initiator='USER', accepted=accepted, reason=reason,
+                           lock_cause=w.arm.lock_cause, used=w.agent.auto_recovery_used)
+            return f'분류 팔 사람 복구 {key}: {"받아들임" if accepted else "거부 " + reason}'
+
         if w.arm_recovery_pending == key:
             if accepted:
                 w.arm_recovery_accepted = True     # 풀렸는지는 다음 get_run으로 본다
@@ -374,6 +417,13 @@ class AgentCore:
             self.log.write('llm', now_ns, text=text)
         planner.apply(w, decisions, now_ns, self.params)
         plan: dict[str, dict] = {}
+
+        # 사람 복구 명령으로 받아 둔 요청(E-16)을 보낸다. 응답 전까지 같은 명령은 거절된다
+        for req in self._user_recover:
+            out.recover_run.append(req)
+            self._user_recover_key = req['key']
+            out.events.append(f"분류 팔 사람 복구 요청 {req['key']}")
+        self._user_recover = []
 
         for d in decisions:
             if d.kind == D.DISPATCH:

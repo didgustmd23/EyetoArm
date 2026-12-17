@@ -19,6 +19,7 @@ EXAMPLES = Path(__file__).resolve().parents[4] / 'docs' / 'protocol' / 'examples
     (['SET_MAX_COUNT', 'bolt_a', '8'], {'command': 'SET_MAX_COUNT', 'part_class': 'BOLT_A',
                                         'max_count': 8}),
     (['EMPTY_BIN', 'nut'], {'command': 'EMPTY_BIN', 'part_class': 'NUT'}),
+    (['recover_arm'], {'command': 'RECOVER_ARM'}),
 ])
 def test_requests_match_command_examples(words, fields):
     req = build_request(words, 'r1')
@@ -34,7 +35,8 @@ def test_request_shape_matches_published_example():
 
 
 @pytest.mark.parametrize('words', [[], ['JUMP'], ['RETRY'], ['SET_MAX_COUNT', 'NUT', 'ten'],
-                                   ['SET_AUTO_RECOVERY', 'maybe'], ['START', 'now']])
+                                   ['SET_AUTO_RECOVERY', 'maybe'], ['START', 'now'],
+                                   ['RECOVER_ARM', '7']])
 def test_bad_words_are_usage_errors(words):
     with pytest.raises(UsageError):
         build_request(words)
