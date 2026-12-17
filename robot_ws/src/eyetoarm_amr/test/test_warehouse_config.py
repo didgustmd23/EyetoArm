@@ -45,6 +45,8 @@ WH_ONLY = {('/**/vda_connector', 'drive_mode'), ('/**/vda_connector', 'route_lay
 # 창고 판에만 켜는 배터리 검사(#809, 강의실 판은 적지 않아 노드 기본 끔)
 WH_ONLY |= {('/**/vda_connector', f'battery_check_{k}') for k in
             ('enabled', 'margin_percent', *ENERGY_FIELDS, 'speed_mps', 'action_s', 'charger_node')}
+# 창고 판에만 적는 들기·내리기 전 멈춤 기다림(BA-20, 길 그래프 주행일 때만 씀. 강의실 판은 direct라 쓰지 않음)
+WH_ONLY |= {('/**/vda_connector', 'lift_settle_s')}
 
 
 def _yaml(path: Path) -> dict:
@@ -629,3 +631,13 @@ def test_warehouse_node_params_select_graph_drive_with_repo_relative_layout():
     assert p['drive_mode'] == 'graph'
     assert not Path(p['route_layout_file']).is_absolute()
     assert (REPO / p['route_layout_file']).resolve() == D_LAYOUT.resolve()
+
+
+def test_warehouse_lift_settle_on_and_valid():
+    """창고 판은 들기·내리기 전 멈춤 기다림(BA-20)을 켠다: lift_settle_s가 0보다 큰 유한한 수(노드가 받아들이는 값)."""
+    from eyetoarm_amr.docking import make_lift_settle
+
+    value = _yaml(WH_NODES)['/**/vda_connector']['ros__parameters']['lift_settle_s']
+
+    assert isinstance(value, float) and 0.0 < value < math.inf
+    assert make_lift_settle(value, lambda sim_s, wall_s: '', 10.0, lambda _t: None) is not None

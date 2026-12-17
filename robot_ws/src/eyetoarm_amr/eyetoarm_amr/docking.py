@@ -61,6 +61,11 @@ B 요청 BA-05(A 결정 2026-12-02, #540): `undock_robot`이 실패하면 한 �
 내려놓기 전 방향 바로잡기(#850). 셀 내려놓기 도킹 성공 뒤, 칸 들어가기 성공 뒤(바닥 구역 검사 전) DockPorts.align을
 부른다. 도킹은 거리만 보고 끝나 방향이 남고(시뮬 3.8°·1.3°), 파레트는 로봇 방향을 따라 놓이기 때문(drop_align.py).
 바로잡기는 내려놓기를 막지 않는다: 못 재거나 못 돌아도 설명만 남기고 전처럼 내린다.
+
+들기·내리기 전 멈춤 기다림(B 요청 BA-20). 도킹 서버는 접촉 순간(아직 밀어 넣는 중) 성공을 돌려주므로, 바로 들기
+`pick`을 부르면 로봇이 다 멈추기 전에 붙어 파레트가 진행 방향으로 약 1 cm 밀린다(B 측정 5/5). 들기 노드 `pick`·`drop`
+바로 전에 DockPorts.lift_settle로 멈춤을 기다린다(충전소 #732와 같은 방식). 한도를 넘겨도 들기·내리기는 부르고(충전소와
+같음), 실패면 설명에 기다림 결과를 붙인다. 넣지 않으면 기다리지 않는다(지금 동작 그대로).
 """
 from __future__ import annotations
 
@@ -311,6 +316,32 @@ class DockPorts:
     # 내려놓기 바로 전 방향 바로잡기(#850): nodeId → 설명. 셀 도킹·칸 들어가기 뒤, drop 전에 부른다. 내려놓기를 막지
     # 않는다(못 재거나 못 돌아도 설명만 남기고 내림). 넣지 않으면 하지 않는다(drop_align.align_heading, 연결부가 넣음)
     align: Callable[[str], str] = lambda _node_id: ''
+    # 들기 노드 pick·drop 바로 전에 로봇이 멈추기를 기다림(BA-20): 멈췄으면 '', 아니면 설명. 도킹 성공 직후(17 ms) 붙이면
+    # 아직 움직이는 로봇과 함께 파레트가 밀린다. 넣지 않으면 기다리지 않는다(make_lift_settle, 길 그래프 주행일 때 연결부가 넣음)
+    lift_settle: Callable[[], str] = lambda: ''
+
+
+def make_lift_settle(settle_s: float, wait_stopped: Callable[[float, float], str], wall_limit_s: float,
+                     warn: Callable[[str], None]) -> Callable[[], str] | None:
+    """DockPorts.lift_settle에 넣을 함수(BA-20). settle_s 0이면 None(기다리지 않음, 지금 동작 그대로).
+
+    wait_stopped(시뮬 상한 s, 벽시계 상한 s)는 PoseSettler.wait_stopped. 한도를 넘기면 warn으로 한 줄 남기고 설명을 돌려준다.
+    settle_s가 음수·NaN·무한이면 ValueError(설정 오류는 시작할 때 드러낸다).
+    """
+    settle_s = float(settle_s)
+    if not 0.0 <= settle_s < math.inf:
+        raise ValueError(f'lift_settle_s는 0 이상 유한한 수: {settle_s}')
+    if settle_s == 0.0:
+        return None
+
+    def settle() -> str:
+        """멈춤 기다림 한 번. 못 기다렸으면 경고 한 줄."""
+        why = wait_stopped(settle_s, wall_limit_s)
+        if why:
+            warn(f'들기·내리기 전 정지 기다림 한도 넘음, 그대로 진행: {why}')
+        return why
+
+    return settle
 
 
 RunAction = Callable[[str, str, dict], Outcome]
@@ -488,10 +519,13 @@ def with_docking(run_action: RunAction, cfg: DockConfig, ports: DockPorts | None
         # 2) 들기 노드가 볼 도킹 신호
         ports.announce(load_id)
 
-        # 3) 붙이기·올림
+        # 3) 멈추기를 기다린 뒤 붙이기·올림(BA-20). 한도를 넘겨도 붙이고, 실패면 설명에 기다림 결과를 붙인다
+        unsettled = _settle()
         picked = _lift(service, action_type, params)
         if picked.ok:
             return picked
+        if unsettled:
+            picked = Outcome(False, f'{picked.detail}(pick 전 정지 기다림: {unsettled})')
 
         # 4) 붙었거나 모름: 움직이면 파레트를 끌거나 다리에 닿을 수 있음 → 그대로 두고 사용자 확인
         attached = _attached()
@@ -527,6 +561,13 @@ def with_docking(run_action: RunAction, cfg: DockConfig, ports: DockPorts | None
             return '', f'로봇 자세를 몰라 바닥 구역 안인지 판정 못 함: {why}'
         result = check_drop(zone, pose)
         return (f'바닥 구역 검사: {result.detail}', '') if result.inside else ('', f'바닥 구역 검사: {result.detail}')
+
+    def _settle() -> str:
+        """들기·내리기 바로 전 멈춤 기다림 한 번(BA-20). 예외도 설명으로만 남긴다(기다리지 않은 예전처럼 진행)."""
+        try:
+            return ports.lift_settle()
+        except Exception as exc:                  # 기다림 실패는 들기·내리기를 막지 않음(충전소 #732와 같은 처리)
+            return f'정지 기다림 예외 {type(exc).__name__}: {exc}'
 
     def _align(node_id: str) -> str:
         """방향 바로잡기 한 번. 예외도 설명으로만 남긴다(내려놓기는 이어 감, 전에도 바로잡지 않고 내렸음)."""
@@ -576,8 +617,11 @@ def with_docking(run_action: RunAction, cfg: DockConfig, ports: DockPorts | None
                 if zone_note:
                     docked_note = f'{docked_note}; {zone_note}'
 
-        # 1) 내림·떼기(실패면 도킹 풀지 않고 파레트 밑 표시, 사용자 확인)
+        # 1) 멈추기를 기다린 뒤(BA-20) 내림·떼기(실패면 도킹 풀지 않고 파레트 밑 표시, 사용자 확인)
+        unsettled = _settle()
         dropped = _lift(service, action_type, params)
+        if not dropped.ok and unsettled:
+            dropped = Outcome(False, f'{dropped.detail}(drop 전 정지 기다림: {unsettled})')
         if not dropped.ok:
             ports.under_pallet.mark(f'도킹 중 drop 실패, 움직이지 않음: {dropped.detail}', _refs(params))
             return Outcome(False, f'drop 실패(움직이지 않음, 파레트 밑, 사용자 확인, D8): {dropped.detail}')

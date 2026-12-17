@@ -65,7 +65,8 @@ from eyetoarm_amr import vda_messages as vm
 from eyetoarm_amr.battery_check import BatteryCheck, BatteryCheckConfig, RobotPlace
 from eyetoarm_amr.battery_model import ENERGY_FIELDS, EnergyModel
 from eyetoarm_amr.connector_core import ConnectorCore, Sources, TopicConfig
-from eyetoarm_amr.docking import DockConfig, DockedSlot, DockPorts, UnderPallet, charger_before_drive, with_docking
+from eyetoarm_amr.docking import (DockConfig, DockedSlot, DockPorts, UnderPallet, charger_before_drive, make_lift_settle,
+                                  with_docking)
 from eyetoarm_amr.drop_align import AlignConfig, RailHeading, make_align
 from eyetoarm_amr.graph_drive import (DRIVE_MODES, HEADING_RETRY_MAX, HEADING_TOLERANCE_RAD,
                                       LANE_EXIT_LATERAL_TOLERANCE_M, GraphDriveConfig, GraphDriver, MotionPorts,
@@ -167,6 +168,9 @@ class VdaConnectorNode(Node):
             'footprint_padding_m': FOOTPRINT_PADDING_M,       # Nav2 local costmap footprint_padding(기본 0.01)
             # #732: 충전소 dock_robot 성공 뒤 충전 서비스 전에 멈춤을 기다리는 상한(시뮬 시각, graph + 도킹 nav2일 때만)
             'charger_settle_s': 2.0,          # 가안. 0이면 기다리지 않음. 벽시계 상한은 settle_timeout_s
+            # BA-20: 들기 노드 pick·drop 바로 전에 멈춤을 기다리는 상한(시뮬 시각, graph + 도킹 nav2일 때만).
+            # 도킹 성공 직후 붙이면 파레트가 진행 방향으로 약 1 cm 밀림(B 측정)
+            'lift_settle_s': 2.0,             # 가안(charger_settle_s와 같게). 0이면 기다리지 않음. 벽시계 상한은 settle_timeout_s
             # #809: order를 받을 때 배터리로 마칠 수 있는지 검사(E 검사의 이중 안전장치, graph일 때만).
             # 노드 기본은 끔(강의실 판 그대로), 창고 판 설정에서 켬. 소모율은 battery 절과 같은 값이어야 함
             'battery_check_enabled': False,
@@ -264,6 +268,12 @@ class VdaConnectorNode(Node):
             if charger_settle > 0.0:
                 dock_ports.charger_settle = lambda: self._settler.wait_stopped(charger_settle, settle_timeout)
                 self.get_logger().info(f'충전소 도킹 뒤 정지 기다림: 시뮬 {charger_settle:.1f} s까지')
+            # 들기·내리기 바로 전 멈춤 기다림(BA-20): 한도를 넘기면 경고 한 줄 남기고 그대로 진행(충전소와 같음)
+            lift_settle = make_lift_settle(g('lift_settle_s'), self._settler.wait_stopped, settle_timeout,
+                                           lambda text: self.get_logger().warn(text))
+            if lift_settle is not None:
+                dock_ports.lift_settle = lift_settle
+                self.get_logger().info(f'들기·내리기 전 정지 기다림: 시뮬 {float(g("lift_settle_s")):.1f} s까지')
             self.get_logger().info(f'칸까지 들어가 내려놓기: {self._graph_driver.drive_in_slots}')
             # 내려놓기 전 방향 바로잡기(#850)
             if g('drop_align_enabled'):
