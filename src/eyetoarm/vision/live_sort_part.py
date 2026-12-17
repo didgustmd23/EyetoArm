@@ -26,6 +26,8 @@ _RUN_BLOCK_EVENTS = ("skip:run_unknown", "skip:run_inactive", "skip:run_changed"
 _NO_CALL_RELEASE = ("gate_closed", "state_failed", "skip:track_retry_limit", "skip:failed_point_block",
                     "skip:failure_gap", "skip:result_unknown_track", *_RUN_BLOCK_EVENTS)
 _RESULT_WATCH_KEYS = {"check_s", "reask_after_s", "result_limit_s"}
+# BA-22: 없어도 되는 키(없으면 기본값). 예전 세 키 블록은 그대로 읽는다
+_RESULT_WATCH_OPTIONAL_KEYS = {"result_limit_wall_max_s"}
 # 결과를 「모름」으로 끝낸 사유(#373 D-14). C가 죽었다 다시 뜨면 원래 결과 future는 영원히 끝나지 않는다(재현)
 UNKNOWN_STATUS = "UNKNOWN"
 SERVER_LOST, RUN_CHANGED, RESULT_TIMEOUT = "SERVER_LOST", "RUN_CHANGED", "RESULT_TIMEOUT"
@@ -89,16 +91,21 @@ class ResultWatchConfig:
 
     `check_s`마다 점검한다. 보낸 뒤 `reask_after_s` 넘게 결과가 없거나, 서버가 사라졌다 다시 보이면 결과를 한 번 다시 묻는다.
     답이 「그 목표 모름」이면 `SERVER_LOST`로 끝낸다. `result_limit_s`를 넘기면 `RESULT_TIMEOUT`으로 끝낸다.
-    시간은 모두 단조 시계(벽시계 경과) 기준이다.
+
+    BA-22: 시뮬 시각(링크 영상 수신기가 받은 `/clock`, BA-21 ①과 같은 출처)을 알면 `result_limit_s`를 시뮬 시각으로
+    재고, 벽시계로는 `result_limit_wall_max_s` 상한만 둔다(느린 시뮬에서 정상 목표를 `RESULT_TIMEOUT`으로 끝내지 않고,
+    시뮬이 멈춰도 끝내 놓아 준다). `/clock`이 없는 실기, 시뮬 시각을 아직 모름, 보낸 뒤 시뮬 시각이 되감김이면 예전처럼
+    단조 시계(벽시계 경과)로 `result_limit_s`를 잰다. 점검 주기·다시 묻기(`check_s`·`reask_after_s`)는 늘 단조 시계다.
     """
 
     check_s: float
     reask_after_s: float
     result_limit_s: float
+    result_limit_wall_max_s: float = 600.0   # BA-22 A 임시 개발값: 시뮬 시각으로 잴 때의 벽시계 상한
 
     def to_json(self) -> dict:
         """요약용 사전."""
-        return {k: getattr(self, k) for k in sorted(_RESULT_WATCH_KEYS)}
+        return {k: getattr(self, k) for k in sorted(_RESULT_WATCH_KEYS | _RESULT_WATCH_OPTIONAL_KEYS)}
 
 
 DEFAULT_RESULT_WATCH = ResultWatchConfig(check_s=1.0, reask_after_s=30.0, result_limit_s=120.0)
@@ -195,14 +202,22 @@ def parse_sort_part(doc) -> SortPartConfig:
 
 
 def _parse_result_watch(r) -> ResultWatchConfig:
-    """`sort_part.result_watch`: 세 키 모두 양수, `reask_after_s < result_limit_s`."""
-    if not isinstance(r, dict) or set(r) != _RESULT_WATCH_KEYS:
-        raise SortPartConfigError(f"sort_part.result_watch must have exactly {sorted(_RESULT_WATCH_KEYS)}")
+    """`sort_part.result_watch`: 세 키 필수, `result_limit_wall_max_s`는 선택(BA-22). 모두 양수,
+    `reask_after_s < result_limit_s <= result_limit_wall_max_s`."""
+    allowed = _RESULT_WATCH_KEYS | _RESULT_WATCH_OPTIONAL_KEYS
 
-    w = ResultWatchConfig(**{k: _positive(r[k], f"sort_part.result_watch.{k}") for k in sorted(_RESULT_WATCH_KEYS)})
+    if not isinstance(r, dict) or not _RESULT_WATCH_KEYS <= set(r) <= allowed:
+        raise SortPartConfigError(f"sort_part.result_watch must have {sorted(_RESULT_WATCH_KEYS)} "
+                                  f"(optional {sorted(_RESULT_WATCH_OPTIONAL_KEYS)})")
+
+    w = ResultWatchConfig(**{k: _positive(r[k], f"sort_part.result_watch.{k}") for k in sorted(r)})
 
     if w.reask_after_s >= w.result_limit_s:
         raise SortPartConfigError(f"sort_part.result_watch.reask_after_s must be < result_limit_s: {r!r}")
+
+    # 벽시계 상한이 한도보다 작으면 실기·시뮬 모두 상한이 먼저 걸려 시뮬 시각으로 재는 뜻이 없다
+    if w.result_limit_wall_max_s < w.result_limit_s:
+        raise SortPartConfigError(f"sort_part.result_watch.result_limit_wall_max_s must be >= result_limit_s: {r!r}")
 
     return w
 
@@ -252,23 +267,39 @@ class RecordingSortPartClient(SortPartClient):
     def _init_watch(self, watch: ResultWatchConfig | None) -> None:
         """감시 상태(시험은 B 생성자 없이 이것만 부른다)."""
         self.watch_config = watch or DEFAULT_RESULT_WATCH
-        self._watch: dict[str, dict] = {}       # goal_id → {since_ns, handle, goal, reask(future|None), reask_ns}
+        # goal_id → {since_ns, since_sim_ns, handle, goal, reask(future|None), reask_ns}
+        self._watch: dict[str, dict] = {}
+        self._sim_clock: Callable[[], int] | None = None   # BA-22: 시뮬 시각(ns, 모르면 0) 읽는 함수
         self._closed_ids: set[str] = set()       # 결과를 낸 goal_id(늦은 결과·두 번째 결과는 기록만)
         self._abandoned: set[str] = set()        # 「모름」으로 끝낸 goal_id
         self._server_lost = False
-        self.watch_counts = {"checks": 0, "reasks": 0, "unknown": 0, "late_results": 0, "server_lost": 0, "server_back": 0}
+        self.watch_counts = {"checks": 0, "reasks": 0, "unknown": 0, "late_results": 0, "server_lost": 0, "server_back": 0,
+                             "wall_cap_timeouts": 0}
+
+    def set_sim_clock(self, sim_clock: Callable[[], int] | None) -> None:
+        """BA-22: 시뮬 시각을 읽는 함수(링크 영상 수신기의 `/clock`, 모르면 0)를 붙인다. None이면 늘 단조 시계로 잰다."""
+        self._sim_clock = sim_clock
+
+    def _sim_now(self) -> int | None:
+        """지금 시뮬 시각(ns). 함수가 없거나 `/clock`을 아직 못 받았으면(0 이하) None."""
+        if self._sim_clock is None:
+            return None
+
+        ns = int(self._sim_clock())
+
+        return ns if ns > 0 else None
 
     def send(self, out) -> bool:
-        """B 송신 뒤 새로 생긴 진행 중 목표의 보낸 시각(단조)을 남긴다."""
+        """B 송신 뒤 새로 생긴 진행 중 목표의 보낸 시각(단조, 알면 시뮬 시각도)을 남긴다."""
         ok = super().send(out)
 
         if ok:
             now = time.monotonic_ns()
+            sim_now = self._sim_now()
 
             with self._lock:
                 for gid in self.inflight:
-                    self._watch.setdefault(gid, {"since_ns": now, "handle": None, "goal": None, "reask": None,
-                                                 "reask_ns": None})
+                    self._watch.setdefault(gid, _watch_entry(now, sim_now))
 
         return ok
 
@@ -360,8 +391,12 @@ class RecordingSortPartClient(SortPartClient):
         return True
 
     def watch(self, now_ns: int, server_ready: bool) -> None:
-        """점검 한 번(spin 스레드 타이머). 서버 사라짐·재등장, 다시 묻기, 대기 한도."""
+        """점검 한 번(spin 스레드 타이머). 서버 사라짐·재등장, 다시 묻기, 대기 한도.
+
+        `now_ns`는 단조 시계다. 대기 한도는 `_timed_out`이 시뮬 시각을 알면 시뮬 시각으로 잰다(BA-22).
+        """
         cfg = self.watch_config
+        sim_now = self._sim_now()
         timeouts, reasks, edge = [], [], None
 
         with self._lock:
@@ -376,11 +411,13 @@ class RecordingSortPartClient(SortPartClient):
                 self.watch_counts[edge] += 1
 
             for gid in list(self.inflight):
-                w = self._watch.setdefault(gid, {"since_ns": now_ns, "handle": None, "goal": None, "reask": None,
-                                                 "reask_ns": None})
-                age_s = (now_ns - w["since_ns"]) / 1e9
+                w = self._watch.setdefault(gid, _watch_entry(now_ns, sim_now))
+                timeout = self._timed_out(w, now_ns, sim_now)
 
-                if age_s >= cfg.result_limit_s:
+                if timeout is not None:
+                    if timeout == "wall_cap":
+                        self.watch_counts["wall_cap_timeouts"] += 1
+
                     timeouts.append(gid)
                     continue
 
@@ -401,6 +438,25 @@ class RecordingSortPartClient(SortPartClient):
 
         for gid, handle, why in reasks:
             self._reask(gid, handle, why, now_ns)
+
+    def _timed_out(self, w: dict, now_ns: int, sim_now: int | None) -> str | None:
+        """대기 한도를 넘겼으면 어떤 시계로 넘겼는지(`wall`·`sim`·`wall_cap`), 아니면 None(BA-22, BA-21 ①과 같은 규칙).
+
+        - 시뮬 시각으로 잴 수 있을 때: 보낼 때와 지금의 시뮬 시각을 모두 알고, 지금이 보낼 때 이상이다.
+          시뮬로 `result_limit_s` 이상 지났으면 `sim`, 아니어도 벽시계로 `result_limit_wall_max_s` 이상이면 `wall_cap`.
+        - 그 밖(실기, 시뮬 시각 모름, 되감김): 예전처럼 벽시계로 `result_limit_s` 이상이면 `wall`.
+        """
+        cfg = self.watch_config
+        wall_s = (now_ns - w["since_ns"]) / 1e9
+        since_sim = w.get("since_sim_ns")
+
+        if since_sim is None or sim_now is None or sim_now < since_sim:
+            return "wall" if wall_s >= cfg.result_limit_s else None
+
+        if (sim_now - since_sim) / 1e9 >= cfg.result_limit_s:
+            return "sim"
+
+        return "wall_cap" if wall_s >= cfg.result_limit_wall_max_s else None
 
     def _reask(self, gid: str, handle, why: str, now_ns: int) -> None:
         """그 목표의 결과를 한 번 다시 묻는다(살아 있는 서버면 답이 미뤄질 뿐)."""
@@ -438,6 +494,11 @@ class RecordingSortPartClient(SortPartClient):
             self.abandon(gid, SERVER_LOST)
         else:
             self._on_result(gid, goal, fut)
+
+
+def _watch_entry(now_ns: int, sim_now_ns: int | None) -> dict:
+    """감시 항목 하나: 보낸 시각(단조)·보낼 때 시뮬 시각(모르면 None)·핸들·목표·다시 묻기 상태."""
+    return {"since_ns": now_ns, "since_sim_ns": sim_now_ns, "handle": None, "goal": None, "reask": None, "reask_ns": None}
 
 
 class LiveSortPartSender:

@@ -1223,6 +1223,10 @@ class _RosSortPartRuntime:
             self.watch_errors += 1
             self._emit("result_watch_error", None, {"error": f"{type(exc).__name__}: {exc}"})
 
+    def set_sim_clock(self, sim_clock) -> None:
+        """BA-22: 결과 대기 한도를 잴 시뮬 시각 함수(링크 영상 수신기의 `/clock`, 모르면 0)를 클라이언트에 붙인다."""
+        self.client.set_sim_clock(sim_clock)
+
     def abandon(self, gid: str, reason: str) -> bool:
         """진행 중 목표를 「모름」으로 끝낸다(송신기의 실행 번호 변경 처리가 부름)."""
         return self.client.abandon(gid, reason)
@@ -1830,6 +1834,8 @@ def _run_live_observation_body(args, settings, runner_config, detector_kw, err, 
     stream_sender = None
     # 추적 흐름을 켰을 때만(기본 link, #430). 끄면 소스 팩토리도 감싸지 않는다
     link_clock = (_LinkSimClock() if stream_on and getattr(args, "track_stream_clock", "link") == "link" else None)
+    # BA-22: C 결과 대기 한도를 잴 시뮬 시각. 추적 발행과 같은 소스의 /clock(BA-21 ①과 같은 출처)이라 있으면 같이 쓴다
+    sort_clock = (link_clock if link_clock is not None else _LinkSimClock()) if sort_on else None
     center_stats = _CenterOverlayStats()
     center_proc = None
     center_proc_exit = None
@@ -2116,6 +2122,12 @@ def _run_live_observation_body(args, settings, runner_config, detector_kw, err, 
         if link.sort_part.managed and callable(set_run):
             set_run(link.sort_part)
 
+        # 결과 대기 한도를 시뮬 시각으로(BA-22). 소스가 붙기 전·실기는 0이라 클라이언트가 단조 시계로 잰다
+        set_sim = getattr(sort_rt, "set_sim_clock", None)
+
+        if callable(set_sim):
+            set_sim(sort_clock.now_ns)
+
         from eyetoarm.vision.live_sort_part import DEFAULT_FAILURE_GAP_S
 
         seen = getattr(sort_rt, "server_seen", None)
@@ -2265,6 +2277,8 @@ def _run_live_observation_body(args, settings, runner_config, detector_kw, err, 
 
         if link_clock is not None:   # 추적 발행 시각을 이 소스의 /clock 값으로(#419)
             source_factory = link_clock.wrap(source_factory)
+        elif sort_clock is not None:   # 추적 발행이 없어도 C 결과 대기 한도는 이 소스의 /clock으로(BA-22)
+            source_factory = sort_clock.wrap(source_factory)
 
         # A 검출 → C 연결부(항상). 실행기 제어 흐름 하나가 생산자다
         handoff, handoff_probe = (live_handoff_factory or _default_live_handoff)()

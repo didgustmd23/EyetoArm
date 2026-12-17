@@ -407,6 +407,22 @@ class CliOnTest(CliBase):
         self.assertEqual((s["record_only"], s["cleanup_confirmed"], s["sort_part"]["server_seen"]), (False, True, True))
         self.assertEqual(rt.closed, 1)
 
+    def test_sim_clock_wired_to_link_source(self):
+        """BA-22: 송신 런타임에 넘긴 시뮬 시각 함수는 링크 영상 수신기의 마지막 `/clock`을 읽는다(추적 발행 꺼짐)."""
+        class SimRuntime(FakeRuntime):
+            """`set_sim_clock`을 받는 런타임 대역."""
+
+            def set_sim_clock(self, fn):
+                """받은 함수를 둔다."""
+                self.sim_clock = fn
+
+        rt = SimRuntime()
+        scenario = Scenario(2)
+        code, err, _ = self.run_sort(scenario, factory=self.factory(rt))
+        self.assertEqual(code, 0, err)
+        self.assertGreater(scenario.src.sim_now_ns(), 0)
+        self.assertEqual(rt.sim_clock(), scenario.src.sim_now_ns())
+
     def test_not_accepted_never_sent(self):
         """계산 중 무효화(not_accepted)된 결과는 송신 0. on_output 경로가 없다(B 단계 on_output은 None)."""
         from eyetoarm.vision.live_observation_dispatch import LiveObservationDispatcher

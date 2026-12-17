@@ -254,6 +254,96 @@ class WatchTest(unittest.TestCase):
         self.assertNotIn("result:UNKNOWN", names(self.ev))
 
 
+class SimClockWatchTest(unittest.TestCase):
+    """BA-22: 결과 대기 한도를 시뮬 시각으로 재고 벽시계 상한을 둔다(BA-21 ①과 같은 규칙)."""
+
+    def setUp(self):
+        self.sim = {"ns": 1000 * S}   # 시험이 바꾸는 시뮬 시각(링크 수신기의 /clock 대역)
+        self.c, self.ev = client()
+        self.c.set_sim_clock(lambda: self.sim["ns"])
+        self.h = send_and_accept(self.c, "g1")
+        self.t0 = self.c._watch["g1"]["since_ns"]
+
+    def timed_out(self):
+        """g1이 RESULT_TIMEOUT으로 끝났는지."""
+        return ("result:UNKNOWN", "g1", {"reason": "RESULT_TIMEOUT", "arrived_stamp_ns": None}) in self.ev
+
+    def test_send_records_sim_time(self):
+        """보낼 때의 시뮬 시각을 감시 항목에 남긴다."""
+        self.assertEqual(self.c._watch["g1"]["since_sim_ns"], 1000 * S)
+
+    def test_slow_sim_not_timed_out_by_wall(self):
+        """시뮬이 느리면(RTF 0.055) 벽시계로 120 s를 넘어도 시뮬로 7 s뿐이라 끝내지 않는다(통합 실행 92dcb6ab 재현)."""
+        self.sim["ns"] += 7 * S
+        self.c.watch(self.t0 + 137 * S, True)
+        self.assertFalse(self.timed_out())
+        self.assertEqual(self.c.inflight_ids(), ["g1"])
+
+    def test_sim_limit(self):
+        """시뮬 시각으로 120 s가 지나면 벽시계가 짧아도 RESULT_TIMEOUT으로 끝낸다."""
+        self.sim["ns"] += 120 * S
+        self.c.watch(self.t0 + 10 * S, True)
+        self.assertTrue(self.timed_out())
+        self.assertEqual(self.c.watch_counts["wall_cap_timeouts"], 0)
+
+    def test_stopped_sim_ends_at_wall_cap(self):
+        """시뮬 시계가 멈추면 벽시계 상한(기본 600 s) 직전까지는 두고, 상한에서 RESULT_TIMEOUT으로 끝낸다."""
+        self.c.watch(self.t0 + 599 * S, True)
+        self.assertFalse(self.timed_out())
+        self.c.watch(self.t0 + 600 * S, True)
+        self.assertTrue(self.timed_out())
+        self.assertEqual(self.c.watch_counts["wall_cap_timeouts"], 1)
+
+    def test_rewound_sim_falls_back_to_wall(self):
+        """보낸 뒤 시뮬 시각이 되감기면(시뮬 재시작) 예전처럼 벽시계 120 s로 잰다."""
+        self.sim["ns"] = 5 * S
+        self.c.watch(self.t0 + 119 * S, True)
+        self.assertFalse(self.timed_out())
+        self.c.watch(self.t0 + 120 * S, True)
+        self.assertTrue(self.timed_out())
+
+    def test_no_clock_at_send_uses_wall(self):
+        """보낼 때 /clock을 아직 못 받았으면(0) 그 목표는 나중에 시뮬 시각이 생겨도 벽시계 120 s로 잰다."""
+        c, ev = client()
+        sim = {"ns": 0}
+        c.set_sim_clock(lambda: sim["ns"])
+        send_and_accept(c, "g2")
+        t0 = c._watch["g2"]["since_ns"]
+        self.assertIsNone(c._watch["g2"]["since_sim_ns"])
+        sim["ns"] = 50 * S
+        c.watch(t0 + 120 * S, True)
+        self.assertIn(("result:UNKNOWN", "g2", {"reason": "RESULT_TIMEOUT", "arrived_stamp_ns": None}), ev)
+
+    def test_wall_cap_from_config(self):
+        """설정한 벽시계 상한(`result_limit_wall_max_s`)을 쓴다."""
+        c, ev = client(ResultWatchConfig(check_s=1.0, reask_after_s=30.0, result_limit_s=120.0,
+                                         result_limit_wall_max_s=200.0))
+        c.set_sim_clock(lambda: 1000 * S)
+        send_and_accept(c, "g3")
+        t0 = c._watch["g3"]["since_ns"]
+        c.watch(t0 + 199 * S, True)
+        self.assertEqual(c.inflight_ids(), ["g3"])
+        c.watch(t0 + 200 * S, True)
+        self.assertEqual(c.inflight_ids(), [])
+
+    def test_real_robot_unchanged(self):
+        """시뮬 시계 함수가 없으면(실기) 지금과 같이 벽시계 120 s에서 끝내고 상한 계수는 늘지 않는다."""
+        c, ev = client()
+        send_and_accept(c, "g4")
+        t0 = c._watch["g4"]["since_ns"]
+        self.assertIsNone(c._watch["g4"]["since_sim_ns"])
+        c.watch(t0 + 119 * S, True)
+        self.assertEqual(c.inflight_ids(), ["g4"])
+        c.watch(t0 + 120 * S, True)
+        self.assertIn(("result:UNKNOWN", "g4", {"reason": "RESULT_TIMEOUT", "arrived_stamp_ns": None}), ev)
+        self.assertEqual(c.watch_counts["wall_cap_timeouts"], 0)
+
+    def test_reask_stays_on_wall_clock(self):
+        """다시 묻기(30 s)는 시뮬 시각과 상관없이 벽시계로 잰다(살아 있는 서버면 답이 미뤄질 뿐)."""
+        self.c.watch(self.t0 + 30 * S, True)
+        self.assertEqual(len(self.h.futures), 2)
+
+
 class SenderUnknownTest(unittest.TestCase):
     """송신기: 「모름」 번호 막기·실행 번호 변경 해제."""
 
@@ -351,15 +441,26 @@ class ConfigTest(unittest.TestCase):
         doc = {**BASE, "result_watch": {"check_s": 0.5, "reask_after_s": 10, "result_limit_s": 60}}
         c = parse_sort_part(doc)
         self.assertEqual(result_watch_of(c), ResultWatchConfig(check_s=0.5, reask_after_s=10.0, result_limit_s=60.0))
-        self.assertEqual(c.to_json()["result_watch"], {"check_s": 0.5, "reask_after_s": 10.0, "result_limit_s": 60.0})
+        self.assertEqual(c.to_json()["result_watch"], {"check_s": 0.5, "reask_after_s": 10.0, "result_limit_s": 60.0,
+                                                       "result_limit_wall_max_s": 600.0})
+
+    def test_block_with_wall_cap(self):
+        """BA-22: 블록에 `result_limit_wall_max_s`를 적으면 읽고 요약에 남긴다(없으면 기본 600 s)."""
+        doc = {**BASE, "result_watch": {"check_s": 0.5, "reask_after_s": 10, "result_limit_s": 60,
+                                        "result_limit_wall_max_s": 300}}
+        c = parse_sort_part(doc)
+        self.assertEqual(result_watch_of(c).result_limit_wall_max_s, 300.0)
+        self.assertEqual(c.to_json()["result_watch"]["result_limit_wall_max_s"], 300.0)
+        self.assertEqual(DEFAULT_RESULT_WATCH.result_limit_wall_max_s, 600.0)
 
     def test_rejects(self):
-        """키 누락·추가, 0·음수·bool·inf, 다시 묻기 ≥ 한도는 거부."""
+        """키 누락·추가, 0·음수·bool·inf, 다시 묻기 ≥ 한도, 벽시계 상한 < 한도는 거부."""
         good = {"check_s": 1, "reask_after_s": 30, "result_limit_s": 120}
 
         for bad in ({k: v for k, v in good.items() if k != "check_s"}, {**good, "x": 1}, {**good, "check_s": 0},
                     {**good, "reask_after_s": -1}, {**good, "result_limit_s": True}, {**good, "check_s": float("inf")},
-                    {**good, "reask_after_s": 120}, "x"):
+                    {**good, "reask_after_s": 120}, {**good, "result_limit_wall_max_s": 0},
+                    {**good, "result_limit_wall_max_s": True}, {**good, "result_limit_wall_max_s": 119}, "x"):
             with self.subTest(bad=bad), self.assertRaises(SortPartConfigError):
                 parse_sort_part({**BASE, "result_watch": bad})
 
@@ -397,6 +498,13 @@ class RuntimeWatchTest(unittest.TestCase):
             rt._watch_results()
 
         rt.client.watch.assert_called_once_with(123, False)
+
+    def test_set_sim_clock_forwards_to_client(self):
+        """BA-22: 런타임의 `set_sim_clock`은 시뮬 시각 함수를 클라이언트에 그대로 넘긴다."""
+        rt = self.runtime()
+        fn = lambda: 5   # noqa: E731 - 시험용 시각 함수
+        rt.set_sim_clock(fn)
+        rt.client.set_sim_clock.assert_called_once_with(fn)
 
     def test_timer_error_counted_not_raised(self):
         """감시 중 예외는 spin 스레드를 죽이지 않고 세어 result_watch_error 사건으로 남긴다."""
