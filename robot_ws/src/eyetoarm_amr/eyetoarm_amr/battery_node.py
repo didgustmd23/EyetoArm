@@ -2,7 +2,9 @@
 
 발행    battery_state  sensor_msgs/BatteryState (TRANSIENT_LOCAL, percentage 0~1)
         battery_low    std_msgs/Bool (TRANSIENT_LOCAL, 낮음·회복 두 기준 히스테리시스)
-구독    odom           nav_msgs/Odometry (주행 거리·속도. charger_pose_source odom이면 충전소 거리도)
+구독    odom           nav_msgs/Odometry (주행 거리·회전각·속도. charger_pose_source odom이면 충전소 거리도)
+        lift/load_state std_msgs/String JSON (들기 노드, TRANSIENT_LOCAL). attached true면 적재 배수를 곱함,
+                       모름(null)·해석 실패면 들고 있다고 본다(소모를 적게 보지 않는 쪽)
         amcl_pose      geometry_msgs/PoseWithCovarianceStamped (map, 충전소 거리. charger_pose_source amcl일 때,
                        토픽 이름은 pose_topic, QoS는 연결부와 같은 RELIABLE·TRANSIENT_LOCAL 깊이 1, #562)
 서비스  battery/start_charging  std_srvs/Trigger  (VDA startCharging)
@@ -22,10 +24,10 @@ from rclpy.executors import ExternalShutdownException, SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from sensor_msgs.msg import BatteryState
-from std_msgs.msg import Bool
+from std_msgs.msg import Bool, String
 from std_srvs.srv import Trigger
 
-from eyetoarm_amr.battery_model import BatteryConfig, BatteryTracker
+from eyetoarm_amr.battery_model import BatteryConfig, BatteryTracker, loaded_from_load_state, yaw_of
 
 LATCHED = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 
@@ -47,7 +49,7 @@ class BatteryNode(Node):
     def __init__(self):
         super().__init__('battery')
 
-        # 1) 설정(기본값은 모두 미정·참고값)
+        # 1) 설정(소모·충전은 A 결정 2026-12-16 값, 나머지는 미정·참고값)
         defaults = BatteryConfig()
         for name, value in defaults.__dict__.items():
             self.declare_parameter(name, value)
@@ -61,6 +63,7 @@ class BatteryNode(Node):
         self._pub_state = self.create_publisher(BatteryState, 'battery_state', LATCHED)
         self._pub_low = self.create_publisher(Bool, 'battery_low', LATCHED)
         self.create_subscription(Odometry, 'odom', self._on_odom, qos_profile_sensor_data)
+        self.create_subscription(String, 'lift/load_state', self._on_load, LATCHED)   # 이름공간 상대(들기 노드와 같은 로봇)
         if cfg.charger_pose_source == 'amcl':
             self.create_subscription(PoseWithCovarianceStamped, str(self.get_parameter('pose_topic').value),
                                      self._on_pose, LATCHED)
@@ -75,11 +78,23 @@ class BatteryNode(Node):
             raise ValueError('publish_rate_hz는 0보다 커야 함')
         self.create_timer(1.0 / rate, self._on_timer)
         self.get_logger().info(f'배터리 노드 시작: {cfg.initial_percent:.1f}%, 충전소 거리 {cfg.charger_pose_source} 기준')
+        self.get_logger().info(f'소모 모델: {cfg.capacity_wh:g} Wh, 대기 {cfg.idle_power_w:g} W, 주행 중 +{cfg.move_power_w:g} W, '
+                               f'{cfg.drive_energy_j_per_m:g} J/m(적재 ×{cfg.loaded_factor:g}), '
+                               f'바퀴 간격 {cfg.wheel_separation_m:g} m, 충전 {cfg.charge_c_rate:g} C, '
+                               f'압축 배율 {cfg.time_scale:g}')
 
     def _on_odom(self, msg: Odometry) -> None:
-        """오도메트리 → 주행 거리·속도·위치."""
-        p, v = msg.pose.pose.position, msg.twist.twist.linear
-        self._tracker.on_odom(p.x, p.y, math.hypot(v.x, v.y))
+        """오도메트리 → 주행 거리·회전각·속도·위치."""
+        p, v, q = msg.pose.pose.position, msg.twist.twist.linear, msg.pose.pose.orientation
+        self._tracker.on_odom(p.x, p.y, math.hypot(v.x, v.y), yaw_of(q.x, q.y, q.z, q.w))
+
+    def _on_load(self, msg: String) -> None:
+        """들기 노드 붙음 상태 → 적재 여부."""
+        loaded = loaded_from_load_state(msg.data)
+        if loaded is None:
+            self.get_logger().warn(f'lift/load_state 붙음 여부 모름, 들고 있다고 보고 셈: {msg.data!r}')
+            loaded = True
+        self._tracker.set_loaded(loaded)
 
     def _on_pose(self, msg: PoseWithCovarianceStamped) -> None:
         """지도 위치(amcl) → 충전소 거리."""

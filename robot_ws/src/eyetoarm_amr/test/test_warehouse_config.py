@@ -9,6 +9,7 @@ import pytest
 import yaml
 
 from eyetoarm_amr import vda_messages as vm
+from eyetoarm_amr.battery_model import ENERGY_FIELDS
 from eyetoarm_amr.order_runner import OrderRunner, Outcome, Ports
 from eyetoarm_amr.settings import load_settings
 
@@ -43,8 +44,7 @@ WH_DIFF = {('/**/vda_connector', 'map_id'), ('/**/battery', 'charger_x'), ('/**/
 WH_ONLY = {('/**/vda_connector', 'drive_mode'), ('/**/vda_connector', 'route_layout_file')}
 # 창고 판에만 켜는 배터리 검사(#809, 강의실 판은 적지 않아 노드 기본 끔)
 WH_ONLY |= {('/**/vda_connector', f'battery_check_{k}') for k in
-            ('enabled', 'margin_percent', 'drain_per_meter', 'idle_drain_per_sec', 'speed_mps', 'action_s',
-             'charger_node')}
+            ('enabled', 'margin_percent', *ENERGY_FIELDS, 'speed_mps', 'action_s', 'charger_node')}
 
 
 def _yaml(path: Path) -> dict:
@@ -195,6 +195,24 @@ def test_warehouse_lift_pallets_match_world_and_agent():
     assert pallets == ['pallet_p1', 'pallet_p2']
     assert sorted(pallets) == sorted(in_world)
     assert set(pallets) <= load_ids
+
+
+def test_battery_check_energy_values_equal_battery_node():
+    """창고 판 배터리 검사 소모 매개변수 여덟 개(battery_check_*)가 /**/battery의 같은 이름 값과 같다(A 결정 2026-12-16)."""
+    nodes = _yaml(WH_NODES)
+    battery = nodes['/**/battery']['ros__parameters']
+    connector = nodes['/**/vda_connector']['ros__parameters']
+
+    for name in ENERGY_FIELDS:
+        assert connector[f'battery_check_{name}'] == battery[name], name
+
+
+def test_old_battery_rate_names_removed():
+    """옛 소모율 이름(idle_drain_per_sec·drain_per_meter·charge_per_sec)이 두 판 노드 설정에 남아 있지 않다."""
+    old = ('idle_drain_per_sec', 'drain_per_meter', 'charge_per_sec')
+    for path in (WH_NODES, CLASS_NODES):
+        text = path.read_text(encoding='utf-8')
+        assert not [name for name in old if name in text], path
 
 
 def test_warehouse_node_params_differ_only_in_map_bound_values():

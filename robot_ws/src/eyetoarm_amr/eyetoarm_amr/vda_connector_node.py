@@ -63,6 +63,7 @@ from std_srvs.srv import Empty, Trigger
 
 from eyetoarm_amr import vda_messages as vm
 from eyetoarm_amr.battery_check import BatteryCheck, BatteryCheckConfig, RobotPlace
+from eyetoarm_amr.battery_model import ENERGY_FIELDS, EnergyModel
 from eyetoarm_amr.connector_core import ConnectorCore, Sources, TopicConfig
 from eyetoarm_amr.docking import DockConfig, DockedSlot, DockPorts, UnderPallet, charger_before_drive, with_docking
 from eyetoarm_amr.drop_align import AlignConfig, RailHeading, make_align
@@ -170,8 +171,8 @@ class VdaConnectorNode(Node):
             # 노드 기본은 끔(강의실 판 그대로), 창고 판 설정에서 켬. 소모율은 battery 절과 같은 값이어야 함
             'battery_check_enabled': False,
             'battery_check_margin_percent': 50.0,        # 가안(A 결정 2026-12-13 「가」)
-            'battery_check_drain_per_meter': 0.15,       # battery drain_per_meter와 같게
-            'battery_check_idle_drain_per_sec': 0.01,    # battery idle_drain_per_sec와 같게
+            # 소모 매개변수 여덟 개: battery 노드의 같은 이름 값과 같게(A 결정 2026-12-16, 기본값은 EnergyModel)
+            **{f'battery_check_{name}': float(getattr(EnergyModel, name)) for name in ENERGY_FIELDS},
             'battery_check_speed_mps': 0.3,              # E est_speed_mps와 같게
             'battery_check_action_s': 30.0,              # E est_handling_s와 같게
             'battery_check_charger_node': 'CHARGER_1',
@@ -401,10 +402,12 @@ class VdaConnectorNode(Node):
     def _make_battery_check(self, g, docked_slot: DockedSlot):
         """order 받기 배터리 검사(#809). 끔이면 언제나 받는 함수, 켰는데 길 그래프 주행이 아니면 시작하지 않음."""
         log = self.get_logger()
-        cfg = BatteryCheckConfig(bool(g('battery_check_enabled')), float(g('battery_check_margin_percent')),
-                                 float(g('battery_check_drain_per_meter')),
-                                 float(g('battery_check_idle_drain_per_sec')), float(g('battery_check_speed_mps')),
-                                 float(g('battery_check_action_s')), str(g('battery_check_charger_node')))
+        cfg = BatteryCheckConfig(enabled=bool(g('battery_check_enabled')),
+                                 margin_percent=float(g('battery_check_margin_percent')),
+                                 **{name: float(g(f'battery_check_{name}')) for name in ENERGY_FIELDS},
+                                 speed_mps=float(g('battery_check_speed_mps')),
+                                 action_s=float(g('battery_check_action_s')),
+                                 charger_node=str(g('battery_check_charger_node')))
         if not cfg.enabled:
             log.info('배터리 검사 안 함: battery_check_enabled false(order를 잔량과 견주지 않음)')
             return lambda _order: ''
@@ -424,8 +427,10 @@ class VdaConnectorNode(Node):
             return RobotPlace(xy=None if pose is None else (pose[0], pose[1]))
 
         check = BatteryCheck(driver.graph, cfg, place, self._get_battery_percent, info=log.info, warn=log.warn,
-                             drive_to_first_node=bool(g('drive_to_first_node')))
-        log.info(f'배터리 검사: 여유 {cfg.margin_percent:g} %, {cfg.drain_per_meter:g} %/m·{cfg.idle_drain_per_sec:g} %/s, '
+                             drive_to_first_node=bool(g('drive_to_first_node')), loaded=self._get_attached)
+        log.info(f'배터리 검사: 여유 {cfg.margin_percent:g} %, {cfg.capacity_wh:g} Wh·대기 {cfg.idle_power_w:g} W·'
+                 f'주행 중 +{cfg.move_power_w:g} W·{cfg.drive_energy_j_per_m:g} J/m(적재 ×{cfg.loaded_factor:g})·'
+                 f'바퀴 간격 {cfg.wheel_separation_m:g} m·압축 배율 {cfg.time_scale:g}, '
                  f'{cfg.speed_mps:g} m/s·동작 {cfg.action_s:g} s, 충전소 {cfg.charger_node}')
         return check
 
