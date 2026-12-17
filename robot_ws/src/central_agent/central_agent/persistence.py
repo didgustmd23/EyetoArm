@@ -11,6 +11,9 @@
 - 보내기 전 작업(ASSIGNED·WAIT_LOCK) → PENDING(보낸 order가 없으므로 안전).
 - 보낸 작업(DISPATCHED·RUNNING)은 그대로 두고, 로봇 state를 처음 받은 뒤 reconcile()로 맞춘다.
 - 분류 팔 자동 복구 응답 대기 중이었으면 응답은 잃은 것 → 「해 본 잠금」으로 두어 사용자에게.
+- 자동 복구 수(`auto_recovery_used`)는 결과를 기다리며 잡아 둔 것까지 저장한 값 그대로(E-28).
+  분류 팔 시도는 결과를 모르므로 쓴 것으로 남긴다. 이동 로봇 재시도는 작업의 `auto_retry_held`가
+  함께 저장되므로, 다시 켠 뒤 그 작업이 성공하면 그때 되돌린다.
 """
 
 from __future__ import annotations
@@ -131,6 +134,7 @@ def restore(world: World, data: dict) -> dict:
     if data['arm_recovery_pending']:                       # 응답을 잃음 → 해 본 것으로
         world.arm_recovery_tried.add(data['arm_recovery_pending'])
     world.arm_recovery_pending, world.arm_recovery_accepted = '', False
+    world.arm_recovery_held = False        # 결과를 모르는 시도는 쓴 것으로 남긴다(E-28, 되돌리지 않음)
     return dict(data.get('extra', {}))
 
 

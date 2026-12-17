@@ -195,6 +195,7 @@ class AgentState:
     """운전 상태 (§4.1)."""
     mode: str = AgentMode.OFF
     auto_recovery: bool = False
+    # 실행 전체 상한에 쓴 자동 복구 수(E-28): 실패한 것 + 결과를 기다리는 것. 성공하면 되돌린다.
     auto_recovery_used: int = 0
     run_id: str = ''
 
@@ -219,6 +220,8 @@ class Task:
     attached: bool = False          # 파레트를 붙였는지(VDA loads)
     dropped: bool = False           # 내렸는지(도착 node에서 drop 시작 뒤 loads에서 빠짐). 위치만 자리로, 상태는 끝날 때
     fail_reason: str = ''
+    # 자동 재시도 결과를 기다리는 중(E-28): 이 재시도로 실행 전체 상한 1을 잡아 둠. 성공하면 되돌린다.
+    auto_retry_held: bool = False
     dispatched_ns: int = 0
     finished_ns: int = 0
 
@@ -328,6 +331,8 @@ class World:
     arm_recovery_tried: set[str] = field(default_factory=set)
     arm_recovery_pending: str = ''
     arm_recovery_accepted: bool = False   # 받아들임 응답 뒤 새 get_run을 받으면 pending을 푼다
+    # 응답을 기다리는 자동 복구가 이번 실행의 상한 1을 잡아 둠(E-28). 성공·LOCK_CHANGED면 되돌린다.
+    arm_recovery_held: bool = False
 
     def pallet_by_bin(self, bin_id: str) -> Pallet | None:
         for p in self.pallets.values():

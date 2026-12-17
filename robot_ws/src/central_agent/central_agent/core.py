@@ -148,6 +148,11 @@ class AgentCore:
                 return 'BAD_STATE'
             agent.mode, agent.run_id, agent.auto_recovery_used = M.RUNNING, self._new_run_id(
                 wall_s), 0
+
+            # 새 실행은 0부터 센다. 지난 실행에서 잡아 둔 시도가 나중에 성공해도 이번 수를 줄이지 않게(E-28)
+            w.arm_recovery_held = False
+            for task in w.tasks.values():
+                task.auto_retry_held = False
         elif cmd == 'PAUSE':
             if agent.mode != M.RUNNING:
                 return 'BAD_STATE'
@@ -254,25 +259,45 @@ class AgentCore:
             if name in resp:
                 setattr(arm, name, resp[name])
         arm.last_seen_ns = now_ns
-        if self.world.arm_recovery_accepted:      # 복구 응답 뒤 처음 받은 조회
-            self.world.arm_recovery_pending, self.world.arm_recovery_accepted = '', False
+        w = self.world
+        if not w.arm_recovery_accepted:
+            return
+
+        # 복구를 받아들인 뒤 처음 받은 조회: 같은 잠금(run_epoch/lock_id)이 남았는지로 결과를 판정(E-28 2번)
+        key = w.arm_recovery_pending
+        failed = arm.locked and recovery.arm_lock_key(w) == key
+        if not failed:
+            self._release_arm_hold()              # 성공: 잡아 둔 상한 1을 되돌림
+        w.arm_recovery_held = False               # 실패면 쓴 것으로 남김
+        w.arm_recovery_pending, w.arm_recovery_accepted = '', False
+        self.log.write('recovery', now_ns, phase='outcome', side='ARM', target=key,
+                       initiator='AGENT', succeeded=not failed, lock_cause=arm.lock_cause,
+                       used=w.agent.auto_recovery_used)
+
+    def _release_arm_hold(self) -> None:
+        """분류 팔 자동 복구가 잡아 둔 상한 1을 되돌린다(이번 실행에서 잡은 것만, 한 번만)."""
+        w = self.world
+        if w.arm_recovery_held:
+            w.agent.auto_recovery_used = max(0, w.agent.auto_recovery_used - 1)
+            w.arm_recovery_held = False
 
     def on_recover_result(self, key: str, accepted: bool, reason: str) -> str:
         """C ~/recover_run 응답(§8.1). 기록용 한 줄을 돌려준다.
 
         받아들임: 다음 get_run까지 응답 대기로 둔다(그 전 사본은 아직 잠김이라 화면에
-        「사용자 승인 대기」가 잠깐 잘못 켜지지 않게). 그 뒤 같은 잠금이 남으면 사용자로.
+        「사용자 승인 대기」가 잠깐 잘못 켜지지 않게). 그 뒤 같은 잠금이 남으면 실패로 세고 사용자로,
+        풀렸으면 성공으로 보고 잡아 둔 상한 1을 되돌린다(on_get_run, E-28).
         LOCK_CHANGED: 그새 잠금이 바뀜 → 이번 시도는 세지 않고 새 잠금으로 다시 판단.
-        그 밖의 거부·응답 없음: 이 잠금은 해 본 것으로 두어 사용자에게 넘긴다.
+        그 밖의 거부·응답 없음: 실패로 센다. 이 잠금은 해 본 것으로 두어 사용자에게 넘긴다.
         """
         w = self.world
         if w.arm_recovery_pending == key:
             if accepted:
                 w.arm_recovery_accepted = True     # 풀렸는지는 다음 get_run으로 본다
             else:
-                w.arm_recovery_pending = ''
-        if not accepted and reason == 'LOCK_CHANGED':
-            w.agent.auto_recovery_used = max(0, w.agent.auto_recovery_used - 1)
+                if reason == 'LOCK_CHANGED':
+                    self._release_arm_hold()       # 세지 않음
+                w.arm_recovery_pending, w.arm_recovery_held = '', False
         self.log.write('recovery', self._now_ns, phase='result', side='ARM', target=key,
                        initiator='AGENT', accepted=accepted, reason=reason,
                        lock_cause=w.arm.lock_cause, used=w.agent.auto_recovery_used)
@@ -349,6 +374,7 @@ class AgentCore:
             self.log.write('llm', now_ns, text=text)
         planner.apply(w, decisions, now_ns, self.params)
         plan: dict[str, dict] = {}
+
         for d in decisions:
             if d.kind == D.DISPATCH:
                 self._send_order(out, d.task_id, now_ns, ts)

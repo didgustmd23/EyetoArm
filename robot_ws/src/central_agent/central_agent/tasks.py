@@ -141,6 +141,9 @@ def succeed(world: World, task: Task, now_ns: int) -> None:
         _release(world, task)       # CHARGE·GO_TO: 자리를 차지하지 않으므로 예약만 푼다
     _move(task, T.SUCCEEDED, now_ns)
 
+    # 자동 재시도가 성공함: 잡아 둔 상한 1을 되돌린다(E-28 1·3번)
+    settle_auto_retry(world, task, succeeded=True)
+
 
 def fail(world: World, task: Task, now_ns: int, reason: str) -> None:
     """실패. 붙인 뒤면 파레트는 로봇 위에 있다고 본다(IN_TRANSIT 유지). 도착 자리 예약은 푼다.
@@ -149,6 +152,10 @@ def fail(world: World, task: Task, now_ns: int, reason: str) -> None:
     계획한 상태로 바꾼다. 작업은 FAILED로 남고(이유 기록), planner가 다시 내리러 보내지 않고 닫는다.
     """
     _move(task, T.FAILED, now_ns, reason)
+
+    # 자동 재시도가 다시 실패함: 잡아 둔 상한 1은 쓴 것으로 남긴다(E-28 3번)
+    settle_auto_retry(world, task, succeeded=False)
+
     if task.dropped:
         registry.settle_dropped(world, task.pallet_id, task.to_slot, task.target_state)
     if task.to_slot:
@@ -180,6 +187,23 @@ def cancel(world: World, task: Task, now_ns: int, reason: str = '') -> None:
         raise TaskError(f'{task.task_id}: 파레트를 든 작업은 취소할 수 없음(사용자 복구)')
     _release(world, task)
     _move(task, T.CANCELED, now_ns, reason)
+
+    # 결과를 보기 전에 취소됨(사용자 CANCEL·STOP): 성공이 아니므로 잡아 둔 1은 쓴 것으로 남긴다
+    settle_auto_retry(world, task, succeeded=False)
+
+
+def settle_auto_retry(world: World, task: Task, succeeded: bool) -> None:
+    """자동 재시도의 결과가 났을 때 잡아 둔 상한을 정리한다(E-28).
+
+    재시도할 때 planner.apply가 실행 전체 자동 복구 수를 1 올려 잡아 둔다. 그 작업이 성공하면
+    되돌리고, 실패·취소면 쓴 것으로 남긴다. 잡아 둔 것이 없으면(첫 시도·사용자 RETRY) 아무것도 안 한다.
+    """
+    if not task.auto_retry_held:
+        return
+
+    task.auto_retry_held = False
+    if succeeded:
+        world.agent.auto_recovery_used = max(0, world.agent.auto_recovery_used - 1)
 
 
 def holding(task: Task) -> bool:
