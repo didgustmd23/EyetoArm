@@ -99,6 +99,9 @@ class AgentCore:
         # 끝날 때까지 그 로봇의 작업은 update_tasks로 판정하지 않는다(취소 중엔 action이 먼저 FAILED로 보임).
         self._cancels: dict[str, tuple[str, str, int]] = {}
         self._cancel_tried: set[str] = set()         # cancelOrder를 이미 보낸 orderId(거듭 안 보냄)
+        # 대기 자리 양보로 보낸 cancelOrder(E-26 1번): serial -> 멈추는 GO_TO 작업 번호.
+        # 진행은 STOP 때와 같이 _cancels로 보고, 끝나면 그 GO_TO를 PREEMPTED로 판정한다
+        self._preempts: dict[str, str] = {}
         self._cancel_seq = 0
         # instant action id 앞에 붙이는 켤 때마다 다른 값(#353). 로봇 연결부는 받은 actionId를 기억해
         # 같은 id를 거부하므로, 중앙 에이전트만 다시 켜도 cancelOrder/1이 옛 것과 겹치지 않게 한다.
@@ -371,6 +374,9 @@ class AgentCore:
                 sent = self._cancels.pop(serial, None)    # 다음 tick에 다시 보냄(EA-08)
                 if sent:
                     self._cancel_tried.discard(sent[1])
+                preempt = self._preempts.pop(serial, None)  # 양보는 planner가 다음 tick에 다시 정함
+                if preempt:
+                    self.world.park_preempted.discard(preempt)
                 self.log.write('order_unsent', now_ns, robot=serial, instant='cancelOrder')
                 return f'{serial} cancelOrder를 보내지 못함(MQTT 연결 없음) → 다음 tick에 다시'
             self._stop_sent_ns.pop(serial, None)
@@ -432,6 +438,8 @@ class AgentCore:
                 self._send_order(out, d.task_id, now_ns, ts)
             elif d.kind == D.STOP_CHARGING:
                 self._send_stop_charging(out, d.serial, now_ns, ts)
+            elif d.kind == D.PREEMPT_PARK:
+                self._send_preempt(out, d.task_id, now_ns, ts)
             elif d.kind == D.RECOVER_ARM:
                 out.recover_run.append({'key': d.value, 'lock_id': d.generation,
                                         'initiator': 'AGENT', 'auto_recovery_switch': True})
@@ -563,17 +571,50 @@ class AgentCore:
             order_id = running[0].order_id
             if order_id in self._cancel_tried:
                 continue
-            self._cancel_tried.add(order_id)
-            self._cancel_seq += 1
-            action_id = f'cancelOrder/{self._boot_tag}/{self._cancel_seq}'
-            topic = self.vda_topic(serial, 'instantActions')
-            out.mqtt.append((topic, vda.build_cancel_order(
-                vda.OrderHeader(self.manufacturer, serial), self.headers.next(topic), ts,
-                action_id, order_id)))
-            self._cancels[serial] = (action_id, order_id, now_ns)
-            out.events.append(f'STOP: {serial} cancelOrder {order_id} 보냄')
-            self.log.write('cancel_order', now_ns, robot=serial, order_id=order_id,
-                           action_id=action_id, phase='sent')
+            self._cancel(out, serial, order_id, now_ns, ts)
+
+    def _cancel(self, out: Outbox, serial: str, order_id: str, now_ns: int, ts: str) -> None:
+        """그 로봇의 order에 cancelOrder를 한 번 보내고 진행을 _cancels에 둔다(STOP·대기 자리 양보 공통)."""
+        self._cancel_tried.add(order_id)
+        self._cancel_seq += 1
+        action_id = f'cancelOrder/{self._boot_tag}/{self._cancel_seq}'
+        topic = self.vda_topic(serial, 'instantActions')
+        out.mqtt.append((topic, vda.build_cancel_order(
+            vda.OrderHeader(self.manufacturer, serial), self.headers.next(topic), ts,
+            action_id, order_id)))
+        self._cancels[serial] = (action_id, order_id, now_ns)
+        out.events.append(f'{self._cancel_tag(serial)}: {serial} cancelOrder {order_id} 보냄')
+        self.log.write('cancel_order', now_ns, robot=serial, order_id=order_id,
+                       action_id=action_id, phase='sent', purpose=self._cancel_purpose(serial))
+
+    def _cancel_purpose(self, serial: str) -> str:
+        """사건 기록(cancel_order)에 남길 취소 목적."""
+        return 'PREEMPT_PARK' if serial in self._preempts else 'STOP'
+
+    def _cancel_tag(self, serial: str) -> str:
+        """화면 사건 줄 앞에 붙일 말."""
+        return '대기 자리 양보' if serial in self._preempts else 'STOP'
+
+    def _send_preempt(self, out: Outbox, task_id: str, now_ns: int, ts: str) -> None:
+        """E-26 1번: 대기 자리로 가는 GO_TO의 order를 멈추라고 보낸다(planner PREEMPT_PARK).
+
+        이미 그 로봇에 보낸 취소가 진행 중이거나, 재시작 맞춤 중이거나, 로봇이 끊겼으면 보내지 않고
+        planner가 다음 tick에 다시 정하게 둔다. 그 order에 취소를 이미 보냈으면 다시 정하지도 않는다.
+        어느 경우든 그동안 GO_TO는 평소대로 진행한다.
+        """
+        w = self.world
+        task = w.tasks[task_id]
+        serial, order_id = task.robot, task.order_id
+        busy = (serial in self._cancels or serial in self._reconcile or not order_id
+                or order_id in self._cancel_tried or task.state != T.RUNNING
+                or w.amrs[serial].connection != 'ONLINE')
+        if busy:
+            if order_id not in self._cancel_tried:       # 이미 취소를 보낸 order는 다시 보지 않음
+                w.park_preempted.discard(task_id)
+            out.events.append(f'대기 자리 양보: {serial} {task_id} 취소를 보내지 않음(다음 tick에 다시 봄)')
+            return
+        self._preempts[serial] = task_id
+        self._cancel(out, serial, order_id, now_ns, ts)
 
     def _progress_cancels(self, now_ns: int, out: Outbox) -> None:
         """보낸 cancelOrder의 결과를 본다. FINISHED면 최종 state로 작업을 정리, 아니면 평소 판정으로."""
@@ -583,9 +624,11 @@ class AgentCore:
             fresh = view.last_seen_ns is not None and view.last_seen_ns > sent_ns
             status = (view.instant_states.get(action_id)
                       or view.action_states.get(action_id, '')) if fresh else ''
+            preempt = serial in self._preempts
             if status == 'FINISHED':
                 phase = 'finished'
-                for e in vda.finish_cancel(self.world, serial, order_id, now_ns):
+                reason = planner.PREEMPTED if preempt else 'CANCELED_BY_STOP'
+                for e in vda.finish_cancel(self.world, serial, order_id, now_ns, reason):
                     out.events.append(f'작업 {e.task_id} {e.kind} {e.reason}'.rstrip())
                     self._log_detached(e, now_ns)
             elif status == 'FAILED':
@@ -594,10 +637,17 @@ class AgentCore:
                 phase = 'timeout'           # 끝내 안 끝남 → 평소 판정(ACTION_FAILED·CONNECTION_LOST 등)
             else:
                 continue
+            tag = self._cancel_tag(serial)
             del self._cancels[serial]
-            out.events.append(f'STOP: {serial} cancelOrder {order_id} {phase}')
+            self._preempts.pop(serial, None)
+            if preempt and phase != 'finished':
+                # 양보 못 함: GO_TO는 평소대로 대기 자리에 도착해 끝나기를 기다린다(막힘·운영자 대기 아님).
+                # 같은 order에는 다시 보내지 않는다(_cancel_tried, park_preempted 그대로)
+                out.events.append(f'대기 자리 양보 못 함: {serial} {order_id} {phase} → 도착을 기다림')
+            out.events.append(f'{tag}: {serial} cancelOrder {order_id} {phase}')
             self.log.write('cancel_order', now_ns, robot=serial, order_id=order_id,
-                           action_id=action_id, phase=phase, status=status)
+                           action_id=action_id, phase=phase, status=status,
+                           purpose='PREEMPT_PARK' if preempt else 'STOP')
 
     # ---- 기록 ----
 

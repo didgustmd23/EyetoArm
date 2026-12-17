@@ -339,6 +339,9 @@ class World:
     arm_recovery_held: bool = False
     # BA-24 안 2: 출하장에서 든 채 비우기를 기다리는 파레트 → 기다리기 시작한 시각(ns, keep_load 작업이 끝난 때)
     drain_wait_since: dict[str, int] = field(default_factory=dict)
+    # E-26 1번: 대기 자리 GO_TO를 멈추라고(cancelOrder) 이미 정한 작업 번호. 같은 작업에 거듭 내지 않는다.
+    # 저장하지 않는다(다시 켜면 비어 있음, 보낸 취소의 진행도 저장하지 않으므로 같음)
+    park_preempted: set[str] = field(default_factory=set)
 
     def pallet_by_bin(self, bin_id: str) -> Pallet | None:
         for p in self.pallets.values():
