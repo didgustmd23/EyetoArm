@@ -220,6 +220,8 @@ class AgentCore:
         - RECOVERY_IN_PROGRESS: 자동 복구나 앞선 사람 복구의 응답을 기다리는 중.
         보낸 잠금은 「해 본 잠금」으로 두어 E가 같은 잠금에 자동 복구를 겹쳐 보내지 않게 한다.
         자동 복구 수(auto_recovery_used)는 바꾸지 않는다.
+        복구가 성공한 뒤 다시 시작은 C 실행 관리자가 한다(2026-12-17 사용자 결정 안 1, #784 조건 그대로).
+        E는 ~/start_run을 부르지 않는다.
         """
         w = self.world
         if not w.arm.locked:
