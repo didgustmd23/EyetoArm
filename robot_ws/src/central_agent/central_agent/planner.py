@@ -94,6 +94,7 @@ class D:
     SET_LOW_BATTERY = 'SET_LOW_BATTERY'
     STOP_CHARGING = 'STOP_CHARGING'          # ★ VDA instantAction stopCharging
     REPLAN_BATTERY = 'REPLAN_BATTERY'        # 배터리 부족 거절 운반을 다시 대기로(E-29 8번, 운영자 대기 아님)
+    PREEMPT_PARK = 'PREEMPT_PARK'            # ★ 대기 자리로 가는 로봇에 cancelOrder(E-26 1번, 상위 작업에 양보)
     LLM_FALLBACK = 'LLM_FALLBACK'            # LLM 답을 못 써 규칙 순위로 감(기록만, 세계 상태는 안 바뀜)
     NOTIFY = 'NOTIFY'                        # ★ 화면 알림
     SET_MODE = 'SET_MODE'
@@ -179,6 +180,12 @@ def decide(world: World, now_ns: int, prm: Params, advisor=None) -> list[Decisio
             if t.state != T.FAILED:
                 continue
 
+            # E-26 1번: 상위 작업에 양보하려고 멈춘 대기 자리 GO_TO → 운영자 대기·자동 재시도 없이 닫는다
+            if t.kind == TaskKind.GO_TO and t.fail_reason == PREEMPTED:
+                out.append(Decision(D.CANCEL_TASK, task_id=t.task_id, value=PREEMPTED,
+                                    note=PREEMPTED))
+                continue
+
             # 내린 뒤 실패(셀을 나오다 실패): 파레트는 이미 도착 자리 → 다시 하지 않고 닫는다(이유는 그대로)
             if t.dropped:
                 out.append(Decision(D.CANCEL_TASK, task_id=t.task_id, value=t.fail_reason,
@@ -233,6 +240,7 @@ def decide(world: World, now_ns: int, prm: Params, advisor=None) -> list[Decisio
     out += _swap_decisions(world, now_ns, prm)
     out += _battery_tasks(world, avail, prm)
     out += _park_tasks(world, avail)
+    out += _preempt_park(world, avail, prm)
     out += _lock_decisions(world, now_ns, prm)
     # 같은 tick에 취소한 작업은 배정·보내기 후보에서 뺀다(apply가 취소를 먼저 반영하므로, #261)
     canceled = {d.task_id for d in out if d.kind == D.CANCEL_TASK}
@@ -530,6 +538,46 @@ def _park_tasks(world: World, avail: dict[str, str]) -> list[Decision]:
         if any(t.robot == serial or t.state == T.PENDING for t in world.open_tasks()):
             continue
         _create(out, world, TaskKind.GO_TO, Priority.PARK, to_slot=park, robot=serial)
+    return out
+
+
+PREEMPTED = 'PREEMPTED'      # 상위 작업에 양보하려고 멈춘 대기 자리 GO_TO의 실패 이유(E-26 1번)
+
+
+def _preempt_park(world: World, avail: dict[str, str], prm: Params) -> list[Decision]:
+    """E-26 1번: 대기 자리로 가는 중(RUNNING)인 로봇이 맡을 수 있는 상위 대기 작업이 있으면 멈춘다.
+
+    - 대기 자리 GO_TO(순위 P6)만 멈춘다. 로봇마다 한 번, 이미 멈추라고 한 작업에는 다시 내지 않는다.
+    - 로봇이 끊겼거나 고장(BUSY가 아님)이면 멈추지 않는다(평소 판정에 맡김).
+    - 그 로봇이 맡을 수 없는 작업(배터리 부족·다른 로봇 몫·도착 자리 예약 등, `_can_take`)이면 멈추지 않는다.
+    - 지금 놀고 있는 다른 로봇이 그 작업을 맡을 수 있으면 멈추지 않는다(그 로봇이 이번 tick에 맡음).
+    실제 취소(cancelOrder)는 core가 보내고, 끝나면 이 GO_TO는 PREEMPTED로 실패해 위 실패 처리에서 닫힌다.
+    """
+    out: list[Decision] = []
+    parking = sorted((t for t in world.open_tasks()
+                      if t.kind == TaskKind.GO_TO and t.priority == Priority.PARK
+                      and t.state == T.RUNNING and avail.get(t.robot) == Avail.BUSY
+                      and t.task_id not in world.park_preempted),
+                     key=lambda t: int(t.task_id[1:]))
+    if not parking:
+        return out
+
+    pending = [t for t in world.open_tasks()
+               if t.state == T.PENDING and t.priority < Priority.PARK]
+    idle = [s for s, a in avail.items() if a == Avail.IDLE]
+    done: set[str] = set()
+    for go in parking:
+        if go.robot in done:
+            continue
+        for t in pending:
+            if not _can_take(world, go.robot, t, prm):
+                continue
+            if any(_can_take(world, s, t, prm) for s in idle if s != go.robot):
+                continue
+            out.append(Decision(D.PREEMPT_PARK, task_id=go.task_id, serial=go.robot,
+                                note=f'{t.task_id} P{t.priority}'))
+            done.add(go.robot)
+            break
     return out
 
 
@@ -867,6 +915,9 @@ def apply(world: World, decisions: list[Decision], now_ns: int, prm: Params) -> 
             world.agent.auto_recovery_used += 1
         elif k == D.CANCEL_TASK:
             tasks.cancel(world, world.tasks[d.task_id], now_ns, d.value)
+            world.park_preempted.discard(d.task_id)
+        elif k == D.PREEMPT_PARK:
+            world.park_preempted.add(d.task_id)          # cancelOrder는 core가 보냄
         elif k == D.DEACTIVATE:
             registry.set_state(world, d.pallet_id, P.FULL_WAITING)
         elif k == D.ACTIVATE:
