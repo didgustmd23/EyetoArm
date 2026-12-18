@@ -116,6 +116,23 @@ D 대시보드(TCP 1.2와 `--mqtt-status`)를 띄웠으면 중앙 START와 분�
 - **경로 인자**: 지도(`map`), keepout 마스크(`keepout_mask`), 도킹 위치(`docks`), Nav2 설정(`nav2_params`), AMCL 프로필(`amcl_profile`), 이동 로봇 노드 설정(`amr_params`), 연결부 설정(`connector_config`), 경로 그래프(`route_layout`), B 놓는 점 계산용 D 자리 표(`place_layout`, CELL 상자 중심이 C 상자 표 `bin_layout`과 같아야 함)를 바꿔 줄 수 있습니다. 상대 경로는 저장소 맨 위 기준이고, 없는 파일이면 시작 전에 멈춥니다. 전체 목록은 `ros2 launch scripts/integration_stack.launch.py --show-args`로 봅니다.
 - **이동 로봇 주행**: 창고 설정(`amr_nodes_warehouse.yaml`)의 길 그래프 주행(`drive_mode: graph`, D 후보 layout)과 출하 칸 내려놓기 확인을 그대로 씁니다. 설정 사본에서는 `route_layout_file`을 저장소 맨 위 기준 절대 경로로 바꿔 넣으므로 다른 폴더에서 띄워도 찾습니다.
 
+#### 통합 실행 측정(수정 전후 비교)
+
+같은 절차로 여러 번 돌려 분류·물류 지표를 비교할 때 씁니다. 한 번은 기동 → 준비 확인(Nav2 활성 줄과 `start_run` 서비스, 300 s 한도) → 중앙 START·분류 START → 시뮬 600 s 동안 사람 개입 없음 → 분류 STOP·중앙 STOP → 종료 순서입니다. Gazebo 화면은 끕니다(화면 부하가 실시간 비율을 흔들기 때문). 측정할 코드는 빌드한 저장소 사본(worktree)으로 따로 두고, 그 사본의 `logs/`가 비어 있어야 시작합니다.
+
+```bash
+# 전용 브로커(127.0.0.1:18831)로 한 번: 같은 PC의 다른 MQTT 시험과 섞이지 않음
+scripts/integration_measure.sh --broker-port 18831 <worktree> <결과 폴더> <실행 이름>
+# 여러 번 잰 결과를 표로(평균·최소·최대)
+python3 scripts/integration_metrics.py <결과 폴더1> <결과 폴더2> <결과 폴더3> --md 결과.md --json 결과.json
+```
+
+- **선택**: `--broker-port`가 없으면 공용 브로커(`--mqtt-port`, 기본 1883)를 씁니다. 도메인 `--domain`(기본 231, 셸의 값은 쓰지 않음), 시뮬 길이 `--sim-span`(기본 600 s), A 인식 Python `--a-python`, 에이전트 설정 원본 `--agent-config`. 전체는 `--help`로 봅니다.
+- **전용 브로커**: launch에 `broker:=true mqtt_port:=<포트>`를 주고, 에이전트 설정 사본(포트만 바꿈)을 `agent_config_dir:=`로 넘기며, 중앙 START·STOP과 MQTT 기록도 같은 포트로 합니다. 그 포트를 이미 누가 쓰면 기동하지 않고 멈춥니다(종료 코드 5). 중앙 에이전트가 START를 받지 못하면 측정을 멈춥니다(종료 코드 6).
+- **결과 폴더**: `meta.env`(커밋·도메인·포트·준비·START·STOP 시각, `result`), `launch.log`, `clock.csv`(벽시계 대 시뮬 시각), `home.csv`(팔과 HOME의 거리), `mqtt.jsonl`(그 브로커의 MQTT 전체), `load.log`(PC 부하), `wt_logs/`(그 실행의 분류 사건 기록·에이전트 사건 기록), `leftover.txt`(끝난 뒤 남은 프로세스, 0줄이어야 함).
+- **지표**: `integration_metrics.py`는 분류 성공률·목표→상자·목표→HOME 시간, 볼트 보류, 물류 한 바퀴(만재→복귀), 구역 동시 보유, 배터리, 실시간 비율(3분 구간)을 냅니다. 같은 VDA 토픽에 다른 발행자의 상태가 섞이면 「외부 VDA 상태 발행(측정 오염)」으로 셉니다. 0이 아닌 회차는 비교에서 뺍니다.
+- PC 부하(`load.log`)가 회차마다 다르면 실시간 비율과 시간 지표가 달라집니다. 같은 PC에서 다른 무거운 작업이 겹친 회차는 따로 표시합니다.
+
 ## 팀 역할과 검증
 
 | 담당 | 역할 |
